@@ -47,6 +47,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -78,6 +79,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
+import com.earshot.app.data.LibraryCheckup.Kind as K
 
 /*
  * Stats page and week / month / year in review. Built from the listening history (phase 7) with the
@@ -123,7 +125,62 @@ fun StatsScreen(vm: AppViewModel) {
         }
         StatsBody(vm, d.result, art, comparedWith = "the ${range.label.lowercase()} before", streaks = d.streaks)
         Reviews(vm, d.reviews)
+        LibraryCheckupSection(vm) // phase 22 (B6)
         Footer(d.historyStart)
+    }
+}
+
+/** Phase 22 (B6): suggestions for tidying the library. Nothing changes until a fix is tapped. */
+@Composable
+private fun LibraryCheckupSection(vm: AppViewModel) {
+    LaunchedEffect(Unit) { vm.refreshCheckup() }
+    val list = vm.checkup ?: return
+    if (list.isEmpty()) {
+        Section("Library check-up") { Hint("All tidy: nothing to suggest.") }
+        return
+    }
+    // Collapsed by default so a long list doesn't take over the page; the header shows the count.
+    var open by rememberSaveable { mutableStateOf(false) }
+    val count = if (list.size == 1) "1 suggestion" else "${list.size} suggestions"
+    Section(null) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClickLabel = if (open) "Hide suggestions" else "Show suggestions") { open = !open }
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Library check-up", style = MaterialTheme.typography.titleSmall)
+                Text(count, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                modifier = Modifier.rotate(if (open) 90f else 0f),
+            )
+        }
+        if (!open) return@Section
+        Hint("Suggestions only. Nothing changes until you tap one.")
+        list.forEach { f ->
+            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                Text(f.title, style = MaterialTheme.typography.bodyMedium)
+                Text(f.detail, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row {
+                    TextButton(onClick = { vm.fixFinding(f) }) {
+                        Text(
+                            when (f.kind) {
+                                K.PASSED_OVER -> "Stop adding new episodes"
+                                K.ALWAYS_FIRST -> "New episodes to the top of the queue"
+                                K.QUIET -> "Open the show"
+                                K.STALE_QUEUE -> "Take them out of the queue"
+                            },
+                        )
+                    }
+                    TextButton(onClick = { vm.dismissFinding(f) }) { Text("Not now") }
+                }
+            }
+        }
     }
 }
 
@@ -343,9 +400,13 @@ private fun Tiles(r: StatsResult, comparedWith: String, streaks: Streaks?) {
             Tile("Episodes", r.episodes.toString(), r.finished?.let { "$it finished" }, Modifier.weight(1f))
             Tile("Podcasts", r.podcasts.toString(), null, Modifier.weight(1f))
         }
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val smartSaved = remember(r.from, r.to) { com.earshot.app.data.stats.SmartSavedLog.savedBetween(context, r.from, r.to) }
         val facts = listOfNotNull(
             streaks?.takeIf { it.current > 0 }?.let { "Streak: ${it.current} day${if (it.current == 1) "" else "s"} in a row (best ${it.longest})" },
             r.savedBySpeedMs.takeIf { it >= 60_000 }?.let { "Saved ${formatTotal(it)} by playing faster (average ${formatSpeed(r.averageSpeed.roundSpeed())})" },
+            // Phase 22: Smart Speed's trimmed silences, recorded per day on this phone from now on.
+            smartSaved.takeIf { it >= 60_000 }?.let { "Smart Speed trimmed ${formatTotal(it)} of silence (this phone)" },
         )
         facts.forEach { Hint(it) }
     }

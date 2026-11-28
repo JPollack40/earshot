@@ -231,6 +231,7 @@ object Settings {
             TimeSaved(o.bySpeedMs + bySpeedMs, o.bySmartSpeedMs + bySmartSpeedMs).also { flow.value = it }
         }
         prefs(context).edit { putLong("saved_speed_ms", t.bySpeedMs).putLong("saved_smart_ms", t.bySmartSpeedMs) }
+        com.earshot.app.data.stats.SmartSavedLog.record(context, bySmartSpeedMs) // phase 22: per day, for Stats
     }
 
     // ---- Appearance (this phone only; not synced) ----
@@ -250,6 +251,56 @@ object Settings {
     fun setAppTheme(context: Context, value: String) {
         themeFlow(context).value = value
         prefs(context).edit { putString("app_theme", value) }
+    }
+
+    // Phase 22: what swiping a New Episodes row does. Right: end of queue or play next; left: archive or mark played.
+    const val SWIPE_QUEUE_LAST = "queue_last"
+    const val SWIPE_QUEUE_NEXT = "queue_next"
+    const val SWIPE_ARCHIVE = "archive"
+    const val SWIPE_MARK_PLAYED = "mark_played"
+
+    private var swipes: MutableStateFlow<Pair<String, String>>? = null
+
+    fun inboxSwipes(context: Context): StateFlow<Pair<String, String>> = synchronized(this) {
+        swipes ?: MutableStateFlow(
+            (prefs(context).getString("swipe_right", SWIPE_QUEUE_LAST) ?: SWIPE_QUEUE_LAST) to
+                (prefs(context).getString("swipe_left", SWIPE_ARCHIVE) ?: SWIPE_ARCHIVE),
+        ).also { swipes = it }
+    }.asStateFlow()
+
+    fun setInboxSwipes(context: Context, right: String, left: String) {
+        inboxSwipes(context)
+        swipes?.value = right to left
+        prefs(context).edit { putString("swipe_right", right).putString("swipe_left", left) }
+    }
+
+    // Phase 22: true black backgrounds (OLED) and text size, this phone only.
+    const val TEXT_COMPACT = "compact"
+    const val TEXT_COMFORTABLE = "comfortable"
+    /** How much bigger Comfortable makes all text, on top of the phone's own font size. */
+    const val COMFORTABLE_SCALE = 1.12f
+
+    private var trueBlack: MutableStateFlow<Boolean>? = null
+    private var textSize: MutableStateFlow<String>? = null
+
+    fun trueBlack(context: Context): StateFlow<Boolean> = synchronized(this) {
+        trueBlack ?: MutableStateFlow(prefs(context).getBoolean("true_black", false)).also { trueBlack = it }
+    }.asStateFlow()
+
+    fun setTrueBlack(context: Context, on: Boolean) {
+        trueBlack(context)
+        trueBlack?.value = on
+        prefs(context).edit { putBoolean("true_black", on) }
+    }
+
+    fun textSize(context: Context): StateFlow<String> = synchronized(this) {
+        textSize ?: MutableStateFlow(prefs(context).getString("text_size", TEXT_COMPACT) ?: TEXT_COMPACT).also { textSize = it }
+    }.asStateFlow()
+
+    fun setTextSize(context: Context, value: String) {
+        textSize(context)
+        textSize?.value = value
+        prefs(context).edit { putString("text_size", value) }
     }
 
     // ---- Downloads ----
