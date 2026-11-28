@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.util.Log
+import androidx.core.content.edit
 import com.earshot.app.data.OpmlImporter
 import com.earshot.app.data.Repository
 import com.earshot.app.data.db.AppDatabase
@@ -101,7 +102,7 @@ class EarshotApp : Application() {
         if (prefs.getBoolean("serialChecked", false)) return
         appScope.launch {
             try {
-                if (repository.checkSerialShows()) prefs.edit().putBoolean("serialChecked", true).apply()
+                if (repository.checkSerialShows()) prefs.edit { putBoolean("serialChecked", true) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
