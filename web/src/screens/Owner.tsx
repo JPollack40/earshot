@@ -6,20 +6,45 @@ import { useEffect, useState } from "react";
 import { callFunction, supabase } from "../supabase";
 import type { Nav } from "./common";
 
+// Asked once per signed-in account: cleared on every sign-in or sign-out, so switching accounts in the
+// same tab never keeps the last account's answer.
 let ownerCache: boolean | null = null;
+let ownerFor: string | null = null; // the user id ownerCache belongs to
 const ownerListeners = new Set<(v: boolean) => void>();
 
-/** Whether the signed-in person is an owner (asked once per visit; false until known or if 014 isn't run). */
+function publish(v: boolean) {
+  for (const l of ownerListeners) l(v);
+}
+
+function checkOwner(userId: string | null) {
+  ownerFor = userId;
+  ownerCache = false;
+  publish(false);
+  if (!userId) return;
+  void supabase.rpc("is_owner").then(({ data, error }) => {
+    if (ownerFor !== userId) return; // signed in as someone else meanwhile
+    ownerCache = !error && data === true;
+    publish(ownerCache);
+  });
+}
+
+supabase.auth.onAuthStateChange((_event, session) => {
+  const id = session?.user?.id ?? null;
+  if (id !== ownerFor) checkOwner(id);
+});
+
+/** Whether the signed-in person is an owner (false until known, when signed out, or if 014 isn't run). */
 export function useIsOwner(): boolean {
   const [v, setV] = useState<boolean>(ownerCache ?? false);
   useEffect(() => {
     ownerListeners.add(setV);
     if (ownerCache === null) {
-      ownerCache = false;
-      void supabase.rpc("is_owner").then(({ data, error }) => {
-        ownerCache = !error && data === true;
-        for (const l of ownerListeners) l(ownerCache);
+      void supabase.auth.getSession().then(({ data }) => {
+        const id = data.session?.user?.id ?? null;
+        if (ownerCache === null || id !== ownerFor) checkOwner(id);
       });
+    } else {
+      setV(ownerCache);
     }
     return () => {
       ownerListeners.delete(setV);
@@ -99,8 +124,8 @@ const SWITCHES: { key: keyof Config; label: string }[] = [
   { key: "ad_finding_on", label: "Find ads" },
   { key: "transcribe_on", label: "Transcribe with Deepgram" },
   { key: "browse_ai_on", label: "Browse suggestions (Gemini)" },
-  { key: "auto_prepare_on", label: "Auto-prepare pinned shows (transcript, ads, chapters on arrival; uses Deepgram credit)" },
-  { key: "auto_prepare_owners_only", label: "Auto-prepare only your own pinned shows (untick: friends' too)" },
+  { key: "auto_prepare_on", label: "Auto-prepare the shows ticked below (transcript, ads, chapters on arrival; uses Deepgram credit)" },
+  { key: "auto_prepare_owners_only", label: "Auto-prepare only your own shows (untick: friends' ticked shows too)" },
 ];
 const TEXTS: { key: keyof Config; label: string; hint: string }[] = [
   { key: "banner", label: "Banner", hint: "A short note at the top of everyone's app and web player. Empty = none." },
@@ -307,6 +332,8 @@ export function OwnerPage({ nav }: { nav: Nav }) {
         )}
       </section>
 
+      <AutoPrepareShows />
+
       <section className="owner-card">
         <h2>Problem reports (latest 50)</h2>
         {crashes.length === 0 && <p className="muted">None.</p>}
@@ -324,6 +351,59 @@ export function OwnerPage({ nav }: { nav: Nav }) {
         ))}
       </section>
     </div>
+  );
+}
+
+/** Phase 21: which of your shows are auto-prepared (podcasts.auto_prepare, 016). Off unless ticked here. */
+function AutoPrepareShows() {
+  const [shows, setShows] = useState<{ feed_url: string; title: string; auto_prepare: boolean }[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    void supabase
+      .from("podcasts")
+      .select("feed_url,title,auto_prepare")
+      .eq("subscribed", true)
+      .order("title")
+      .then(({ data, error }) => {
+        if (error) setErr(error.message.includes("auto_prepare") ? "Run 016_auto_prepare_shows.sql first." : error.message);
+        else setShows((data ?? []) as { feed_url: string; title: string; auto_prepare: boolean }[]);
+      });
+  }, []);
+
+  const set = async (feedUrl: string, on: boolean) => {
+    setBusy(feedUrl);
+    const { error } = await supabase.from("podcasts").update({ auto_prepare: on }).eq("feed_url", feedUrl);
+    setBusy(null);
+    if (error) setErr(error.message);
+    else setShows((s) => s?.map((x) => (x.feed_url === feedUrl ? { ...x, auto_prepare: on } : x)) ?? null);
+  };
+
+  const on = shows?.filter((s) => s.auto_prepare).length ?? 0;
+  return (
+    <section className="owner-card">
+      <h2>Auto-prepared shows</h2>
+      <p className="muted">
+        New episodes of the ticked shows get a transcript, ads and chapters when they arrive, within the monthly budget above. Every
+        show is off until you tick it.
+      </p>
+      {err && <p className="error">{err}</p>}
+      {!shows && !err && <p className="muted">Loading…</p>}
+      {shows && (
+        <details>
+          <summary>
+            {on === 0 ? "None on" : shows.filter((s) => s.auto_prepare).map((s) => s.title || s.feed_url).join(", ")} ({on} of {shows.length}) · choose
+          </summary>
+          {shows.map((s) => (
+            <label key={s.feed_url} className="owner-row">
+              <input type="checkbox" checked={s.auto_prepare} disabled={busy === s.feed_url} onChange={(e) => void set(s.feed_url, e.target.checked)} />
+              {s.title || s.feed_url}
+            </label>
+          ))}
+        </details>
+      )}
+    </section>
   );
 }
 

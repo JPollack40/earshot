@@ -24,7 +24,7 @@
 // (at most every 3 days). Optional secret DEEPGRAM_ADMIN_KEY if the DEEPGRAM_API_KEY can't read billing.
 //
 // Phase 21 (D4): auto-prepare (needs 015_auto_prepare.sql, OFF until switched on in the owner console).
-// A new episode of a pinned show (the owners' only, unless switched to everyone) without a feed transcript
+// A new episode of a show switched on for auto-prepare (podcasts.auto_prepare, 016; the owners' only, unless switched to everyone) without a feed transcript
 // is transcribed with Deepgram within the monthly hours budget, then the ai function (called with
 // NEW_EPISODES_SECRET) finds its ads and, without feed chapters, its chapters, so it arrives with Skip ad
 // ready. Feed transcripts are left to the phone, which reads them for free. Uses DEEPGRAM_API_KEY.
@@ -320,7 +320,7 @@ async function warnOwners(title: string, body: string, errors: string[]): Promis
   return sent;
 }
 
-// ---------------------------------------------------------------- phase 21 (D4): auto-prepare pinned shows
+// ---------------------------------------------------------------- phase 21 (D4): auto-prepare chosen shows
 
 const LISTEN = "https://api.deepgram.com/v1/listen?model=nova-3&language=en&smart_format=true&diarize_model=latest";
 
@@ -371,17 +371,18 @@ function wordsToSegments(words: Word[]): Segment[] {
 
 type PrepConfig = { auto_prepare_on?: boolean; auto_prepare_hours?: number | string; auto_prepare_owners_only?: boolean; transcribe_on?: boolean; ad_finding_on?: boolean; ai_on?: boolean };
 type PrepUsage = { prepared_month: string | null; prepared_ms: number; prepared_count: number };
-type EpisodeInfo = { id: string; user_id: string; audio_url: string; duration_ms: number; chapters_url: string | null; transcript_url: string | null; title: string };
+type EpisodeInfo = { id: string; user_id: string; feed_url: string; audio_url: string; duration_ms: number; chapters_url: string | null; transcript_url: string | null; title: string };
 
 /** This month's first day, "2026-11-01". */
 const monthStart = (d = new Date()) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-01`;
 
 /**
- * Prepares as many of this run's new pinned episodes as time and the budget allow (usually one or two:
+ * Prepares as many of this run's new episodes of chosen shows as time and the budget allow (usually one or two:
  * Deepgram takes up to a minute an episode). Returns how many were prepared.
  */
 async function autoPrepare(added: Added[], deadline: number, errors: string[]): Promise<number> {
-  const wanted = added.filter((a) => a.pinned && a.action !== "skip");
+  // Phase 21: only shows switched on for auto-prepare (podcasts.auto_prepare, 016), not every pinned one.
+  const wanted = added.filter((a) => a.action !== "skip");
   if (wanted.length === 0) return 0;
   let cfg: PrepConfig | undefined;
   let usage: PrepUsage | undefined;
@@ -400,20 +401,35 @@ async function autoPrepare(added: Added[], deadline: number, errors: string[]): 
   let count = usage.prepared_month === month ? Number(usage.prepared_count) || 0 : 0;
   const budgetMs = Math.max(0, Number(cfg.auto_prepare_hours) || 0) * 3600_000;
 
-  let people = wanted;
+  // Shows switched on (016). Before 016 is run nothing is prepared.
+  let chosen: Set<string>;
+  let chosenTitles: Set<string>; // a quick first filter, so only likely episodes are looked up
+  try {
+    const rows = await db("podcasts?select=user_id,feed_url,title&auto_prepare=is.true") as { user_id: string; feed_url: string; title: string }[];
+    chosen = new Set(rows.map((p) => `${p.user_id}|${p.feed_url}`));
+    chosenTitles = new Set(rows.map((p) => `${p.user_id}|${p.title}`));
+  } catch (_) {
+    return 0;
+  }
+  if (chosen.size === 0) return 0;
+
+  let people = wanted.filter((a) => chosenTitles.has(`${a.user_id}|${a.podcast_title}`));
   if (cfg.auto_prepare_owners_only !== false) {
     const owners = new Set((await db("app_owners?select=user_id") as { user_id: string }[]).map((o) => o.user_id));
     people = wanted.filter((a) => owners.has(a.user_id));
   }
-  // One transcript per episode, shared; each person who pinned it gets the ads (and chapters).
+  // One transcript per episode, shared; each person who chose the show gets the ads (and chapters).
   const byEpisode = new Map<string, Added[]>();
   for (const a of people) byEpisode.set(a.episode_id, [...(byEpisode.get(a.episode_id) ?? []), a]);
 
   let prepared = 0;
-  for (const [episodeId, who] of byEpisode) {
+  for (let [episodeId, who] of byEpisode) {
     if (Date.now() > deadline - 60_000) break; // not enough time left for Deepgram
-    const ep = (await db(`episodes?select=id,user_id,audio_url,duration_ms,chapters_url,transcript_url,title&id=eq.${encodeURIComponent(episodeId)}&user_id=eq.${who[0].user_id}`) as EpisodeInfo[])[0];
+    const ep = (await db(`episodes?select=id,user_id,feed_url,audio_url,duration_ms,chapters_url,transcript_url,title&id=eq.${encodeURIComponent(episodeId)}&user_id=eq.${who[0].user_id}`) as EpisodeInfo[])[0];
     if (!ep || ep.transcript_url) continue; // the phone reads feed transcripts itself, for free
+    // The episode id comes from the feed, so it's the same show for everyone here.
+    who = who.filter((a) => chosen.has(`${a.user_id}|${ep.feed_url}`));
+    if (who.length === 0) continue;
     const shared = await db(`episode_transcripts?select=episode_id&episode_id=eq.${encodeURIComponent(episodeId)}`) as unknown[];
     let segments: Segment[] | null = null;
     if (shared.length === 0) {
@@ -624,7 +640,7 @@ Deno.serve(async (req: Request) => {
   } catch (e) {
     errors.push(`Credit watch: ${(e as Error).message}`);
   }
-  // Phase 21 (D4): auto-prepare new episodes of pinned shows, with time to spare for bookmark titles.
+  // Phase 21 (D4): auto-prepare new episodes of chosen shows, with time to spare for bookmark titles.
   let prepared = 0;
   try {
     prepared = await autoPrepare(added, started + 95_000, errors);
