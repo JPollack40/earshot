@@ -65,6 +65,7 @@ class EarshotApp : Application() {
         sync.start()
         cleanupDownloads("app start")
         transcripts.fetchMissingInBackground("app start")
+        checkSerialShowsOnce()
         com.earshot.app.push.Push.init(this)
         refreshRemoteConfig(force = true)
         appScope.launch {
@@ -92,6 +93,21 @@ class EarshotApp : Application() {
     } catch (e: Exception) {
         Log.w("Earshot", "Sending crash reports failed", e)
         0
+    }
+
+    /** Phase 20 (B3): after the v12 upgrade, marks serial shows from their feeds once (retried next start if a feed failed). */
+    private fun checkSerialShowsOnce() {
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        if (prefs.getBoolean("serialChecked", false)) return
+        appScope.launch {
+            try {
+                if (repository.checkSerialShows()) prefs.edit().putBoolean("serialChecked", true).apply()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("Earshot", "Serial check failed", e)
+            }
+        }
     }
 
     /** Applies the download-retention rules now, never touching the episode loaded in the player. */
