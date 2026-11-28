@@ -124,8 +124,8 @@ const SWITCHES: { key: keyof Config; label: string }[] = [
   { key: "ad_finding_on", label: "Find ads" },
   { key: "transcribe_on", label: "Transcribe with Deepgram" },
   { key: "browse_ai_on", label: "Browse suggestions (Gemini)" },
-  { key: "auto_prepare_on", label: "Auto-prepare pinned shows (transcript, ads, chapters on arrival; uses Deepgram credit)" },
-  { key: "auto_prepare_owners_only", label: "Auto-prepare only your own pinned shows (untick: friends' too)" },
+  { key: "auto_prepare_on", label: "Auto-prepare the shows ticked below (transcript, ads, chapters on arrival; uses Deepgram credit)" },
+  { key: "auto_prepare_owners_only", label: "Auto-prepare only your own shows (untick: friends' ticked shows too)" },
 ];
 const TEXTS: { key: keyof Config; label: string; hint: string }[] = [
   { key: "banner", label: "Banner", hint: "A short note at the top of everyone's app and web player. Empty = none." },
@@ -332,6 +332,8 @@ export function OwnerPage({ nav }: { nav: Nav }) {
         )}
       </section>
 
+      <AutoPrepareShows />
+
       <section className="owner-card">
         <h2>Problem reports (latest 50)</h2>
         {crashes.length === 0 && <p className="muted">None.</p>}
@@ -349,6 +351,52 @@ export function OwnerPage({ nav }: { nav: Nav }) {
         ))}
       </section>
     </div>
+  );
+}
+
+/** Phase 21: which of your shows are auto-prepared (podcasts.auto_prepare, 016). Off unless ticked here. */
+function AutoPrepareShows() {
+  const [shows, setShows] = useState<{ feed_url: string; title: string; auto_prepare: boolean }[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    void supabase
+      .from("podcasts")
+      .select("feed_url,title,auto_prepare")
+      .eq("subscribed", true)
+      .order("title")
+      .then(({ data, error }) => {
+        if (error) setErr(error.message.includes("auto_prepare") ? "Run 016_auto_prepare_shows.sql first." : error.message);
+        else setShows((data ?? []) as { feed_url: string; title: string; auto_prepare: boolean }[]);
+      });
+  }, []);
+
+  const set = async (feedUrl: string, on: boolean) => {
+    setBusy(feedUrl);
+    const { error } = await supabase.from("podcasts").update({ auto_prepare: on }).eq("feed_url", feedUrl);
+    setBusy(null);
+    if (error) setErr(error.message);
+    else setShows((s) => s?.map((x) => (x.feed_url === feedUrl ? { ...x, auto_prepare: on } : x)) ?? null);
+  };
+
+  const on = shows?.filter((s) => s.auto_prepare).length ?? 0;
+  return (
+    <section className="owner-card">
+      <h2>Auto-prepare shows</h2>
+      <p className="muted">
+        New episodes of the ticked shows get a transcript, ads and chapters when they arrive, within the monthly budget above. Every
+        show is off until you tick it. {shows ? `${on} of ${shows.length} on.` : ""}
+      </p>
+      {err && <p className="error">{err}</p>}
+      {!shows && !err && <p className="muted">Loading…</p>}
+      {shows?.map((s) => (
+        <label key={s.feed_url} className="owner-row">
+          <input type="checkbox" checked={s.auto_prepare} disabled={busy === s.feed_url} onChange={(e) => void set(s.feed_url, e.target.checked)} />
+          {s.title || s.feed_url}
+        </label>
+      ))}
+    </section>
   );
 }
 
