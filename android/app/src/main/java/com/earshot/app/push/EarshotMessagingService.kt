@@ -13,6 +13,7 @@ class EarshotMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         when (message.data["type"]) {
             "new_episode" -> Push.onNewEpisode(application as EarshotApp, message.data)
+            "owner_alert" -> Push.onOwnerAlert(application as EarshotApp, message.data) // phase 21: credit watch
             // Phase 20 (C5): the web player took playback; PlaybackService checks and pauses.
             "handoff" -> com.earshot.app.data.Handoff.nudges.tryEmit(Unit)
         }
