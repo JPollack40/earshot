@@ -78,6 +78,10 @@ interface PodcastDao {
         serial: Boolean,
     )
 
+    /** Phase 20 (B3): the one-time serial check after the v12 upgrade (feed field, not synced). */
+    @Query("UPDATE podcasts SET serial = :serial WHERE id = :id")
+    suspend fun setSerial(id: Long, serial: Boolean)
+
     /** Phase 20 (B3): this phone only, so not marked for sync. */
     @Query("UPDATE podcasts SET drip = :drip WHERE id = :id")
     suspend fun setDrip(id: Long, drip: Boolean)

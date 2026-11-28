@@ -167,7 +167,8 @@ export async function flush() {
   pendingPlaylists.clear();
   pendingSettings = false;
   const strip = <T extends { rev?: number }>(r: T) => {
-    const { rev: _rev, ...rest } = r;
+    // auto_prepare (016) is only set from the owner console, never sent back from a possibly older copy here.
+    const { rev: _rev, auto_prepare: _ap, ...rest } = r as T & { auto_prepare?: boolean };
     return rest;
   };
   try {
