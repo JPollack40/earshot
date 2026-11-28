@@ -458,6 +458,27 @@ class Repository(private val context: Context, private val db: AppDatabase) {
         return total
     }
 
+    /**
+     * Phase 20 (B3): once after the v12 upgrade, reads every show's feed (finished ones too) and sets
+     * only its serial flag, so serial shows are recognised without waiting for a refresh. Nothing
+     * else changes (no new episodes, no Inbox). Returns true when every feed was read.
+     */
+    suspend fun checkSerialShows(): Boolean = withContext(Dispatchers.IO) {
+        var ok = true
+        for (p in podcasts.getAll()) {
+            try {
+                val serial = fetchFeed(p.feedUrl).serial
+                if (serial != p.serial) podcasts.setSerial(p.id, serial)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ok = false
+                Log.w(TAG, "Serial check failed for \"${p.title}\"", e)
+            }
+        }
+        ok
+    }
+
     private fun fetchFeed(url: String): ParsedFeed {
         val conn = Http.open(url)
         try {
