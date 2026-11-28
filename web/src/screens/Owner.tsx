@@ -101,6 +101,10 @@ interface Config {
   banner: string | null;
   gemini_model: string | null;
   gemini_fallback_model: string | null;
+  // Phase 21 (D4), after 015
+  auto_prepare_on?: boolean;
+  auto_prepare_hours?: number;
+  auto_prepare_owners_only?: boolean;
 }
 interface Usage {
   deepgram_balance_usd: number | null;
@@ -108,6 +112,9 @@ interface Usage {
   deepgram_error: string | null;
   warn_below_usd: number;
   warned_at: string | null;
+  prepared_month?: string | null;
+  prepared_ms?: number;
+  prepared_count?: number;
 }
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "never");
@@ -117,6 +124,8 @@ const SWITCHES: { key: keyof Config; label: string }[] = [
   { key: "ad_finding_on", label: "Find ads" },
   { key: "transcribe_on", label: "Transcribe with Deepgram" },
   { key: "browse_ai_on", label: "Browse suggestions (Gemini)" },
+  { key: "auto_prepare_on", label: "Auto-prepare the shows ticked below (transcript, ads, chapters on arrival; uses Deepgram credit)" },
+  { key: "auto_prepare_owners_only", label: "Auto-prepare only your own shows (untick: friends' ticked shows too)" },
 ];
 const TEXTS: { key: keyof Config; label: string; hint: string }[] = [
   { key: "banner", label: "Banner", hint: "A short note at the top of everyone's app and web player. Empty = none." },
@@ -125,6 +134,7 @@ const TEXTS: { key: keyof Config; label: string; hint: string }[] = [
   { key: "hold_version", label: "Hold updates at", hint: "e.g. 1.1.0: the update check offers nothing newer." },
   { key: "gemini_model", label: "Gemini model", hint: "Empty = the function's secret or default." },
   { key: "gemini_fallback_model", label: "Gemini fallback model", hint: "Empty = the function's secret or default." },
+  { key: "auto_prepare_hours", label: "Auto-prepare budget (audio hours a month)", hint: "Deepgram stops preparing once this much audio is done this month." },
 ];
 
 export function OwnerPage({ nav }: { nav: Nav }) {
@@ -185,6 +195,7 @@ export function OwnerPage({ nav }: { nav: Nav }) {
     }
   };
 
+  const thisMonth = usage?.prepared_month?.slice(0, 7) === new Date().toISOString().slice(0, 7);
   const emailOf = new Map((overview?.people ?? []).map((p) => [p.user_id, p.email]));
 
   return (
@@ -212,6 +223,12 @@ export function OwnerPage({ nav }: { nav: Nav }) {
               {usage.warned_at ? ` Warning sent ${when(usage.warned_at)}.` : ""}
             </p>
             {usage.deepgram_error && <p className="error">{usage.deepgram_error}</p>}
+            {usage.prepared_ms != null && (
+              <p className="muted">
+                Auto-prepare this month: {thisMonth ? (usage.prepared_count ?? 0) : 0} episodes, {Math.round((thisMonth ? (usage.prepared_ms ?? 0) : 0) / 60_000)} minutes of audio
+                {config?.auto_prepare_hours != null ? ` of ${config.auto_prepare_hours} hours` : ""}.
+              </p>
+            )}
             <WarnLevel
               value={Number(usage.warn_below_usd)}
               onSave={async (v) => {
@@ -281,13 +298,13 @@ export function OwnerPage({ nav }: { nav: Nav }) {
         <h2>Switches</h2>
         {config ? (
           <>
-            {SWITCHES.map((s) => (
+            {SWITCHES.filter((s) => s.key in config).map((s) => (
               <label key={s.key} className="owner-row">
                 <input type="checkbox" checked={Boolean(config[s.key])} onChange={(e) => void saveConfig({ [s.key]: e.target.checked })} />
                 {s.label}
               </label>
             ))}
-            {TEXTS.map((t) => (
+            {TEXTS.filter((t) => t.key in config).map((t) => (
               <label key={t.key} className="owner-field">
                 <span>{t.label}</span>
                 <input
@@ -303,6 +320,7 @@ export function OwnerPage({ nav }: { nav: Nav }) {
               onClick={() => {
                 const patch: Record<string, string | null> = {};
                 for (const [k, v] of Object.entries(draft)) patch[k] = k === "paused_message" ? String(v) : String(v).trim() || null;
+                if ("auto_prepare_hours" in patch) (patch as Record<string, unknown>).auto_prepare_hours = Math.max(0, Number(patch.auto_prepare_hours) || 0);
                 void saveConfig(patch as Partial<Config>);
               }}
             >
@@ -313,6 +331,8 @@ export function OwnerPage({ nav }: { nav: Nav }) {
           <p className="muted">Loading…</p>
         )}
       </section>
+
+      <AutoPrepareShows />
 
       <section className="owner-card">
         <h2>Problem reports (latest 50)</h2>
@@ -331,6 +351,59 @@ export function OwnerPage({ nav }: { nav: Nav }) {
         ))}
       </section>
     </div>
+  );
+}
+
+/** Phase 21: which of your shows are auto-prepared (podcasts.auto_prepare, 016). Off unless ticked here. */
+function AutoPrepareShows() {
+  const [shows, setShows] = useState<{ feed_url: string; title: string; auto_prepare: boolean }[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    void supabase
+      .from("podcasts")
+      .select("feed_url,title,auto_prepare")
+      .eq("subscribed", true)
+      .order("title")
+      .then(({ data, error }) => {
+        if (error) setErr(error.message.includes("auto_prepare") ? "Run 016_auto_prepare_shows.sql first." : error.message);
+        else setShows((data ?? []) as { feed_url: string; title: string; auto_prepare: boolean }[]);
+      });
+  }, []);
+
+  const set = async (feedUrl: string, on: boolean) => {
+    setBusy(feedUrl);
+    const { error } = await supabase.from("podcasts").update({ auto_prepare: on }).eq("feed_url", feedUrl);
+    setBusy(null);
+    if (error) setErr(error.message);
+    else setShows((s) => s?.map((x) => (x.feed_url === feedUrl ? { ...x, auto_prepare: on } : x)) ?? null);
+  };
+
+  const on = shows?.filter((s) => s.auto_prepare).length ?? 0;
+  return (
+    <section className="owner-card">
+      <h2>Auto-prepared shows</h2>
+      <p className="muted">
+        New episodes of the ticked shows get a transcript, ads and chapters when they arrive, within the monthly budget above. Every
+        show is off until you tick it.
+      </p>
+      {err && <p className="error">{err}</p>}
+      {!shows && !err && <p className="muted">Loading…</p>}
+      {shows && (
+        <details>
+          <summary>
+            {on === 0 ? "None on" : shows.filter((s) => s.auto_prepare).map((s) => s.title || s.feed_url).join(", ")} ({on} of {shows.length}) · choose
+          </summary>
+          {shows.map((s) => (
+            <label key={s.feed_url} className="owner-row">
+              <input type="checkbox" checked={s.auto_prepare} disabled={busy === s.feed_url} onChange={(e) => void set(s.feed_url, e.target.checked)} />
+              {s.title || s.feed_url}
+            </label>
+          ))}
+        </details>
+      )}
+    </section>
   );
 }
 
