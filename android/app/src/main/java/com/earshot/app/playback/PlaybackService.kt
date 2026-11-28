@@ -315,6 +315,8 @@ class PlaybackService : MediaLibraryService() {
         }
         // Phase 20 (C4): Finish by, checked when it's set and every 15 s while playing.
         scope.launch { app.player.finishBy.collect { checkFinishBy() } }
+        // Phase 20 (C5): a push says another device took playback; check now instead of within 10 s.
+        scope.launch { Handoff.nudges.collect { if (player.playWhenReady) handoffReport(claim = false) } }
         scope.launch {
             var ticks = 0
             while (isActive) {

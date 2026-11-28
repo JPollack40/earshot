@@ -114,6 +114,8 @@ async function report(claim: boolean) {
   const h = data as Holder | null;
   if (!h) return;
   setHolder(h);
+  // Took playback: tell the phones at once (they'd otherwise notice within 10 s). Best effort.
+  if (claim && h.device === DEVICE) void supabase.functions.invoke("handoff-push", { body: {} }).catch(() => {});
   if (h.device !== DEVICE && player.snapshot().playing && player.snapshot().episode?.id === e.id) player.pause();
 }
 
