@@ -383,19 +383,26 @@ function AutoPrepareShows() {
   const on = shows?.filter((s) => s.auto_prepare).length ?? 0;
   return (
     <section className="owner-card">
-      <h2>Auto-prepare shows</h2>
+      <h2>Auto-prepared shows</h2>
       <p className="muted">
         New episodes of the ticked shows get a transcript, ads and chapters when they arrive, within the monthly budget above. Every
-        show is off until you tick it. {shows ? `${on} of ${shows.length} on.` : ""}
+        show is off until you tick it.
       </p>
       {err && <p className="error">{err}</p>}
       {!shows && !err && <p className="muted">Loading…</p>}
-      {shows?.map((s) => (
-        <label key={s.feed_url} className="owner-row">
-          <input type="checkbox" checked={s.auto_prepare} disabled={busy === s.feed_url} onChange={(e) => void set(s.feed_url, e.target.checked)} />
-          {s.title || s.feed_url}
-        </label>
-      ))}
+      {shows && (
+        <details>
+          <summary>
+            {on === 0 ? "None on" : shows.filter((s) => s.auto_prepare).map((s) => s.title || s.feed_url).join(", ")} ({on} of {shows.length}) · choose
+          </summary>
+          {shows.map((s) => (
+            <label key={s.feed_url} className="owner-row">
+              <input type="checkbox" checked={s.auto_prepare} disabled={busy === s.feed_url} onChange={(e) => void set(s.feed_url, e.target.checked)} />
+              {s.title || s.feed_url}
+            </label>
+          ))}
+        </details>
+      )}
     </section>
   );
 }
