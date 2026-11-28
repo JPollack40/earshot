@@ -6,20 +6,45 @@ import { useEffect, useState } from "react";
 import { callFunction, supabase } from "../supabase";
 import type { Nav } from "./common";
 
+// Asked once per signed-in account: cleared on every sign-in or sign-out, so switching accounts in the
+// same tab never keeps the last account's answer.
 let ownerCache: boolean | null = null;
+let ownerFor: string | null = null; // the user id ownerCache belongs to
 const ownerListeners = new Set<(v: boolean) => void>();
 
-/** Whether the signed-in person is an owner (asked once per visit; false until known or if 014 isn't run). */
+function publish(v: boolean) {
+  for (const l of ownerListeners) l(v);
+}
+
+function checkOwner(userId: string | null) {
+  ownerFor = userId;
+  ownerCache = false;
+  publish(false);
+  if (!userId) return;
+  void supabase.rpc("is_owner").then(({ data, error }) => {
+    if (ownerFor !== userId) return; // signed in as someone else meanwhile
+    ownerCache = !error && data === true;
+    publish(ownerCache);
+  });
+}
+
+supabase.auth.onAuthStateChange((_event, session) => {
+  const id = session?.user?.id ?? null;
+  if (id !== ownerFor) checkOwner(id);
+});
+
+/** Whether the signed-in person is an owner (false until known, when signed out, or if 014 isn't run). */
 export function useIsOwner(): boolean {
   const [v, setV] = useState<boolean>(ownerCache ?? false);
   useEffect(() => {
     ownerListeners.add(setV);
     if (ownerCache === null) {
-      ownerCache = false;
-      void supabase.rpc("is_owner").then(({ data, error }) => {
-        ownerCache = !error && data === true;
-        for (const l of ownerListeners) l(ownerCache);
+      void supabase.auth.getSession().then(({ data }) => {
+        const id = data.session?.user?.id ?? null;
+        if (ownerCache === null || id !== ownerFor) checkOwner(id);
       });
+    } else {
+      setV(ownerCache);
     }
     return () => {
       ownerListeners.delete(setV);
