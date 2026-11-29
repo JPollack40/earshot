@@ -22,6 +22,8 @@ import com.earshot.app.data.feed.Chapter
 import com.earshot.app.data.feed.ChaptersParser
 import com.earshot.app.data.feed.Persons
 import com.earshot.app.data.feed.FeedParser
+import com.earshot.app.data.feed.FeedValidators
+import com.earshot.app.data.feed.AudioReplaced
 import com.earshot.app.data.feed.OpmlFeed
 import com.earshot.app.data.feed.OpmlParser
 import com.earshot.app.data.feed.ParsedEpisode
@@ -410,6 +412,8 @@ class Repository(private val context: Context, private val db: AppDatabase) {
         val p = podcasts.get(id) ?: return
         val n = change(p)
         podcasts.updatePlayback(id, n.speed, n.smartSpeed, n.voiceBoost, n.skipBackMs, n.skipForwardMs)
+        // Row 28 (B11): this phone only (not synced), so it doesn't touch the sync stamp.
+        if (n.smartSpeedStrength != p.smartSpeedStrength) podcasts.setSmartSpeedStrength(id, n.smartSpeedStrength)
     }
 
     // ---- Refresh ----
@@ -417,7 +421,13 @@ class Repository(private val context: Context, private val db: AppDatabase) {
     /** Returns the number of new episodes found. */
     suspend fun refresh(podcast: Podcast, inbox: InboxMode = InboxMode.ALL_NEW): Int = withContext(Dispatchers.IO) {
         if (com.earshot.app.data.articles.Articles.isLocalFeed(podcast.feedUrl)) return@withContext 0 // phase 23: made on this phone
-        val feed = fetchFeed(podcast.feedUrl)
+        // Row 28 (K2): ask "anything new?" first; an unchanged feed isn't downloaded or parsed.
+        val fetched = fetchFeedIfChanged(podcast)
+        if (fetched == null) {
+            podcasts.setRefreshedAt(podcast.id, System.currentTimeMillis())
+            return@withContext 0
+        }
+        val feed = fetched.feed
         // Only the feed's fields: [podcast] may be stale, and its settings may have changed since.
         podcasts.updateMeta(
             id = podcast.id,
@@ -434,7 +444,31 @@ class Repository(private val context: Context, private val db: AppDatabase) {
         )
         // Rules use the podcast as it is now (they may have changed since [podcast] was read).
         val rules = podcasts.get(podcast.id) ?: podcast
-        saveEpisodes(podcast.id, podcast.feedUrl, feed, inbox, upload = podcast.subscribed, rules = rules.takeIf { it.subscribed })
+        val found = saveEpisodes(podcast.id, podcast.feedUrl, feed, inbox, upload = podcast.subscribed, rules = rules.takeIf { it.subscribed })
+        // Kept only now the episodes are saved, so a failed save is read in full next time.
+        if (fetched.etag != podcast.feedEtag || fetched.lastModified != podcast.feedLastModified) {
+            podcasts.setFeedValidators(podcast.id, fetched.etag, fetched.lastModified)
+        }
+        found
+    }
+
+    /** Row 28 (K2): a feed read in full, with the validators its server sent. */
+    private class FetchedFeed(val feed: ParsedFeed, val etag: String?, val lastModified: String?)
+
+    /**
+     * Row 28 (A19): the show replaced a downloaded episode's audio. The old file goes (unless it is
+     * playing right now: the player keeps reading it, and the new download replaces it), the episode
+     * is marked "updated audio", and the new audio is downloaded (subject to the usual network and
+     * storage rules; a video or HLS replacement isn't).
+     */
+    private suspend fun refetchReplacedAudio(e: Episode, oldPath: String?) {
+        Log.i(TAG, "Audio replaced by the show: \"${e.title}\", downloading it again")
+        val playing = e.id == com.earshot.app.playback.PlaybackService.protectedEpisodeId
+        if (!playing) oldPath?.let { runCatching { File(it).delete() } }
+        episodes.clearDownload(e.id)
+        episodes.setAudioUpdatedAt(e.id, System.currentTimeMillis())
+        if (com.earshot.app.playback.MediaSupport.of(e.audioUrl, e.mimeType) != null) return
+        if (!download(e.id)) Log.i(TAG, "Replaced audio of \"${e.title}\" not downloaded again: storage limit")
     }
 
     suspend fun refresh(podcastId: Long): Int = podcasts.get(podcastId)?.let { refresh(it) } ?: 0
@@ -480,6 +514,31 @@ class Repository(private val context: Context, private val db: AppDatabase) {
         ok
     }
 
+    /**
+     * Row 28 (K2): the feed, or null when its server answers 304 Not Modified to the ETag /
+     * Last-Modified it gave last time. The caller keeps the new validators only once the episodes are
+     * saved, so a broken fetch or save never stops the next refresh from reading the feed in full.
+     */
+    private fun fetchFeedIfChanged(podcast: Podcast): FetchedFeed? {
+        val conn = Http.open(podcast.feedUrl, headers = FeedValidators.requestHeaders(podcast.feedEtag, podcast.feedLastModified))
+        try {
+            if (conn.responseCode == java.net.HttpURLConnection.HTTP_NOT_MODIFIED) {
+                Log.i(TAG, "Feed unchanged (304): \"${podcast.title}\"")
+                return null
+            }
+            val feed = try {
+                conn.inputStream.use { FeedParser.parse(it) }
+            } catch (e: IOException) {
+                throw e
+            } catch (e: Exception) {
+                throw FeedFormatException("Couldn't read that feed (${e.message})", e)
+            }
+            return FetchedFeed(feed, FeedValidators.keep(conn.getHeaderField("ETag")), FeedValidators.keep(conn.getHeaderField("Last-Modified")))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     private fun fetchFeed(url: String): ParsedFeed {
         val conn = Http.open(url)
         try {
@@ -505,8 +564,14 @@ class Repository(private val context: Context, private val db: AppDatabase) {
         upload: Boolean,
         rules: Podcast? = null,
     ): Int {
-        val existing = episodes.idsForPodcast(podcastId).toHashSet()
+        // Row 28 (A19): each stored episode's audio address, size and download, to notice replaced audio.
+        val before = episodes.audioForPodcast(podcastId).associateBy { it.id }
+        val existing = before.keys
         val parsed = feed.episodes.map { it.toEntity(podcastId, feedUrl) }.distinctBy { it.id }
+        val replacedDownloads = parsed.filter { e ->
+            val old = before[e.id] ?: return@filter false
+            old.downloadState == DownloadState.DONE && AudioReplaced.replaced(old.audioUrl, old.enclosureBytes, e.audioUrl, e.enclosureBytes)
+        }
         val newest = parsed.filter { it.id !in existing }
         // New-episode rules (phase 7) apply to episodes found by a refresh of a subscribed podcast.
         val actions = if (inbox == InboxMode.ALL_NEW && rules != null) {
@@ -545,10 +610,12 @@ class Repository(private val context: Context, private val db: AppDatabase) {
                         season = e.season,
                         episodeNo = e.episodeNo,
                         personsJson = e.personsJson,
+                        enclosureBytes = e.enclosureBytes,
                     )
                 }
             }
         }
+        for (e in replacedDownloads) refetchReplacedAudio(e, before[e.id]?.localPath)
         // Rules that queue: oldest first, so the newest ends up first (play next) or last (end of queue).
         for (e in newest.sortedBy { it.pubDate }) {
             when (actions[e.id]) {
@@ -1046,6 +1113,7 @@ private fun ParsedEpisode.toEntity(podcastId: Long, feedUrl: String) = Episode(
     season = season,
     episodeNo = episodeNo,
     personsJson = Persons.toJson(persons),
+    enclosureBytes = enclosureBytes,
 )
 
 /** Which newly found episodes go to the Inbox. */

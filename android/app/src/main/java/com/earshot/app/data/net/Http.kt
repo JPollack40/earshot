@@ -16,6 +16,8 @@ object Http {
     /**
      * Opens a GET connection and follows redirects manually, including http -> https hops,
      * which HttpURLConnection will not follow on its own. Caller must disconnect().
+     * Row 28 (K2): a 304 Not Modified (only ever sent for a conditional request) is returned as is;
+     * the caller checks [HttpURLConnection.getResponseCode].
      */
     @Throws(IOException::class)
     fun open(url: String, maxRedirects: Int = 6, headers: Map<String, String> = emptyMap()): HttpURLConnection {
@@ -29,6 +31,7 @@ object Http {
             conn.setRequestProperty("Accept", "*/*")
             for ((k, v) in headers) conn.setRequestProperty(k, v)
             val code = conn.responseCode
+            if (code == HttpURLConnection.HTTP_NOT_MODIFIED) return conn
             if (code in 300..399) {
                 val location = conn.getHeaderField("Location")
                 conn.disconnect()

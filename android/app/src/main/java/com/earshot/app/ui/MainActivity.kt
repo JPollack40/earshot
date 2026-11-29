@@ -264,6 +264,22 @@ fun EarshotRoot(vm: AppViewModel) {
         PlayerSheet(vm, onDismiss = { vm.showPlayer = false })
     }
 
+    // Row 28 (A6): a video episode's size, before it is downloaded.
+    vm.videoDownloadAsk?.let { item ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { vm.videoDownloadAsk = null },
+            title = { androidx.compose.material3.Text("Download a video?") },
+            text = {
+                androidx.compose.material3.Text(
+                    com.earshot.app.playback.MediaSupport.videoWarning(item.episode.enclosureBytes),
+                    style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = vm::downloadVideoAnyway) { androidx.compose.material3.Text("Download anyway") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { vm.videoDownloadAsk = null }) { androidx.compose.material3.Text("Cancel") } },
+        )
+    }
+
     // Phase 13: this version's release notes, once after an update (or from Settings > About).
     vm.whatsNew?.let { notes ->
         val uri = androidx.compose.ui.platform.LocalUriHandler.current

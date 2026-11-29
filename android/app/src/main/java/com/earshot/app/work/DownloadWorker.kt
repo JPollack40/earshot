@@ -41,8 +41,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val dao = app.db.episodes()
         val episode = dao.get(id) ?: return Result.failure()
         // Row 26 (A6): an HLS playlist would be saved as a tiny text "episode", and a video would pull
-        // the whole video to play its sound. Refuse both (streaming a video still plays its sound).
-        com.earshot.app.playback.MediaSupport.of(episode.audioUrl, episode.mimeType)?.let { kind ->
+        // the whole video to play its sound. Refuse both (streaming a video still plays its sound),
+        // except a video she said to download anyway after seeing its size (row 28).
+        com.earshot.app.playback.MediaSupport.of(episode.audioUrl, episode.mimeType)?.takeIf { kind ->
+            !(kind == com.earshot.app.playback.MediaSupport.Kind.VIDEO && Settings.videoDownloadAllowed(app, id))
+        }?.let { kind ->
             android.util.Log.i("Earshot", "Not downloading \"${episode.title}\": $kind isn't supported")
             dao.setDownload(id, DownloadState.FAILED, 0, null)
             return Result.failure()

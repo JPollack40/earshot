@@ -71,6 +71,13 @@ fun AiDialog(vm: AppViewModel, item: EpisodeWithPodcast, onDismiss: () -> Unit) 
     val transcript by remember(id) { vm.transcript(id) }.collectAsStateWithLifecycle(null)
     val transcribing by vm.transcribing.collectAsStateWithLifecycle()
     val jump: (Long) -> Unit = { ms -> vm.player.seekTo(ms) }
+    // Row 28 (A18): the copy being played vs. the audio the transcript was made from.
+    val now by vm.player.state.collectAsStateWithLifecycle()
+    val timingsOff = transcript?.let { t ->
+        now.episodeId == id && com.earshot.app.data.transcript.TranscriptMatch.timingsOff(
+            t.audioDurationMs, if (t.timed) t.segments.maxOfOrNull { it.endMs } ?: 0L else 0L, now.durationMs,
+        )
+    } == true
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -172,7 +179,16 @@ fun AiDialog(vm: AppViewModel, item: EpisodeWithPodcast, onDismiss: () -> Unit) 
                     busy = busy(AiKinds.ADS),
                 ) { vm.generateAi(item, AiKinds.ADS) }
                 vm.aiErrors["$id|${AiKinds.ADS}"]?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-                if (transcript?.source == com.earshot.app.data.transcript.Transcripts.SOURCE_FEED) {
+                if (timingsOff) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        com.earshot.app.data.transcript.TranscriptMatch.NOTE + " Redo the transcript from this copy's audio to line them up again " +
+                            "(Deepgram, about 40 cents an hour; the ads are found again when it's done).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    MakeButton(label = "Redo the transcript", busy = transcribing[id] != null) { vm.transcribeWithGemini(id) }
+                } else if (transcript?.source == com.earshot.app.data.transcript.Transcripts.SOURCE_FEED) {
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "This transcript came from the podcast's feed, which can leave out the ads. Make your own from the audio with Deepgram " +

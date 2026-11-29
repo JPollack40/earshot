@@ -120,6 +120,8 @@ private fun episodeMeta(item: EpisodeWithPodcast, showPodcast: Boolean): String 
         com.earshot.app.data.feed.episodeBadge(e.season, e.episodeNo),
         formatDate(e.pubDate).takeIf { it.isNotEmpty() },
         timeText.takeIf { it.isNotEmpty() },
+        // Row 28 (A19): the show replaced the audio and it was downloaded again.
+        "Updated audio".takeIf { com.earshot.app.data.feed.AudioReplaced.showLabel(e.audioUpdatedAt, System.currentTimeMillis()) },
     ).joinToString(" • ")
 }
 

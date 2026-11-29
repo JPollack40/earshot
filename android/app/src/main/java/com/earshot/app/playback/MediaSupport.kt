@@ -6,8 +6,9 @@ package com.earshot.app.playback
  * - [Kind.HLS]: a streaming playlist (`.m3u8`, `application/x-mpegURL`, `vnd.apple.mpegurl`). Media3's
  *   HLS module isn't in the build, so it can neither stream nor download one. Playing it shows
  *   "not supported" (see [PlaybackErrors]); downloading it is refused.
- * - [Kind.VIDEO]: a video file. Streaming plays its sound as before (nothing is taken away), but a
- *   download is refused, because it would pull the whole video (often gigabytes) to play the sound.
+ * - [Kind.VIDEO]: a video file. Streaming plays its sound as before (nothing is taken away). Automatic
+ *   downloads skip it, because it would pull the whole video (often gigabytes) to play the sound; a
+ *   tapped Download first says how big it is and asks (row 28, A6 second step).
  *
  * Pure: no Android, so the JVM tests can run it.
  */
@@ -46,6 +47,18 @@ object MediaSupport {
     fun downloadRefusal(kind: Kind): String = when (kind) {
         Kind.HLS -> "This episode is a streaming playlist (HLS), which Earshot doesn't support. It can't be downloaded or played."
         Kind.VIDEO -> "This episode is a video file, which Earshot doesn't download. Stream it instead (Earshot plays the sound)."
+    }
+
+    /** Row 28 (A6): the question before downloading a video enclosure of [bytes] (0 = size not given). */
+    fun videoWarning(bytes: Long): String =
+        "This episode is a video file" + (if (bytes > 0) " (${sizeLabel(bytes)})" else ", size not given by the show") +
+            ". Downloading it saves the whole video to play its sound, which can take a lot of space and data. Streaming plays the sound without keeping the video."
+
+    /** "1.2 GB", "350 MB", "800 KB". */
+    fun sizeLabel(bytes: Long): String = when {
+        bytes >= 1_000_000_000L -> String.format(java.util.Locale.ROOT, "%.1f GB", bytes / 1_000_000_000.0)
+        bytes >= 1_000_000L -> "${bytes / 1_000_000L} MB"
+        else -> "${(bytes / 1_000L).coerceAtLeast(1)} KB"
     }
 
     /** Lower-case file extension of the address's path (no query or fragment), or "" if none. */

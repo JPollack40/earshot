@@ -82,6 +82,22 @@ object PlaybackErrors {
     fun shouldRetry(kind: Kind, attemptsSoFar: Int): Boolean =
         (kind == Kind.NETWORK || kind == Kind.SERVER) && attemptsSoFar < MAX_RETRIES
 
+    /**
+     * Row 28 (A4, second step): in the car, an error that retrying didn't fix moves on to a downloaded
+     * episode rather than leaving her in silence. The next downloaded episode to play after [currentId] failed: the first downloaded one after it in
+     * the queue, else the first downloaded one before it. [queue] is (episode id, downloaded) in queue order.
+     */
+    fun nextDownloaded(queue: List<Pair<String, Boolean>>, currentId: String): String? {
+        val at = queue.indexOfFirst { it.first == currentId }
+        val after = if (at >= 0) queue.drop(at + 1) else queue
+        val before = if (at >= 0) queue.take(at) else emptyList()
+        return (after + before).firstOrNull { it.second && it.first != currentId }?.first
+    }
+
+    /** Said (and shown in the car) when playback moved on by itself. */
+    fun movedOnMessage(nextTitle: String): String =
+        "This episode wouldn't play, so Earshot moved on to a downloaded one: $nextTitle. The other stays in your queue."
+
     /** One calm sentence plus the next step. Short enough for the car's error screen. */
     fun message(kind: Kind): String = when (kind) {
         Kind.NETWORK -> "Lost the connection, so the episode stopped. Tap play to try again, or play a downloaded episode."

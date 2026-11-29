@@ -148,6 +148,7 @@ class PlaybackService : MediaLibraryService() {
         skipPlayer.friendlyError = { e -> PlaybackErrors.message(errorKind(e)) }
         prefs = PlaybackPrefs.resolve(Settings.playbackDefaults(this).value, null)
         player.setPlaybackSpeed(prefs.speed)
+        audio.strength = prefs.smartSpeedStrength // row 28 (B11), before the first audio is configured
 
         val openApp = PendingIntent.getActivity(
             this,
@@ -317,6 +318,21 @@ class PlaybackService : MediaLibraryService() {
                     sentenceStarts = starts
                 }
         }
+        // Row 28 (A18): the audio length the loaded episode's transcript was made from, and where its speech ends.
+        scope.launch {
+            loadedEpisodeId
+                .flatMapLatest<String?, Triple<String?, Long, Long>> { id ->
+                    if (id == null) flowOf(Triple(null, 0L, 0L))
+                    else app.transcripts.observe(id).map { t ->
+                        Triple(id, t?.audioDurationMs ?: 0L, if (t != null && t.timed) t.segments.maxOfOrNull { it.endMs } ?: 0L else 0L)
+                    }
+                }
+                .collect { (id, madeFrom, lastEnd) ->
+                    transcriptFor = id
+                    transcriptMadeFromMs = madeFrom
+                    transcriptLastEndMs = lastEnd
+                }
+        }
         // Phase 24 (lab): the loaded episode's speaker-labelled segments, for per-speaker controls.
         scope.launch {
             loadedEpisodeId
@@ -380,6 +396,15 @@ class PlaybackService : MediaLibraryService() {
         if (player.playbackParameters.speed != p.speed) player.setPlaybackSpeed(p.speed)
         checkFinishBy() // phase 20: Finish by works from the new speed
         if (player.skipSilenceEnabled != p.smartSpeed) player.skipSilenceEnabled = p.smartSpeed
+        // Row 28 (B11): a new strength takes effect when the player reconfigures its audio, which a quick
+        // Smart Speed off-and-on asks for (drained first, so there is no gap or fade).
+        if (audio.strength != p.smartSpeedStrength) {
+            audio.strength = p.smartSpeedStrength
+            if (p.smartSpeed) {
+                player.skipSilenceEnabled = false
+                player.skipSilenceEnabled = true
+            }
+        }
         audio.voiceBoost.enabled = p.voiceBoost
         skipPlayer.backMs = p.skipBackMs
         skipPlayer.forwardMs = p.skipForwardMs
@@ -493,7 +518,7 @@ class PlaybackService : MediaLibraryService() {
             skippedJson = ep.episode.skippedChapters
             skipped = SkippedChapters.parse(skippedJson)
         }
-        if (ads.isNotEmpty() && adsFor == id && Settings.adSkip(app).value == AdSkip.AUTO) {
+        if (ads.isNotEmpty() && adsFor == id && adMode(id) == AdSkip.AUTO) {
             val to = AdSkip.skipTarget(ads, pos, adsSkipped)
             if (to != null) {
                 adsSkipped = adsSkipped + ads.filter { it.startMs in pos - 1..to }.map { it.startMs } +
@@ -757,6 +782,30 @@ class PlaybackService : MediaLibraryService() {
     private var bookmarkFlash = false
     private var bookmarkFlashJob: Job? = null
 
+    // ---- Row 28 (A18): ad times from another copy of the audio ----
+
+    private var transcriptFor: String? = null
+    private var transcriptMadeFromMs = 0L
+    private var transcriptLastEndMs = 0L
+    private var timingsReportedFor: String? = null
+
+    /**
+     * The ad mode for [id]: her setting, except that Automatic becomes the Skip ad button when this
+     * copy of the audio isn't the length the transcript was made from (the ads may sit elsewhere).
+     */
+    private fun adMode(id: String): String {
+        val mode = Settings.adSkip(app).value
+        if (mode != AdSkip.AUTO || transcriptFor != id) return mode
+        val played = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return mode
+        if (!com.earshot.app.data.transcript.TranscriptMatch.timingsOff(transcriptMadeFromMs, transcriptLastEndMs, played)) return mode
+        if (timingsReportedFor != id) {
+            timingsReportedFor = id
+            Log.i(TAG, "Ad times: transcript made from ${transcriptMadeFromMs} ms (speech to ${transcriptLastEndMs} ms), this copy $played ms: Skip ad button instead")
+            Toast.makeText(applicationContext, com.earshot.app.data.transcript.TranscriptMatch.NOTE, Toast.LENGTH_LONG).show()
+        }
+        return AdSkip.BUTTON
+    }
+
     private fun buttons() = PlayerButtons.all(prefs.skipBackMs, prefs.skipForwardMs, bookmarkFlash, skipAd = adNow != null)
 
     /** Phase 13: the found ad playing now when ads are on Manual (the car shows Skip ad), else null. */
@@ -764,7 +813,7 @@ class PlaybackService : MediaLibraryService() {
 
     private fun updateAdButton() {
         val id = player.currentMediaItem?.mediaId
-        val ad = if (id != null && adsFor == id && ads.isNotEmpty() && Settings.adSkip(app).value == AdSkip.BUTTON &&
+        val ad = if (id != null && adsFor == id && ads.isNotEmpty() && adMode(id) == AdSkip.BUTTON &&
             player.playbackState == Player.STATE_READY
         ) AdSkip.current(ads, player.currentPosition) else null
         if (ad != adNow) {
@@ -861,7 +910,7 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun trackTimeSaved() {
         val now = SystemClock.elapsedRealtime()
-        val frames = audio.silence.skippedFrames
+        val frames = audio.getSkippedOutputFrameCount()
         // The count restarts from zero when the audio is flushed (seeks, new episode).
         val newFrames = if (frames >= lastSkippedFrames) frames - lastSkippedFrames else frames
         lastSkippedFrames = frames
@@ -970,9 +1019,41 @@ class PlaybackService : MediaLibraryService() {
             return
         }
         val text = PlaybackErrors.message(kind)
+        // Row 28 (A4, second step): in the car, after the retries, carry on with the next downloaded episode.
+        if (inCar() && id != null) {
+            scope.launch {
+                val queue = repo.episodes.getQueue()
+                val nextId = PlaybackErrors.nextDownloaded(queue.map { it.episode.id to isDownloaded(it) }, id)
+                val next = queue.firstOrNull { it.episode.id == nextId }
+                if (next == null) {
+                    showPlaybackError(text, kind)
+                    return@launch
+                }
+                Log.i(TAG, "Playback error in the car: moving on to downloaded \"${next.episode.title}\"")
+                val moved = PlaybackErrors.movedOnMessage(next.episode.title)
+                Toast.makeText(applicationContext, moved, Toast.LENGTH_LONG).show()
+                app.player.reportIssue(PlaybackIssue(moved, canRetry = false))
+                errorRetries = 0
+                repo.queueFirst(next.episode.id)
+                load(next, EpisodeMedia.startPosition(next), play = true)
+            }
+            reportPlaybackError(error, kind, id)
+            return
+        }
+        showPlaybackError(text, kind)
+        reportPlaybackError(error, kind, id)
+    }
+
+    private fun isDownloaded(e: EpisodeWithPodcast): Boolean =
+        e.episode.downloadState == com.earshot.app.data.db.DownloadState.DONE && e.episode.localPath?.let { java.io.File(it).exists() } == true
+
+    private fun showPlaybackError(text: String, kind: PlaybackErrors.Kind) {
         Toast.makeText(applicationContext, text, Toast.LENGTH_LONG).show()
         val canRetry = kind == PlaybackErrors.Kind.NETWORK || kind == PlaybackErrors.Kind.SERVER || kind == PlaybackErrors.Kind.OTHER
         app.player.reportIssue(PlaybackIssue(text, canRetry))
+    }
+
+    private fun reportPlaybackError(error: PlaybackException, kind: PlaybackErrors.Kind, id: String?) {
         // Not every dead zone: only errors worth a look go to her own problem reports.
         if (kind != PlaybackErrors.Kind.NETWORK && kind != PlaybackErrors.Kind.SERVER) {
             val title = player.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty()

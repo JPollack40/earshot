@@ -796,11 +796,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun download(item: EpisodeWithPodcast) {
-        // Row 26 (A6): HLS playlists and video files aren't downloaded; say so instead of failing.
+        // Row 26 (A6): HLS playlists aren't downloaded; say so instead of failing. Row 28: a video asks first.
         com.earshot.app.playback.MediaSupport.of(item.episode.audioUrl, item.episode.mimeType)?.let {
+            if (it == com.earshot.app.playback.MediaSupport.Kind.VIDEO) {
+                videoDownloadAsk = item
+                return
+            }
             say(com.earshot.app.playback.MediaSupport.downloadRefusal(it))
             return
         }
+        viewModelScope.launch { if (!repo.download(item.episode.id)) sayOverStorageCap() }
+    }
+
+    /** Row 28 (A6): a video episode waiting for "Download anyway" (the size question is showing). */
+    var videoDownloadAsk by mutableStateOf<EpisodeWithPodcast?>(null)
+
+    fun downloadVideoAnyway() {
+        val item = videoDownloadAsk ?: return
+        videoDownloadAsk = null
+        Settings.allowVideoDownload(app, item.episode.id)
         viewModelScope.launch { if (!repo.download(item.episode.id)) sayOverStorageCap() }
     }
 
