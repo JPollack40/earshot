@@ -8,6 +8,7 @@ import { Art, EpisodeItem, type Nav } from "./common";
 import { Glyph, Icon } from "./Icons";
 import { ANDROID_APP_URL, AppearanceMenu, Hero, newCounts, signOut } from "./Sidebar";
 import { PlaylistsTab, TidyPanel, tidyLabel } from "./Playlists";
+import { ForYouRow } from "./ForYou";
 import { LooseEnds, NewEpisodesTab, PinnedOrder, QueueSortBar, looseEndIds } from "./Triage";
 
 export type Tab = "queue" | "new" | "latest" | "playlists" | "podcasts";
@@ -231,6 +232,7 @@ export function Library({ nav, tab }: { nav: Nav; tab: Tab }) {
 
       {s.loaded && tab === "new" && (
         <>
+          <ForYouRow nav={nav} />
           <NewEpisodesTab
             inbox={inbox}
             titleOf={titleOf}

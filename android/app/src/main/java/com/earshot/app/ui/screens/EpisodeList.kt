@@ -87,6 +87,7 @@ fun EpisodeSheetFor(
         markRange?.let { all -> MarkRange.pick(all.map { it.episode }, item.episode, MarkRange.Direction.NEWER, now.episodeId) }
     }
     var confirm by remember { mutableStateOf<MarkRange.Direction?>(null) }
+    var sending by remember { mutableStateOf(false) }
     EpisodeSheet(
         item = item,
         onDismiss = onDismiss,
@@ -113,7 +114,13 @@ fun EpisodeSheetFor(
         notes = notes,
         onQueueEarlierParts = notes?.part?.earlierUnplayed?.takeIf { it.isNotEmpty() }?.let { ids -> { vm.queueEarlierPartsFirst(item, ids) } },
         stepper = stepper,
+        onSend = { sending = true },
+        onFollowPerson = { name -> vm.forYou.follow(name) },
     )
+    // Row 33b: Send to a friend, from the episode's own position when it's been started.
+    if (sending) {
+        SendDialog(vm, item, startMs = item.episode.positionMs.takeIf { !item.episode.played } ?: 0L, endMs = null) { sending = false }
+    }
 
     val direction = confirm
     val pick = when (direction) {

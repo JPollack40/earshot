@@ -9,6 +9,8 @@ import { episodeMeta, safeHtml } from "../util";
 import * as notes from "../notes";
 import { pickRange, type Direction } from "../markRange";
 import { Glyph } from "./Icons";
+import { SendDialog } from "./ForYou";
+import * as social from "../social";
 import { queueEarlierFirst } from "../triage";
 
 export interface Nav {
@@ -244,6 +246,22 @@ export function EpisodeSheet({
   const hasTranscript = n.transcripts.has(e.id);
   const transcribing = n.transcribing.get(e.id);
   const bookmarkCount = notes.bookmarks(n, e.id).length;
+  // Row 33b: Send to a friend (from where you are in it, when started), and follow the episode's people.
+  const [sending, setSending] = useState(false);
+  const people = feed?.episodePersons?.[e.id] ?? [];
+  if (sending) {
+    const pod = store.getState().podcasts.get(e.feed_url);
+    return (
+      <SendDialog
+        e={e}
+        podcastTitle={podcastTitle ?? pod?.title ?? feed?.title ?? ""}
+        imageUrl={pod?.image_url ?? feed?.imageUrl ?? null}
+        startMs={e.played ? 0 : e.position_ms}
+        endMs={null}
+        onClose={onClose}
+      />
+    );
+  }
   return (
     <div className="scrim" onClick={onClose}>
       <div className="sheet" onClick={(ev) => ev.stopPropagation()}>
@@ -302,7 +320,17 @@ export function EpisodeSheet({
           <button onClick={() => store.setStarred(e, !e.starred, feed)} aria-pressed={!!e.starred}>
             {e.starred ? "★ Starred" : "☆ Star"}
           </button>
+          <button onClick={() => setSending(true)}>Send to a friend</button>
         </div>
+        {people.length > 0 && (
+          <div className="actions">
+            {[...new Set(people.map((p) => p.name))].slice(0, 4).map((name) => (
+              <button key={name} title="Their new episodes on other shows show up in Friends and alerts" onClick={act(() => void social.follow(name).catch(() => {}))}>
+                Follow {name}
+              </button>
+            ))}
+          </div>
+        )}
         {extras?.partButton && extras.earlierParts && extras.earlierParts.length > 0 && (
           <div className="actions">
             <button

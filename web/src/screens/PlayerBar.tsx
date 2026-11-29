@@ -10,6 +10,7 @@ import { Art, PlayerError, PodcastLink, type Nav } from "./common";
 import { Icon } from "./Icons";
 import { BookmarkButton, TranscriptButton } from "./Notes";
 import { HistoryButton } from "./History";
+import { SendMomentButton } from "./ForYou";
 import { AiPanel } from "./AiPanel";
 import { FINISH_CHOICES_MS, finishLabel } from "../finish";
 
@@ -232,6 +233,7 @@ export function PlayerBar({ prefs, podcast, nav }: { prefs: PlaybackDefaults; po
             <JumpBackButton />
             <SkipAdButton adSkip={prefs.adSkip ?? "button"} />
             <BookmarkButton />
+            <SendMomentButton />
             <TranscriptButton nav={nav} />
             <HistoryButton />
             <AudioChips prefs={prefs} podcast={podcast} />
@@ -302,6 +304,7 @@ export function PlayerBar({ prefs, podcast, nav }: { prefs: PlaybackDefaults; po
         <JumpBackButton />
         <SkipAdButton adSkip={prefs.adSkip ?? "button"} />
         <BookmarkButton />
+        <SendMomentButton />
         <TranscriptButton nav={nav} />
         <HistoryButton />
         <button className="icon" title="More" onClick={() => setMore(!more)}>

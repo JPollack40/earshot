@@ -32,7 +32,7 @@ Tests in `web/tests/` (Vitest, mostly the shared vectors).
 
 **`supabase/`**: `migrations/NNN_*.sql` (run by hand, in order, in the SQL Editor; RLS on every table),
 `functions/<name>/index.ts` (Deno edge functions: `podcast-search`, `feed-proxy`, `transcribe`, `ai`,
-`browse`, `new-episodes`, `owner` (owner console), `handoff-push`; deployed by pasting into the dashboard editor), `tests/` (sync rules in PGlite).
+`browse`, `new-episodes`, `owner` (owner console), `handoff-push`, `friend-push`; deployed by pasting into the dashboard editor), `tests/` (sync rules in PGlite).
 See `supabase/README.md`.
 
 **`shared/test-vectors/`**: JSON cases both Kotlin and TypeScript tests run, so phone and web follow the

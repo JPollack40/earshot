@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.outlined.Subject
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.PlaylistRemove
 import androidx.compose.material.icons.filled.CheckCircle
@@ -316,6 +317,10 @@ fun EpisodeSheet(
     onMoveToBottom: (() -> Unit)? = null,
     /** Phase 16: a tapped timestamp in the show notes ("12:34", "1:02:03") plays from there. */
     onTimestamp: ((Long) -> Unit)? = null,
+    /** Row 33b: Send to a friend (or make a link). */
+    onSend: (() -> Unit)? = null,
+    /** Row 33b: follow one of the episode's people (podcast:person). */
+    onFollowPerson: ((String) -> Unit)? = null,
     /** Row 36 (D10): star or unstar. */
     onToggleStar: (() -> Unit)? = null,
     /** Row 36 (D11, D12): part and rerun details for this episode. */
@@ -393,6 +398,19 @@ fun EpisodeSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    // Row 33b: follow a host or guest; their new episodes on other shows reach Friends and alerts.
+                    if (onFollowPerson != null && people.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            people.map { it.name }.distinct().take(4).forEach { name ->
+                                Text(
+                                    "Follow $name",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.clickable(onClickLabel = "Follow $name") { onFollowPerson(name) }.padding(vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -419,6 +437,13 @@ fun EpisodeSheet(
                     Icon(if (e.played) Icons.Outlined.RadioButtonUnchecked else Icons.Filled.CheckCircle, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(if (e.played) "Unplayed" else "Played")
+                }
+                if (onSend != null) {
+                    OutlinedButton(onClick = onSend) {
+                        Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Send to a friend")
+                    }
                 }
                 if (onToggleStar != null) {
                     OutlinedButton(onClick = onToggleStar) {

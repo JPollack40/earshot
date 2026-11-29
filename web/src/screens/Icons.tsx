@@ -2,6 +2,15 @@
 import { useAppearance } from "../appearance";
 
 const paths: Record<string, React.ReactNode> = {
+  // Row 33b: Send to a friend, Friends and alerts.
+  send: <path d="M4 12 20 4l-6 16-3-7z" />,
+  friends: (
+    <>
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6" />
+      <path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .8 3 2.8 3 6" />
+    </>
+  ),
   queue: (
     <>
       <path d="M4 6h16M4 12h10M4 18h7" />

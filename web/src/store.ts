@@ -6,6 +6,7 @@ import { feedKey } from "./util";
 import { flushNotes, pullNotes, resetNotes } from "./notes";
 import { flushTerms, hasPendingTerms, pullTerms, resetTerms } from "./terms";
 import { filtersOf, type PlaylistFilters, type PlaylistRow } from "./playlists";
+import { pullSpeakerNames, resetSpeakerNames } from "./speakers";
 
 // The web player's copy of the library, synced with the same Supabase tables as the phone.
 // A change here is applied locally at once and uploaded shortly after; the server keeps the newest
@@ -115,6 +116,7 @@ export async function pull() {
     await pullNotes();
     // Row 33: each show's Names and terms and word fixes (skipped quietly until 021 has been run).
     await pullTerms();
+    await pullSpeakerNames(); // row 33b
   } catch (e) {
     state.error = e instanceof Error ? e.message : String(e);
   } finally {
@@ -128,6 +130,7 @@ export function resetStore() {
   lastRev.podcasts = lastRev.episodes = lastRev.settings = lastRev.playlists = 0;
   resetNotes();
   resetTerms();
+  resetSpeakerNames();
   emit();
 }
 

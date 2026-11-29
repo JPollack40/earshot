@@ -40,6 +40,12 @@ object Push {
     const val CHANNEL = "new_episodes"
     const val ACTION_PLAY = "com.earshot.app.PLAY_EPISODE"
     const val EXTRA_EPISODE = "episode_id"
+    /** Row 33b: sends from friends, topic alerts and followed people get their own channel (switchable in Android). */
+    const val CHANNEL_FRIENDS = "friends_alerts"
+    const val ACTION_FOR_YOU = "com.earshot.app.FOR_YOU"
+    const val ACTION_PLAY_AT = "com.earshot.app.PLAY_AT"
+    const val EXTRA_START_MS = "start_ms"
+    const val EXTRA_NOTIFICATION = "notification_id"
     private const val PREFS = "push"
     private const val KEY_TOKEN = "registered_token"
 
@@ -49,6 +55,9 @@ object Push {
     fun init(app: EarshotApp) {
         app.getSystemService(NotificationManager::class.java)?.createNotificationChannel(
             NotificationChannel(CHANNEL, "New episodes", NotificationManager.IMPORTANCE_DEFAULT),
+        )
+        app.getSystemService(NotificationManager::class.java)?.createNotificationChannel(
+            NotificationChannel(CHANNEL_FRIENDS, "Friends and alerts", NotificationManager.IMPORTANCE_DEFAULT),
         )
         if (!configured) {
             Log.i(TAG, "Push: Firebase isn't set up (no google-services.json), notifications are off")
@@ -167,6 +176,61 @@ object Push {
             .build()
         try {
             NotificationManagerCompat.from(app).notify("owner_alert".hashCode(), n)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Push: notifications not allowed", e)
+        }
+    }
+
+    /**
+     * Row 33b: "Serena sent you ..." (type friend_send), a topic alert (topic_alert: plays from the moment) or a
+     * followed person's new episode (person_episode). Tapping opens Friends and alerts; Play plays.
+     */
+    fun onFriendsAlert(app: EarshotApp, data: Map<String, String>) {
+        val type = data["type"] ?: return
+        val key = (data["send_id"] ?: data["hit_id"] ?: data["episode_id"] ?: type).hashCode()
+        val (title, body) = when (type) {
+            "friend_send" -> {
+                val who = data["from"]?.ifBlank { null } ?: "A friend"
+                val at = data["start_ms"]?.toLongOrNull()?.takeIf { it > 0 }?.let { " (from ${com.earshot.app.ui.formatClock(it)})" }.orEmpty()
+                val note = data["note"]?.ifBlank { null }?.let { "\n\u201C$it\u201D" }.orEmpty()
+                "$who sent you an episode" to "${data["title"].orEmpty()}$at · ${data["podcast"].orEmpty()}$note"
+            }
+            "topic_alert" -> {
+                val at = data["start_ms"]?.toLongOrNull()?.let { com.earshot.app.ui.formatClock(it) }.orEmpty()
+                "\u201C${data["query"].orEmpty()}\u201D at $at" to "${data["title"].orEmpty()}\n${data["snippet"].orEmpty()}"
+            }
+            "person_episode" -> "New with ${data["person"].orEmpty()}" to "${data["title"].orEmpty()} · ${data["podcast"].orEmpty()}"
+            else -> return
+        }
+        val open = PendingIntent.getActivity(
+            app, key,
+            Intent(app, MainActivity::class.java).setAction(ACTION_FOR_YOU).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val b = NotificationCompat.Builder(app, CHANNEL_FRIENDS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(body.lineSequence().first())
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+        // A topic alert's episode is in the library (it's your transcript): Play goes straight to the moment.
+        val episodeId = data["episode_id"]
+        if (type == "topic_alert" && !episodeId.isNullOrBlank()) {
+            val play = PendingIntent.getActivity(
+                app, key + 1,
+                Intent(app, MainActivity::class.java)
+                    .setAction(ACTION_PLAY_AT)
+                    .putExtra(EXTRA_EPISODE, episodeId)
+                    .putExtra(EXTRA_START_MS, data["start_ms"]?.toLongOrNull() ?: 0L)
+                    .putExtra(EXTRA_NOTIFICATION, key)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            b.addAction(R.drawable.ic_notification, "Play", play)
+        }
+        try {
+            NotificationManagerCompat.from(app).notify(key, b.build())
         } catch (e: SecurityException) {
             Log.w(TAG, "Push: notifications not allowed", e)
         }

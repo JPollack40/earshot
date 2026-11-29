@@ -31,7 +31,12 @@
 // ignore the feed's transcript (podcasts.own_transcript, 017: Behind the Bastards' leaves out the ads); then
 // Deepgram transcribes it anyway and replaces the feed copy. Uses DEEPGRAM_API_KEY.
 //
-// Returns { feeds, lookedUp, checked, found, added, notified, credit, prepared, titled, errors }.
+// Row 33b (needs 023 and 024; each part is skipped quietly without them): pushes for Send to a friend when the
+// friend-push call didn't happen, for topic alerts (saved transcript searches matched by a trigger when a new
+// transcript is saved) and for new episodes of followed people, which it also looks up in Podcast Index
+// (/search/byperson, each name at most every 6 hours, 5 names a run).
+//
+// Returns { feeds, lookedUp, checked, found, added, notified, credit, prepared, people, pushed33b, titled, errors }.
 
 const API = "https://api.podcastindex.org/api/1.0";
 const BATCH = 200; // Podcast Index's limit of feed ids per byfeedid call
@@ -546,6 +551,217 @@ async function titleBookmarks(deadline: number, errors: string[]): Promise<numbe
   return titled;
 }
 
+// ---------------------------------------------------------------- row 33b: friends, topic alerts, people
+
+/** Same as normalizeUrl's feed key on the apps: no scheme, no "www.", no trailing slash, lower case. */
+function feedKey(url: string): string {
+  return url.trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/^www\./, "").replace(/\/+$/, "");
+}
+
+type PushJob = { user_id: string; data: Record<string, string> };
+
+/** Sends each job's data message to every phone of its person. Returns how many were sent. */
+async function pushJobs(jobs: PushJob[], errors: string[]): Promise<number> {
+  const raw = Deno.env.get("FCM_SERVICE_ACCOUNT");
+  if (!raw || jobs.length === 0) return 0;
+  const users = [...new Set(jobs.map((j) => j.user_id))];
+  const devices = await db(`push_devices?select=user_id,token&user_id=in.(${users.join(",")})`) as { user_id: string; token: string }[];
+  if (devices.length === 0) return 0;
+  const sa = JSON.parse(raw) as ServiceAccount;
+  const token = await fcmAccessToken(sa);
+  let sent = 0;
+  for (const j of jobs) {
+    for (const d of devices.filter((d) => d.user_id === j.user_id)) {
+      const res = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ message: { token: d.token, data: j.data, android: { priority: "high", ttl: "86400s" } } }),
+      });
+      if (res.ok) sent++;
+      else {
+        const body = await res.text();
+        if (res.status === 404 || body.includes("UNREGISTERED")) {
+          await db(`push_devices?token=eq.${encodeURIComponent(d.token)}`, { method: "DELETE" });
+        } else {
+          errors.push(`FCM (row 33b): HTTP ${res.status} ${body.slice(0, 200)}`);
+        }
+      }
+    }
+  }
+  return sent;
+}
+
+/** Marks rows pushed and returns only the ones this run claimed (so nothing is pushed twice). */
+// deno-lint-ignore no-explicit-any
+async function claim(table: string, filter: string): Promise<any[]> {
+  return await db(`${table}?${filter}&pushed_at=is.null&select=*`, {
+    method: "PATCH",
+    headers: { Prefer: "return=representation" },
+    body: JSON.stringify({ pushed_at: new Date().toISOString() }),
+  }) as any[]; // deno-lint-ignore no-explicit-any
+}
+
+/**
+ * Pushes what's waiting: sends whose friend-push call didn't happen (older than 2 minutes, newer than a day),
+ * new topic alert hits (024; the trigger already left out old episodes and alerts with push off) and new episodes
+ * of followed people whose follow has push on. Each part is skipped quietly until its SQL file has been run.
+ */
+async function pushPending(errors: string[]): Promise<number> {
+  const now = Date.now();
+  const jobs: PushJob[] = [];
+  // Sends (023).
+  try {
+    const waiting = await db(
+      `sends?select=id&recipient_id=not.is.null&pushed_at=is.null&created_at=lt.${new Date(now - 120_000).toISOString()}&created_at=gt.${new Date(now - 86400_000).toISOString()}&limit=50`,
+    ) as { id: string }[];
+    for (const w of waiting) {
+      for (const s of await claim("sends", `id=eq.${w.id}`)) {
+        jobs.push({
+          user_id: s.recipient_id,
+          data: {
+            type: "friend_send", send_id: s.id, from: s.sender_name ?? "", episode_id: s.episode_id ?? "", title: s.episode_title ?? "",
+            podcast: s.podcast_title ?? "", image: s.image_url ?? "", start_ms: String(s.start_ms ?? 0), note: String(s.note ?? "").slice(0, 300),
+          },
+        });
+      }
+    }
+  } catch (e) {
+    if (!/404|PGRST205|does not exist/.test((e as Error).message)) errors.push(`Sends: ${(e as Error).message}`);
+  }
+  // Topic alert hits (024).
+  try {
+    const hits = await claim("topic_hits", `created_at=gt.${new Date(now - 2 * 86400_000).toISOString()}`);
+    if (hits.length) {
+      const ids = [...new Set(hits.map((h) => `"${h.episode_id}"`))].join(",");
+      const eps = await db(`episodes?select=user_id,id,title,feed_url&id=in.(${ids})`) as { user_id: string; id: string; title: string; feed_url: string }[];
+      for (const h of hits) {
+        const ep = eps.find((e) => e.user_id === h.user_id && e.id === h.episode_id);
+        jobs.push({
+          user_id: h.user_id,
+          data: { type: "topic_alert", hit_id: h.id, query: h.query ?? "", episode_id: h.episode_id, start_ms: String(h.start_ms ?? 0), snippet: String(h.snippet ?? "").slice(0, 300), title: ep?.title ?? "" },
+        });
+      }
+    }
+  } catch (e) {
+    if (!/404|PGRST205|does not exist/.test((e as Error).message)) errors.push(`Topic alerts: ${(e as Error).message}`);
+  }
+  // Followed people (024): claim every new one; push only where the follow has push on.
+  try {
+    const found = await claim("person_episodes", `found_at=gt.${new Date(now - 86400_000).toISOString()}`);
+    if (found.length) {
+      const follows = await db(`followed_people?select=user_id,name_key&push=is.true&user_id=in.(${[...new Set(found.map((f) => f.user_id))].join(",")})`) as { user_id: string; name_key: string }[];
+      const on = new Set(follows.map((f) => `${f.user_id}|${f.name_key}`));
+      for (const f of found) {
+        if (!on.has(`${f.user_id}|${f.name_key}`)) continue;
+        jobs.push({ user_id: f.user_id, data: { type: "person_episode", person: f.person ?? "", episode_id: f.episode_id, title: f.title ?? "", podcast: f.podcast_title ?? "", image: f.image_url ?? "" } });
+      }
+    }
+  } catch (e) {
+    if (!/404|PGRST205|does not exist/.test((e as Error).message)) errors.push(`People: ${(e as Error).message}`);
+  }
+  return await pushJobs(jobs, errors);
+}
+
+const PERSON_EVERY_MS = 6 * 3600_000; // each followed name is looked up at most every 6 hours
+const PERSON_WINDOW_S = 14 * 86400; // episodes from the last 14 days count as new
+const PEOPLE_PER_RUN = 5;
+
+/**
+ * Follow a person (024): asks Podcast Index for recent episodes with each followed name (person tags, titles and
+ * descriptions), and lists those on shows the follower doesn't follow in their person_episodes. Returns how many
+ * rows were added.
+ */
+async function checkPeople(deadline: number, errors: string[]): Promise<number> {
+  let follows: { user_id: string; name_key: string; name: string }[];
+  try {
+    follows = await db("followed_people?select=user_id,name_key,name") as typeof follows;
+  } catch (_) {
+    return 0; // 024 not run yet
+  }
+  if (follows.length === 0) return 0;
+  const checks = await db("person_checks?select=name_key,checked_at") as { name_key: string; checked_at: string | null }[];
+  const last = new Map(checks.map((c) => [c.name_key, Date.parse(c.checked_at ?? "") || 0]));
+  const names = new Map<string, string>();
+  for (const f of follows) if (!names.has(f.name_key)) names.set(f.name_key, f.name);
+  const due = [...names.entries()]
+    .filter(([k]) => Date.now() - (last.get(k) ?? 0) > PERSON_EVERY_MS)
+    .sort((a, b) => (last.get(a[0]) ?? 0) - (last.get(b[0]) ?? 0))
+    .slice(0, PEOPLE_PER_RUN);
+  if (due.length === 0) return 0;
+  // Shows each follower already follows: those episodes are in their New Episodes anyway.
+  const users = [...new Set(follows.map((f) => f.user_id))];
+  const subs = await db(`podcasts?select=user_id,feed_url&subscribed=is.true&user_id=in.(${users.join(",")})`) as { user_id: string; feed_url: string }[];
+  const followed = new Set(subs.map((p) => `${p.user_id}|${feedKey(p.feed_url)}`));
+  const feedUrls = new Map<number, string>();
+  let added = 0;
+  for (const [key, name] of due) {
+    if (Date.now() > deadline) break;
+    try {
+      const r = await podcastIndex(`/search/byperson?q=${encodeURIComponent(name)}&max=60&fulltext`);
+      // deno-lint-ignore no-explicit-any
+      const items: any[] = Array.isArray(r?.items) ? r.items : [];
+      const since = Math.floor(Date.now() / 1000) - PERSON_WINDOW_S;
+      const people = follows.filter((f) => f.name_key === key);
+      const rows = [];
+      for (const it of items) {
+        const audio = typeof it.enclosureUrl === "string" ? it.enclosureUrl : "";
+        if (!audio || (it.datePublished ?? 0) < since) continue;
+        let feedUrl = typeof it.feedUrl === "string" ? it.feedUrl : "";
+        if (!feedUrl && typeof it.feedId === "number") {
+          if (!feedUrls.has(it.feedId)) {
+            const f = await podcastIndex(`/podcasts/byfeedid?id=${it.feedId}`).catch(() => null);
+            feedUrls.set(it.feedId, typeof f?.feed?.url === "string" ? f.feed.url : "");
+          }
+          feedUrl = feedUrls.get(it.feedId) ?? "";
+        }
+        if (!feedUrl) continue;
+        const guid = (typeof it.guid === "string" && it.guid.trim()) ? it.guid.trim() : audio;
+        const id = await episodeId(feedUrl, guid);
+        for (const p of people) {
+          if (followed.has(`${p.user_id}|${feedKey(feedUrl)}`)) continue;
+          rows.push({
+            user_id: p.user_id,
+            episode_id: id,
+            name_key: key,
+            person: name,
+            feed_url: feedUrl,
+            guid,
+            title: it.title ?? "",
+            podcast_title: it.feedTitle ?? "",
+            description: String(it.description ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 600),
+            image_url: it.image || it.feedImage || null,
+            audio_url: audio,
+            mime_type: it.enclosureType || null,
+            duration_ms: typeof it.duration === "number" ? it.duration * 1000 : 0,
+            pub_date: (it.datePublished ?? 0) * 1000,
+          });
+        }
+      }
+      if (rows.length) {
+        const inserted = await db("person_episodes?on_conflict=user_id,episode_id&select=episode_id", {
+          method: "POST",
+          headers: { Prefer: "resolution=ignore-duplicates,return=representation" },
+          body: JSON.stringify(rows),
+        }) as unknown[];
+        added += inserted.length;
+      }
+      await db("person_checks?on_conflict=name_key", {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify({ name_key: key, checked_at: new Date().toISOString(), last_error: null }),
+      });
+    } catch (e) {
+      errors.push(`Follow "${name}": ${(e as Error).message}`);
+      await db("person_checks?on_conflict=name_key", {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify({ name_key: key, checked_at: new Date().toISOString(), last_error: (e as Error).message.slice(0, 300) }),
+      }).catch(() => {});
+    }
+  }
+  return added;
+}
+
 Deno.serve(async (req: Request) => {
   const expected = Deno.env.get("NEW_EPISODES_SECRET");
   if (!expected || req.headers.get("x-earshot-cron") !== expected) return json({ error: "Not allowed" }, 401);
@@ -665,6 +881,20 @@ Deno.serve(async (req: Request) => {
   } catch (e) {
     errors.push(`Auto-prepare: ${(e as Error).message}`);
   }
+  // Row 33b: new episodes of followed people, then every waiting push (sends, topic alerts, people). After
+  // auto-prepare, so a transcript it just made can already have alerted.
+  let people = 0;
+  try {
+    people = await checkPeople(started + 97_000, errors);
+  } catch (e) {
+    errors.push(`Follow a person: ${(e as Error).message}`);
+  }
+  let pushed33b = 0;
+  try {
+    pushed33b = await pushPending(errors);
+  } catch (e) {
+    errors.push(`Row 33b pushes: ${(e as Error).message}`);
+  }
   // Phase 14: bookmark titles with the time left (edge functions stop at about 150 s).
   let titled = 0;
   try {
@@ -672,7 +902,7 @@ Deno.serve(async (req: Request) => {
   } catch (e) {
     errors.push(`Bookmark titles: ${(e as Error).message}`);
   }
-  const result = { feeds: feedCount, lookedUp, checked, found, added: added.length, notified, credit, prepared, titled, errors: errors.slice(0, 20) };
+  const result = { feeds: feedCount, lookedUp, checked, found, added: added.length, notified, credit, prepared, people, pushed33b, titled, errors: errors.slice(0, 20) };
   console.log(JSON.stringify(result));
   return json(result, errors.length && !checked ? 500 : 200);
 });

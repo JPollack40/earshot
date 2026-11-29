@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.RecordVoiceOver
@@ -116,6 +117,7 @@ fun PlayerSheet(vm: AppViewModel, onDismiss: () -> Unit) {
     var sleepMenu by remember { mutableStateOf(false) }
     var showNotes by remember { mutableStateOf(false) }
     var aiDialog by remember { mutableStateOf(false) }
+    var sendAt by remember { mutableStateOf<Long?>(null) } // row 33b
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     var chaptersTop by remember { mutableIntStateOf(0) }
@@ -355,6 +357,15 @@ fun PlayerSheet(vm: AppViewModel, onDismiss: () -> Unit) {
                         }
                         DropdownMenuItem(text = { Text("End of episode") }, onClick = { vm.player.sleepAtEndOfEpisode(); sleepMenu = false })
                     }
+                }
+                // Row 33b: send this moment (from 15 s back, so it starts just before what she heard).
+                episode?.let { ep ->
+                    AssistChip(
+                        onClick = { sendAt = (now.positionMs - 15_000).coerceAtLeast(0) },
+                        label = { Text("Send moment") },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(18.dp)) },
+                    )
+                    sendAt?.let { at -> SendDialog(vm, ep, startMs = at, endMs = null) { sendAt = null } }
                 }
                 AssistChip(
                     onClick = vm::bookmarkNow,

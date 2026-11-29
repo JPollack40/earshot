@@ -1,6 +1,7 @@
 package com.earshot.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,7 +51,6 @@ import com.earshot.app.data.db.EpisodeWithPodcast
 import com.earshot.app.data.db.DownloadState
 import com.earshot.app.data.Triage
 import com.earshot.app.data.TriageEp
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.filled.ExpandLess
@@ -87,7 +87,10 @@ fun InboxList(vm: AppViewModel, modifier: Modifier = Modifier) {
     var expanded by remember { mutableStateOf(emptySet<String>()) }
 
     if (inbox.isEmpty()) {
-        EmptyMessage("All caught up", "New episodes from your podcasts show up here. Swipe right to queue, left to archive.", modifier)
+        androidx.compose.foundation.layout.Column(modifier) {
+            ForYouRow(vm)
+            EmptyMessage("All caught up", "New episodes from your podcasts show up here. Swipe right to queue, left to archive.", Modifier.weight(1f))
+        }
         return
     }
     val pinnedIds = remember(library) { library.filter { it.podcast.pinned }.map { it.podcast.id }.toSet() }
@@ -148,6 +151,7 @@ fun InboxList(vm: AppViewModel, modifier: Modifier = Modifier) {
     }
 
     LazyColumn(modifier = modifier, contentPadding = PaddingValues(bottom = 8.dp)) {
+        item(key = "foryou") { ForYouRow(vm) }
         item(key = "header") {
             Row(
                 Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
@@ -288,6 +292,30 @@ private fun startOfToday(): Long = java.util.Calendar.getInstance().apply {
 private fun sinceLabel(at: Long): String {
     val pattern = if (System.currentTimeMillis() - at < 6 * Triage.DAY_MS) "EEE HH:mm" else "MMM d HH:mm"
     return java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(java.util.Date(at))
+}
+
+/**
+ * Row 33b: one compact row at the top of New Episodes: what friends sent, topic alert matches and new episodes
+ * of people you follow, with the count of new ones. Opens Friends and alerts.
+ */
+@Composable
+private fun ForYouRow(vm: AppViewModel) {
+    val m = vm.forYou
+    androidx.compose.runtime.LaunchedEffect(Unit) { m.load() }
+    val n = m.newCount
+    Row(
+        Modifier.fillMaxWidth().clickable(onClickLabel = "Open Friends and alerts") { vm.navigate(com.earshot.app.ui.Screen.ForYou) }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Friends and alerts", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+        Text(
+            if (n > 0) "$n new" else "Sent to you, topics, people",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (n > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
 }
 
 /**

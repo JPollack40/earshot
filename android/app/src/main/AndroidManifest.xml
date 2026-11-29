@@ -42,6 +42,14 @@
                 <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+            <!-- Row 33b: Earshot links (the web player's address with ?share=...) can open in the app. Not verified
+                 App Links, so Android asks, or she turns it on in App info > Open by default. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="jpollack40.github.io" android:pathPrefix="/earshot" />
+            </intent-filter>
             <!-- Phase 23: share a web article to Earshot and it's read aloud into the queue. -->
             <intent-filter android:label="Read aloud in Earshot">
                 <action android:name="android.intent.action.SEND" />

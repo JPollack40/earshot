@@ -116,6 +116,7 @@ input.search { flex: 1; padding: 6px 10px; }
 .transcript { padding: 6px 14px 90px; max-width: 80ch; }
 .t-note { padding: 6px 0; }
 .t-speaker { font-size: 12px; font-weight: 600; color: var(--accent); margin: 12px 0 2px; }
+button.t-speaker { display: block; padding: 0; background: none; border: 0; cursor: pointer; text-align: left; font-family: inherit; }
 .t-line { display: flex; gap: 10px; padding: 5px 8px; margin: 0 -8px; border-radius: 6px; line-height: 1.5; }
 .t-line.timed { cursor: pointer; }
 .t-line.timed:hover { background: var(--surface2); }
@@ -258,3 +259,23 @@ mark { background: none; color: var(--accent); font-weight: 700; }
 .loose-actions { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; justify-content: flex-end; }
 .pinned-order .row { padding: 4px 0; border-bottom: none; }
 @media (max-width: 600px) { .show-group { flex-wrap: wrap; } .loose-actions { flex-basis: 100%; } }
+
+/* Row 33b: Friends and alerts. */
+.fy-entry { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 14px; background: none; border: 0; border-bottom: 1px solid var(--line); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.fy-entry .accent { color: var(--accent); }
+.fy { padding: 0 0 24px; }
+.fy-section { border-bottom: 1px solid var(--line); }
+.fy-section > summary { display: flex; align-items: center; gap: 10px; padding: 12px 14px; cursor: pointer; font-weight: 600; list-style: none; }
+.fy-section > summary::-webkit-details-marker { display: none; }
+.fy-section > summary::after { content: "▾"; opacity: 0.6; }
+.fy-section[open] > summary::after { content: "▴"; }
+.fy-body { padding: 0 14px 12px; display: flex; flex-direction: column; gap: 6px; }
+.fy-body textarea, .fy-body input:not([type]) { width: 100%; box-sizing: border-box; }
+.fy-item { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; }
+.fy-item .actions { margin-top: 4px; }
+.fy-row { display: flex; align-items: center; gap: 8px; }
+.fy-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fy-add input:not([type]) { flex: 1; min-width: 160px; }
+.fy-hit { display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 2px; }
+.fy-link { display: flex; gap: 12px; align-items: flex-start; margin: 10px 14px; }
+.strong { font-weight: 600; }

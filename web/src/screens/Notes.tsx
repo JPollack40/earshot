@@ -3,6 +3,7 @@ import * as notes from "../notes";
 import type { BookmarkRow, LoadedTranscript } from "../notes";
 import * as player from "../player";
 import * as store from "../store";
+import * as speakers from "../speakers";
 import {
   allBookmarksMd,
   downloadMarkdown,
@@ -21,6 +22,7 @@ import { Art, ArtLink, PodcastLink, type Nav } from "./common";
 import { Glyph } from "./Icons";
 import * as terms from "../terms";
 import { CorrectWordSheet, FixedText, FixedWordSheet } from "./Spelling";
+import { SendDialog } from "./ForYou";
 
 // Phase 6 pages: an episode's transcript, all bookmarks, and search across transcripts.
 
@@ -190,6 +192,7 @@ export function TranscriptPage({ episodeId, focusMs, nav }: { episodeId: string;
   const [correcting, setCorrecting] = useState<string | null>(null);
   const [fixedWord, setFixedWord] = useState<{ original: string; shown: string } | null>(null);
   const isLoaded = p.episode?.id === episodeId;
+  speakers.useSpeakerNames(); // row 33b: re-render when names arrive
 
   // Load the saved transcript; if there's none, fetch the feed's (free) when it has one.
   useEffect(() => {
@@ -352,7 +355,20 @@ export function TranscriptPage({ episodeId, focusMs, nav }: { episodeId: string;
                     {b.note ? ` · ${b.note}` : ""}
                   </button>
                 ))}
-                {showSpeaker && <div className="t-speaker">{speakerName(seg.sp!)}</div>}
+                {showSpeaker && (
+                  // Row 33b: tap a speaker to name them; the name syncs with your phone.
+                  <button
+                    className="t-speaker text"
+                    title="Rename speaker"
+                    onClick={() => {
+                      const was = speakers.namesFor(episodeId)[seg.sp!] ?? "";
+                      const name = window.prompt(`Name for ${speakerName(seg.sp!)} (empty goes back to "${speakerName(seg.sp!)}")`, was);
+                      if (name != null) speakers.setSpeakerName(episodeId, seg.sp!, name).catch((err) => setMessage(String(err instanceof Error ? err.message : err)));
+                    }}
+                  >
+                    {speakers.speakerLabel(episodeId, seg.sp!)}
+                  </button>
+                )}
                 <div
                   className={`t-line ${i === current ? "now" : ""} ${i === focus && !following ? "focus" : ""} ${timed ? "timed" : ""}`}
                   onClick={timed ? () => setMessage(playFrom(episodeId, seg.s)) : undefined}
@@ -401,6 +417,7 @@ export function BookmarkDialog({ bookmark, transcript, onClose }: { bookmark: Bo
   const [end, setEnd] = useState(bookmark.end_ms);
   const [note, setNote] = useState(bookmark.note);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [sending, setSending] = useState(false); // row 33b
   const [message, setMessage] = useState<string | null>(null);
   const [titling, setTitling] = useState(false);
   const q = transcript ? quote(transcript.segments, transcript.timed, start, end) : null;
@@ -410,6 +427,10 @@ export function BookmarkDialog({ bookmark, transcript, onClose }: { bookmark: Bo
     if (start !== bookmark.start_ms || end !== bookmark.end_ms || note !== bookmark.note) notes.updateBookmark(bookmark, { start_ms: start, end_ms: end, note });
     onClose();
   };
+  const sendEp = sending ? store.episode(bookmark.episode_id) : undefined;
+  if (sendEp) {
+    return <SendDialog e={sendEp} podcastTitle={bookmark.podcast_title} imageUrl={bookmark.image_url} startMs={start} endMs={end} onClose={() => setSending(false)} />;
+  }
   return (
     <div className="scrim" onClick={onClose}>
       <div className="sheet" role="dialog" aria-label="Bookmark" onClick={(ev) => ev.stopPropagation()}>
@@ -440,6 +461,7 @@ export function BookmarkDialog({ bookmark, transcript, onClose }: { bookmark: Bo
             Save
           </button>
           <button onClick={() => setMessage(playFrom(bookmark.episode_id, start))}>Play from start</button>
+          {store.episode(bookmark.episode_id) && <button onClick={() => setSending(true)}>Send to a friend</button>}
           {transcript?.timed && (
             <button
               disabled={titling}

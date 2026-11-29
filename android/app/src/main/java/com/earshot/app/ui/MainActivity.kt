@@ -103,6 +103,32 @@ class MainActivity : ComponentActivity() {
 
     /** The Play button on a "New episode" notification (phase 10), or a voice request (phase 15). */
     private fun handlePlayIntent(intent: Intent?) {
+        // Row 33b: an Earshot link (opened, or shared to Earshot from a chat) opens on Friends and alerts.
+        val linkId = when (intent?.action) {
+            Intent.ACTION_VIEW -> com.earshot.app.data.social.Friends.shareIdIn(intent?.dataString)
+            Intent.ACTION_SEND -> com.earshot.app.data.social.Friends.shareIdIn(intent?.getStringExtra(Intent.EXTRA_TEXT))
+            else -> null
+        }
+        if (linkId != null) {
+            intent?.action = null // not again on rotation
+            vm.openShareLink(linkId)
+            return
+        }
+        if (intent?.action == com.earshot.app.push.Push.ACTION_FOR_YOU) {
+            intent.action = null
+            vm.navigate(Screen.ForYou)
+            return
+        }
+        if (intent?.action == com.earshot.app.push.Push.ACTION_PLAY_AT) {
+            val id = intent.getStringExtra(com.earshot.app.push.Push.EXTRA_EPISODE)
+            val at = intent.getLongExtra(com.earshot.app.push.Push.EXTRA_START_MS, 0L)
+            intent.action = null
+            intent.getIntExtra(com.earshot.app.push.Push.EXTRA_NOTIFICATION, 0).takeIf { it != 0 }?.let {
+                androidx.core.app.NotificationManagerCompat.from(this).cancel(it)
+            }
+            if (id != null) vm.playTopicHit(id, at)
+            return
+        }
         // Phase 23: a web article shared to Earshot is read aloud into the queue.
         if (intent?.action == Intent.ACTION_SEND) {
             val url = com.earshot.app.data.articles.Articles.firstUrl(intent.getStringExtra(Intent.EXTRA_TEXT))
@@ -252,6 +278,7 @@ fun EarshotRoot(vm: AppViewModel) {
                     Screen.BrowseCategories -> com.earshot.app.ui.screens.BrowseCategoriesScreen(vm)
                     Screen.BrowseSettings -> com.earshot.app.ui.screens.BrowseSettingsScreen(vm)
                     Screen.Activity -> com.earshot.app.ui.screens.ActivityScreen(vm)
+                    Screen.ForYou -> com.earshot.app.ui.screens.ForYouScreen(vm) // row 33b
                 }
             }
             ImportBanner(vm)
