@@ -138,6 +138,8 @@ class PlaybackService : MediaLibraryService() {
         player.addListener(listener)
         app.appScope.launch(Dispatchers.IO) { runCatching { StreamCache.dropStale(applicationContext) } }
         listening.finishOrphans()
+        // Row 25 (A17): a sleep timer running when Android stopped the app comes back with its time left.
+        app.player.restoreSleepTimer()
         skipPlayer = SkipLengthPlayer(player)
         skipPlayer.onJump = ::jumpTo
         skipPlayer.onNext = ::smartNext
@@ -803,7 +805,9 @@ class PlaybackService : MediaLibraryService() {
         if (!schedule.inWindow(java.time.LocalDateTime.now())) return
         if (app.player.sleepTimer.value != SleepTimer.Off) return
         Log.i(TAG, "Automatic sleep timer: ${SleepSchedule.minutesLabel(schedule.minutes)}")
-        if (schedule.minutes == 0) app.player.sleepAtEndOfEpisode() else app.player.setSleepTimer(schedule.minutes)
+        val id = player.currentMediaItem?.mediaId
+        val pos = player.currentPosition.coerceAtLeast(0)
+        if (schedule.minutes == 0) app.player.sleepAtEndOfEpisode(id, pos) else app.player.setSleepTimer(schedule.minutes, id, pos)
     }
 
     /** Bookmarks the playing moment (Bookmark button in Android Auto or the notification). */
@@ -983,10 +987,24 @@ class PlaybackService : MediaLibraryService() {
         finishingId = id
         finishingAt = now
         // Read now: the app side also resets the sleep timer when it sees the end.
-        val stopHere = app.player.sleepTimer.value == SleepTimer.EndOfEpisode
+        val timer = app.player.sleepTimer.value
+        val stopHere = timer == SleepTimer.EndOfEpisode
+        // Row 25 (A17): an episode that plays to its end under a running sleep timer was probably slept
+        // through. It leaves the queue but isn't marked played or archived (and keeps its download)
+        // until she answers "Did you hear the end?" in the app.
+        val hold = SleepHold.shouldHold(atEnd, timer)
+        val resumeMs = if (hold) SleepHold.resumePosition(id, SleepHold.savedTimer(app)) else 0L
+        val meta = player.currentMediaItem?.takeIf { it.mediaId == id }?.mediaMetadata
         if (stopHere) app.player.setSleepTimer(null)
         scope.launch {
-            repo.setPlayed(id, true) // also leaves the queue
+            if (hold) {
+                Log.i(TAG, "Ended under the sleep timer, held for confirmation: $id")
+                repo.removeFromQueue(id)
+                repo.episodes.savePosition(id, resumeMs, System.currentTimeMillis())
+                SleepHold.hold(app, HeldEpisode(id, meta?.title?.toString().orEmpty(), meta?.artist?.toString().orEmpty(), resumeMs))
+            } else {
+                repo.setPlayed(id, true) // also leaves the queue
+            }
             repo.dripNext(id) // phase 20 (B3): a serial's next episode joins the front of the queue
             if (driveSince > 0) player.currentMediaItem?.takeIf { it.mediaId == id }?.mediaMetadata?.title?.toString()?.let { driveFinished += it }
             if (player.currentMediaItem?.mediaId == id) {
