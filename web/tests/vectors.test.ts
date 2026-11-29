@@ -6,6 +6,7 @@ import type { EpisodeRow, PodcastRow } from "../src/types";
 import { feedKey } from "../src/util";
 import { pickRange } from "../src/markRange";
 import { filtersOf, normalize, select, words, type PlaylistRow } from "../src/playlists";
+import { afterPull, newCursor, pullFrom } from "../src/syncCursor";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const vectors = (name: string): any => JSON.parse(readFileSync(new URL(`../../shared/test-vectors/${name}`, import.meta.url), "utf8"));
@@ -52,6 +53,18 @@ describe("shared test vectors", () => {
     for (const c of v.cases) {
       const f = filtersOf({ filters: c.filters } as PlaylistRow);
       expect(select(f, all, podcasts, v.now).map((e) => e.id), c.name).toEqual(c.ids);
+    }
+  });
+
+  test("pullCursor (row 27)", () => {
+    let c = newCursor();
+    for (const [i, st] of vectors("pullCursor.json").steps.entries()) {
+      if (st.op === "from") {
+        expect(pullFrom(c), `step ${i}`).toBe(st.expect);
+      } else {
+        c = afterPull(c, st.at, st.highest, st.complete);
+        expect(c, `step ${i}`).toEqual({ floor: st.floor, top: st.top, checkpoints: st.checkpoints });
+      }
     }
   });
 });

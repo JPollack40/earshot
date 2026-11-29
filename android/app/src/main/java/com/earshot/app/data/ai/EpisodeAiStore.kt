@@ -101,7 +101,8 @@ class EpisodeAiStore(private val app: EarshotApp) {
         val a = data.optJSONArray("quotes") ?: JSONArray()
         val quotes = (0 until a.length()).mapNotNull { i ->
             val q = a.optJSONObject(i) ?: return@mapNotNull null
-            SummaryPoint(q.optLong("at"), q.optString("text").trim()).takeIf { it.text.isNotEmpty() }
+            val found = if (q.opt("found") is Boolean) q.getBoolean("found") else null
+            AnswerQuote(q.optLong("at"), q.optString("text").trim(), found).takeIf { it.text.isNotEmpty() }
         }
         return EpisodeAnswer(question, data.optString("answer").trim(), quotes, res.optString("model"))
     }
