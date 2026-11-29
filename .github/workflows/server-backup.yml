@@ -1,17 +1,24 @@
 # Phase 15: weekly backup of the Supabase database (the Free plan keeps no backups).
 #
 # The dump is encrypted before it leaves the runner (this repository is public, and anyone signed in
-# to GitHub can download a public repository's workflow files), and kept as a workflow artifact for
-# 90 days. Restore steps: RELEASES.md, "Server backup".
+# to GitHub can download a public repository's workflow artifacts). It is kept in two places:
+#   1. a workflow artifact for 90 days, and
+#   2. (row 29, A13) a second private home outside GitHub, through rclone, kept a year.
+# The daily health check fails when the newest successful run of this workflow is older than 9 days.
+# Restore steps: RUNBOOK.md, "Restore rehearsal".
 #
-# Repository secrets (Settings > Secrets and variables > Actions):
+# Row 29 (A15): the job runs in the `backup` environment (Settings > Environments > backup, limited to
+# the main branch), and its secrets live there, not as repository secrets:
 #   SUPABASE_DB_URL       Supabase > Connect > Session pooler connection string WITHOUT the password:
 #                         delete ":[YOUR-PASSWORD]", leaving postgresql://postgres.<ref>@<host>:5432/postgres
 #                         (the direct connection is IPv6 only; GitHub's runners aren't).
 #   SUPABASE_DB_PASSWORD  the database password. Kept apart from the URL so special characters need no
 #                         escaping and an error message can never print it.
-#   BACKUP_PASSPHRASE   a long passphrase only you keep (a password manager). Without it the backup
-#                       can't be opened.
+#   BACKUP_PASSPHRASE     a long passphrase only you keep (a password manager). Without it the backup
+#                         can't be opened.
+#   BACKUP_RCLONE_CONFIG  the whole text of an rclone.conf that holds one remote (for example Google
+#                         Drive, made with `rclone config` on the VM). Never printed.
+#   BACKUP_REMOTE         where in that remote the files go, e.g.  gdrive:Earshot backups
 name: Server backup
 
 on:
@@ -26,6 +33,7 @@ jobs:
   backup:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    environment: backup
     steps:
       - name: Check the secrets are set
         env:
@@ -34,7 +42,7 @@ jobs:
           PASS: ${{ secrets.BACKUP_PASSPHRASE }}
         run: |
           if [ -z "$DB" ] || [ -z "$DBPASS" ] || [ -z "$PASS" ]; then
-            echo "::error::Set the SUPABASE_DB_URL, SUPABASE_DB_PASSWORD and BACKUP_PASSPHRASE repository secrets first."; exit 1
+            echo "::error::Set the SUPABASE_DB_URL, SUPABASE_DB_PASSWORD and BACKUP_PASSPHRASE secrets in the backup environment first."; exit 1
           fi
           # A password inside the URL would need percent-escaping, and pg_dump can echo the URL in errors.
           if printf '%s' "$DB" | grep -Eq '^[a-z]+://[^/@]*:[^/]*@'; then
@@ -50,10 +58,12 @@ jobs:
           set -o pipefail
           stamp=$(date -u +%Y%m%d-%H%M%S)
           echo "STAMP=$stamp" >> "$GITHUB_ENV"
-          # Earshot's tables (schema and data), plus the user accounts their rows belong to.
+          # The user accounts and their sign-in identities first (data only: a new project already has
+          # the auth tables), then Earshot's tables (schema and data), whose rows point at those users.
+          # Row 29 (A14): accounts first, so the file restores top to bottom into a new project.
           docker run --rm -e DB -e PGPASSWORD postgres:18 sh -c '
-            pg_dump "$DB" --schema=public --no-owner --no-privileges &&
-            pg_dump "$DB" --data-only --table=auth.users --no-owner --no-privileges
+            pg_dump "$DB" --data-only --table=auth.users --table=auth.identities --no-owner --no-privileges &&
+            pg_dump "$DB" --schema=public --no-owner --no-privileges
           ' | gzip -9 > "earshot-db-$stamp.sql.gz"
           size=$(stat -c %s "earshot-db-$stamp.sql.gz")
           echo "Dump: $size bytes"
@@ -73,3 +83,27 @@ jobs:
           path: earshot-db-${{ env.STAMP }}.sql.gz.gpg
           retention-days: 90
           if-no-files-found: error
+
+      # Row 29 (A13): the second home. Runs after the artifact upload, so a failure here still leaves
+      # the GitHub copy, but fails the run (and so, after 9 days, the daily health check).
+      - name: Copy to the second home
+        env:
+          CONF: ${{ secrets.BACKUP_RCLONE_CONFIG }}
+          REMOTE: ${{ secrets.BACKUP_REMOTE }}
+        run: |
+          if [ -z "$CONF" ] || [ -z "$REMOTE" ]; then
+            echo "::error::Set BACKUP_RCLONE_CONFIG and BACKUP_REMOTE in the backup environment (see RELEASES.md, "Server backup"). The GitHub copy was kept."; exit 1
+          fi
+          sudo apt-get update -qq && sudo apt-get install -y -qq rclone > /dev/null
+          rclone version | head -1
+          umask 077
+          printf '%s\n' "$CONF" > "$RUNNER_TEMP/rclone.conf"
+          export RCLONE_CONFIG="$RUNNER_TEMP/rclone.conf"
+          trap 'rm -f "$RUNNER_TEMP/rclone.conf"' EXIT
+          file="earshot-db-$STAMP.sql.gz.gpg"
+          rclone copyto "$file" "$REMOTE/$file"
+          # Read it back: same size (and checksum where the remote has one).
+          rclone check . "$REMOTE" --one-way --include "$file"
+          # Keep a year of weekly files there.
+          rclone delete "$REMOTE" --min-age 365d --include "earshot-db-*.sql.gz.gpg"
+          echo "Second copy: $file"

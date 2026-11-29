@@ -4,9 +4,12 @@
 # - Push a tag like v1.2.0-beta.1 -> the same, published as a pre-release (beta ring, phase 16).
 # - Actions tab > "Android release" > Run workflow -> same build, kept only as a downloadable artifact (no Release).
 #
-# Needs four repository secrets (Settings > Secrets and variables > Actions), see RELEASES.md:
+# Row 29 (A15): a tag build runs in the `release` environment (Settings > Environments > release): it
+# waits for Serena's approval, and only `v*` tags may use it. The four signing secrets live ONLY in that
+# environment (not as repository secrets), see RELEASES.md:
 #   EARSHOT_KEYSTORE_BASE64, EARSHOT_KEYSTORE_PASSWORD, EARSHOT_KEY_ALIAS, EARSHOT_KEY_PASSWORD
-# Without them a tag build stops with an error, and a manual run builds an unsigned APK (useful to test the workflow).
+# Without them a tag build stops with an error. A manual run from a branch uses no environment, so it
+# can't read them and builds an unsigned APK (useful to test the workflow).
 name: Android release
 
 on:
@@ -25,6 +28,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # Tag builds only (empty = no environment): the environment's rules (required reviewer, `v*` tags)
+    # hold the signing secrets back until Serena approves the run.
+    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
     defaults:
       run:
         working-directory: android

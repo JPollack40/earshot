@@ -14,9 +14,20 @@ Debug builds from Android Studio / `gradlew.bat assembleDebug` work exactly as b
   (losing anything not synced) and install a build signed with a new key.
 - Never commit it. `*.jks`, `*.keystore` and `keystore.properties` are gitignored.
 
-## One-time: give GitHub the key (4 secrets)
+## One-time: give GitHub the key (4 secrets in the `release` environment)
 
-github.com/JPollack40/earshot > **Settings > Secrets and variables > Actions > New repository secret**, four times:
+Since row 29 (A15) the signing secrets live in a protected **`release` environment**, not as repository
+secrets: a tag build waits until you approve it (the run page shows **Review deployments**), and only
+`v*` tags may use the environment. Set-up:
+
+1. github.com/JPollack40/earshot > **Settings > Environments > New environment**, name `release`.
+2. **Required reviewers**: tick it, add yourself. Leave **Prevent self-review** off (you push the tags).
+3. **Deployment branches and tags**: **Selected branches and tags** > **Add deployment branch or tag rule**
+   > Ref type **Tag**, pattern `v*`.
+4. **Environment secrets > Add environment secret**, four times (table below), then delete the four
+   old repository secrets under **Settings > Secrets and variables > Actions**.
+
+A manual run of the workflow from a branch uses no environment and builds an unsigned test APK.
 
 | Name | Value |
 |---|---|
@@ -48,7 +59,8 @@ git tag v1.2.0-beta.1
 git push origin v1.2.0-beta.1
 ```
 
-GitHub Actions then runs the unit tests, builds and signs the APK, checks the signature, and publishes a
+The run waits for your approval first (row 29, A15): open Actions > the "Android release" run > **Review
+deployments** > tick `release` > **Approve and deploy**. GitHub also emails you. Then it runs the unit tests, builds and signs the APK, checks the signature, and publishes a
 Release at github.com/JPollack40/earshot/releases with `earshot-<version>.apk` and its SHA-256. A beta is
 published as a **pre-release** (never "latest"), so only people with Settings > Updates > **Get beta
 updates** on are offered it. A stable release is marked "latest" explicitly, and everyone is offered it.
@@ -117,14 +129,18 @@ bring the library, test, then uninstall it.
 Each release run also keeps R8's `mapping.txt` as a workflow artifact (`earshot-<version>-mapping`,
 not on the release page), which turns a shrunk crash report back into readable class names.
 
-## Server backup (phase 15)
+## Server backup (phase 15, row 29)
 
 `.github/workflows/server-backup.yml` dumps the Supabase database every Monday (and on demand:
-Actions > Server backup > Run workflow), encrypts it with your passphrase and keeps it for 90 days as
-a workflow artifact (Actions > the run > Artifacts). The repository is public, so the file is only
-useful with the passphrase.
+Actions > Server backup > Run workflow), encrypts it with your passphrase, and keeps it in two places:
+a workflow artifact for 90 days (Actions > the run > Artifacts), and a second private home outside
+GitHub through rclone, kept a year. The repository is public, so the artifact is only useful with the
+passphrase. The daily health check fails (GitHub emails you) when the newest successful backup run is
+older than 9 days.
 
-One-time setup, three repository secrets (Settings > Secrets and variables > Actions > New repository secret):
+One-time setup: **Settings > Environments > New environment** `backup`, **Deployment branches and
+tags** > **Selected branches and tags** > add branch rule `main`. Then five **environment secrets**
+there (and delete any of the same names under Settings > Secrets and variables > Actions):
 
 - `SUPABASE_DB_URL`: Supabase > your project > **Connect** > **Session pooler** connection string
   **without the password**: delete `:[YOUR-PASSWORD]`, leaving
@@ -133,14 +149,17 @@ One-time setup, three repository secrets (Settings > Secrets and variables > Act
   password if you don't have it; the apps don't use it, so resetting is harmless). It's kept out of
   the URL so special characters need no escaping and an error can't print it into the public log.
 - `BACKUP_PASSPHRASE`: a long passphrase that only you keep, in your password manager.
+- `BACKUP_RCLONE_CONFIG`: the whole text of the `rclone.conf` made by `rclone config` on the VM
+  (one remote, for example Google Drive). `rclone config file` prints where it is.
+- `BACKUP_REMOTE`: the remote and folder, for example `gdrive:Earshot backups`.
 
-To open a backup (on the VM, Git Bash has gpg): download the artifact zip, unzip it, then
+To open a backup (on the VM, Git Bash has gpg): download the artifact zip (or the file from the second
+home), unzip it, then
 
 ```
 gpg -o earshot-db.sql.gz -d earshot-db-<date>.sql.gz.gpg
 ```
 
-It holds Earshot's tables (schema and data) and the user accounts. To restore into a new Supabase
-project: create the users first (or restore `auth.users` from the dump's second part), then run
-the dump with `psql "<new project's connection string>" -f earshot-db.sql` and deploy the edge
-functions and secrets again.
+It holds the user accounts and sign-in identities, then Earshot's tables (schema and data). Backups
+made before row 29 have the accounts at the end instead. To restore it, follow **RUNBOOK.md,
+"Restore rehearsal"** (the same steps work for a real restore).

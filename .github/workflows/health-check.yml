@@ -2,6 +2,8 @@
 # A failed run makes GitHub email the repo owner (Settings > Notifications > Actions), so a broken
 # search is noticed before a friend runs into it. Reads only public endpoints, with the web player's
 # publishable key (it ships inside every page load anyway).
+# Row 29 (A13): also fails when the newest successful server backup (server-backup.yml, which keeps a
+# GitHub copy and a second copy outside GitHub) is older than 9 days.
 name: Daily health check
 
 on:
@@ -11,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # to see the server backup's runs
 
 jobs:
   check:
@@ -32,3 +35,17 @@ jobs:
           count=$(echo "$body" | jq '.resultCount')
           echo "Apple results: $count"
           test "$count" -gt 0
+      - name: Server backup is recent (9 days at most)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow server-backup.yml --status success --limit 1 \
+            --json createdAt --jq '.[0].createdAt // empty')
+          if [ -z "$last" ]; then
+            echo "::error::No successful server backup found. Actions > Server backup: check the latest run (and that the workflow isn't disabled)."; exit 1
+          fi
+          age_days=$(( ( $(date -u +%s) - $(date -u -d "$last" +%s) ) / 86400 ))
+          echo "Newest successful server backup: $last ($age_days days ago)"
+          if [ "$age_days" -gt 9 ]; then
+            echo "::error::The newest successful server backup is $age_days days old (more than 9). Actions > Server backup: run it, and read why the last runs failed (RUNBOOK.md)."; exit 1
+          fi
