@@ -8,6 +8,7 @@ import android.content.Intent
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.edit
 import com.earshot.app.BuildConfig
 import com.earshot.app.EarshotApp
 import com.earshot.app.R
@@ -18,7 +19,12 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeout
+import java.net.URLEncoder
+import kotlin.coroutines.resume
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -34,6 +40,8 @@ object Push {
     const val CHANNEL = "new_episodes"
     const val ACTION_PLAY = "com.earshot.app.PLAY_EPISODE"
     const val EXTRA_EPISODE = "episode_id"
+    private const val PREFS = "push"
+    private const val KEY_TOKEN = "registered_token"
 
     val configured: Boolean get() = BuildConfig.FIREBASE_APP_ID.isNotBlank() && BuildConfig.FIREBASE_PROJECT_ID.isNotBlank()
 
@@ -81,6 +89,7 @@ object Push {
                     .put("notify", Settings.newEpisodeNotify(app))
                     .put("updated_at", java.time.Instant.now().toString())
                 app.sync.supabase.upsert("push_devices", "user_id,token", JSONArray().put(row))
+                app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString(KEY_TOKEN, token) }
                 Log.i(TAG, "Push: registered (${Settings.newEpisodeNotify(app)})")
             } catch (e: CancellationException) {
                 throw e
@@ -89,6 +98,43 @@ object Push {
             } catch (e: Exception) {
                 Log.w(TAG, "Push: couldn't register", e)
             }
+        }
+    }
+
+    /**
+     * Row 26 (A20): before signing out, removes this phone's row from push_devices, so the old
+     * account's notifications stop coming here. Best effort: gives up after [timeoutMs] (or on any
+     * error) and returns false, and the sign-out goes ahead either way.
+     */
+    suspend fun unregister(app: EarshotApp, timeoutMs: Long = 6_000): Boolean {
+        if (!app.sync.canSync) return false
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return try {
+            withTimeout(timeoutMs) {
+                val token = prefs.getString(KEY_TOKEN, null) ?: currentToken(app) ?: return@withTimeout false
+                app.sync.supabase.delete("push_devices?token=eq.${URLEncoder.encode(token, "UTF-8")}")
+                prefs.edit { remove(KEY_TOKEN) }
+                Log.i(TAG, "Push: this phone's registration removed before sign-out")
+                true
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.w(TAG, "Push: removing the registration timed out; signing out anyway")
+            false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Push: couldn't remove the registration; signing out anyway", e)
+            false
+        }
+    }
+
+    /** This phone's FCM token, or null when Firebase isn't set up or doesn't answer. */
+    private suspend fun currentToken(app: EarshotApp): String? {
+        if (!configured || FirebaseApp.getApps(app).isEmpty()) return null
+        return suspendCancellableCoroutine { cont ->
+            FirebaseMessaging.getInstance().token
+                .addOnSuccessListener { if (cont.isActive) cont.resume(it) }
+                .addOnFailureListener { if (cont.isActive) cont.resume(null) }
         }
     }
 

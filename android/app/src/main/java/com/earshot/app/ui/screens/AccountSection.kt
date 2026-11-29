@@ -60,11 +60,22 @@ fun AccountSection(vm: AppViewModel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Currently signed out", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "Sign in to sync with the web player.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    // Row 26 (A10): the server ended the session by itself (not her Sign out).
+                    val endedAt by vm.sessionEndedAt.collectAsStateWithLifecycle()
+                    if (endedAt > 0) {
+                        Text(
+                            "Your sign-in ended on ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(endedAt))}. " +
+                                "This phone isn't syncing; sign in again to carry on.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    } else {
+                        Text(
+                            "Sign in to sync with the web player.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 FilledTonalButton(onClick = { formOpen = true }) { Text("Sign in") }
             }
@@ -142,7 +153,9 @@ fun AccountSection(vm: AppViewModel) {
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(onClick = vm::syncNow, enabled = !status.running) { Text("Sync now") }
-                OutlinedButton(onClick = vm::signOut) { Text("Sign out") }
+                OutlinedButton(onClick = vm::signOut, enabled = !vm.signingOut) {
+                    Text(if (vm.signingOut) "Signing out…" else "Sign out")
+                }
             }
         }
     }
