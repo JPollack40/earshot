@@ -50,7 +50,8 @@ git tag v1.2.0-beta.1
 git push origin v1.2.0-beta.1
 ```
 
-Then watch the **Android release** run: unit tests, shrunk + signed APK, signature check, release with
+Then approve the run (it waits for the `release` environment since row 29): Actions > the run >
+**Review deployments** > tick `release` > **Approve and deploy**. Then watch the **Android release** run: unit tests, shrunk + signed APK, signature check, release with
 `earshot-<version>.apk` + `.sha256`, and `earshot-<version>-mapping` artifact (R8 mapping). Edit the
 release on GitHub to paste the notes.
 

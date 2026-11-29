@@ -1,4 +1,4 @@
--- Earshot phase 18-pre: one shared copy of each transcript (option 2 of TRANSCRIPT_STORAGE_PLAN.md).
+-- Earshot phase 18-pre: one shared copy of each transcript (option 2 of the transcript storage plan, a Claude project file not kept in this repo; see docs/DECISIONS.md).
 -- Run once in the Supabase dashboard after 001-010: SQL Editor > New query > paste > Run. Safe to run again.
 -- Nothing existing is removed: every person's own row keeps its segments for now, so builds from before
 -- phase 18-pre keep working. 012 (later, once every device runs the new build) empties the private copies.
