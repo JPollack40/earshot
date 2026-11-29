@@ -3,6 +3,7 @@ import * as notes from "../notes";
 import type { BookmarkRow, LoadedTranscript } from "../notes";
 import * as player from "../player";
 import * as store from "../store";
+import * as speakers from "../speakers";
 import {
   allBookmarksMd,
   downloadMarkdown,
@@ -183,6 +184,7 @@ export function TranscriptPage({ episodeId, focusMs, nav }: { episodeId: string;
   const transcribing = n.transcribing.get(episodeId);
   const bms = notes.bookmarks(n, episodeId);
   const isLoaded = p.episode?.id === episodeId;
+  speakers.useSpeakerNames(); // row 33b: re-render when names arrive
 
   // Load the saved transcript; if there's none, fetch the feed's (free) when it has one.
   useEffect(() => {
@@ -344,7 +346,20 @@ export function TranscriptPage({ episodeId, focusMs, nav }: { episodeId: string;
                     {b.note ? ` · ${b.note}` : ""}
                   </button>
                 ))}
-                {showSpeaker && <div className="t-speaker">{speakerName(seg.sp!)}</div>}
+                {showSpeaker && (
+                  // Row 33b: tap a speaker to name them; the name syncs with your phone.
+                  <button
+                    className="t-speaker text"
+                    title="Rename speaker"
+                    onClick={() => {
+                      const was = speakers.namesFor(episodeId)[seg.sp!] ?? "";
+                      const name = window.prompt(`Name for ${speakerName(seg.sp!)} (empty goes back to "${speakerName(seg.sp!)}")`, was);
+                      if (name != null) speakers.setSpeakerName(episodeId, seg.sp!, name).catch((err) => setMessage(String(err instanceof Error ? err.message : err)));
+                    }}
+                  >
+                    {speakers.speakerLabel(episodeId, seg.sp!)}
+                  </button>
+                )}
                 <div
                   className={`t-line ${i === current ? "now" : ""} ${i === focus && !following ? "focus" : ""} ${timed ? "timed" : ""}`}
                   onClick={timed ? () => setMessage(playFrom(episodeId, seg.s)) : undefined}

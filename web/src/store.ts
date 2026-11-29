@@ -5,6 +5,7 @@ import { DEFAULT_PLAYBACK, type EpisodeRow, type PlaybackDefaults, type PodcastR
 import { feedKey } from "./util";
 import { flushNotes, pullNotes, resetNotes } from "./notes";
 import { filtersOf, type PlaylistFilters, type PlaylistRow } from "./playlists";
+import { pullSpeakerNames, resetSpeakerNames } from "./speakers";
 
 // The web player's copy of the library, synced with the same Supabase tables as the phone.
 // A change here is applied locally at once and uploaded shortly after; the server keeps the newest
@@ -112,6 +113,7 @@ export async function pull() {
     state.error = null;
     // Transcripts and bookmarks (skipped quietly until 002_transcripts_bookmarks.sql has been run).
     await pullNotes();
+    await pullSpeakerNames(); // row 33b
   } catch (e) {
     state.error = e instanceof Error ? e.message : String(e);
   } finally {
@@ -124,6 +126,7 @@ export function resetStore() {
   state = { ...state, podcasts: new Map(), episodes: new Map(), playlists: new Map(), loaded: false, defaults: DEFAULT_PLAYBACK, defaultsChangedAt: 0 };
   lastRev.podcasts = lastRev.episodes = lastRev.settings = lastRev.playlists = 0;
   resetNotes();
+  resetSpeakerNames();
   emit();
 }
 

@@ -57,6 +57,7 @@ class SyncEngine(private val app: EarshotApp) {
 
     /** Starts syncing local changes automatically. Call once from the Application. */
     fun start() {
+        com.earshot.app.data.transcript.SpeakerNames.refreshDirty(app)
         app.appScope.launch {
             combine(
                 listOf(
@@ -66,6 +67,7 @@ class SyncEngine(private val app: EarshotApp) {
                     app.db.bookmarks().observeDirtyCount(),
                     app.db.playlists().observeDirtyCount(),
                     app.db.listens().observeDirtyCount(),
+                    com.earshot.app.data.transcript.SpeakerNames.dirtyCount, // row 33b
                 ),
             ) { counts -> counts.sum() }
                 .distinctUntilChanged() // playback saves positions every 5 s; react to new dirty rows, not each save
@@ -108,7 +110,7 @@ class SyncEngine(private val app: EarshotApp) {
     /** After signing in on this phone: everything is uploaded again and everything pulled from the start. */
     suspend fun resetForNewAccount() {
         prefs.edit().remove("rev_podcasts").remove("rev_episodes").remove("rev_settings")
-            .remove("rev_transcripts").remove("rev_bookmarks").remove("rev_playlists").remove("rev_episode_ai").apply()
+            .remove("rev_transcripts").remove("rev_bookmarks").remove("rev_playlists").remove("rev_episode_ai").remove("rev_speaker_names").apply()
     }
 
     // ---------------------------------------------------------------- push
@@ -143,7 +145,25 @@ class SyncEngine(private val app: EarshotApp) {
             if (batch.size < 500) break
         }
         return n + pushSettings() + phase6 { pushTranscripts() } + phase6 { pushBookmarks() } +
-            phase7 { pushPlaylists() } + phase7 { pushListens() }
+            phase7 { pushPlaylists() } + phase7 { pushListens() } + row33b { pushSpeakerNames() }
+    }
+
+    /** Row 33b: like [phase6], for speaker_names (023_friends_sends.sql). Until it has been run, names stay on this phone. */
+    private suspend fun row33b(block: suspend () -> Int): Int = try {
+        block()
+    } catch (e: SupabaseException) {
+        if (!missingSchema(e)) throw e
+        Log.w(TAG, "Sync: speaker_names table missing (run 023_friends_sends.sql)")
+        0
+    }
+
+    /** Row 33b: speaker names you gave, synced with your web player (never with friends). */
+    private suspend fun pushSpeakerNames(): Int {
+        val dirty = com.earshot.app.data.transcript.SpeakerNames.dirty(app)
+        if (dirty.isEmpty()) return 0
+        supabase.upsert("speaker_names", "user_id,episode_id", com.earshot.app.data.transcript.SpeakerNames.rowsJson(dirty))
+        com.earshot.app.data.transcript.SpeakerNames.markClean(app, dirty)
+        return dirty.size
     }
 
     /**
@@ -408,6 +428,7 @@ class SyncEngine(private val app: EarshotApp) {
         } }
         n += phase6 { pullTable("bookmarks", "rev_bookmarks") { applyBookmark(it) } }
         n += phase11 { pullTable("episode_ai", "rev_episode_ai", pageSize = 50) { app.ai.applyRemote(it) } }
+        n += row33b { pullTable("speaker_names", "rev_speaker_names") { com.earshot.app.data.transcript.SpeakerNames.applyRemote(app, it) } }
         if (anyEpisode) app.transcripts.fetchMissingInBackground("sync")
         return n
     }
