@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Insights
@@ -121,6 +122,9 @@ fun LibraryScreen(vm: AppViewModel) {
                 actions = {
                     CompositionLocalProvider(LocalContentColor provides Color.White) {
                         RefreshAction(vm.refreshing) { vm.refreshAll() }
+                        IconButton(onClick = { vm.navigate(Screen.GlobalSearch) }) {
+                            Icon(Icons.Filled.Search, contentDescription = "Search everything")
+                        }
                         IconButton(onClick = { vm.navigate(Screen.Add) }) {
                             Icon(Icons.Filled.Add, contentDescription = "Add podcast")
                         }
@@ -151,6 +155,9 @@ fun LibraryScreen(vm: AppViewModel) {
                 title = { Text("Earshot") },
                 actions = {
                     RefreshAction(vm.refreshing) { vm.refreshAll() }
+                    IconButton(onClick = { vm.navigate(Screen.GlobalSearch) }) {
+                        Icon(Icons.Filled.Search, contentDescription = "Search everything")
+                    }
                     IconButton(onClick = { vm.navigate(Screen.Add) }) {
                         Icon(Icons.Filled.Add, contentDescription = "Add podcast")
                     }

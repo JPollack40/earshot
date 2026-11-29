@@ -6,6 +6,7 @@ import type { EpisodeRow, PodcastRow } from "../src/types";
 import { feedKey } from "../src/util";
 import { pickRange } from "../src/markRange";
 import { filtersOf, normalize, select, words, type PlaylistRow } from "../src/playlists";
+import { addRecent, directoryEpisodes, rank, ranked, showAllLabel, shown } from "../src/globalSearch";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const vectors = (name: string): any => JSON.parse(readFileSync(new URL(`../../shared/test-vectors/${name}`, import.meta.url), "utf8"));
@@ -54,4 +55,23 @@ describe("shared test vectors", () => {
       expect(select(f, all, podcasts, v.now).map((e) => e.id), c.name).toEqual(c.ids);
     }
   });
+
+  test("globalSearch", () => {
+    const v = vectors("globalSearch.json");
+    for (const c of v.rank) expect(rank(c.title, c.other, c.query), `${c.title} / ${c.query}`).toBe(c.rank);
+    type Item = { id: string; title: string; other: string };
+    for (const c of v.ranked) {
+      expect(ranked<Item>(c.items, c.query, (x) => x.title, (x) => x.other).map((x) => x.id), c.query).toEqual(c.out);
+    }
+    for (const c of v.sections) {
+      expect(shown(c.count, c.expanded)).toBe(c.shown);
+      expect(showAllLabel(c.count, c.expanded)).toBe(c.label);
+    }
+    for (const c of v.recent) expect(addRecent(c.before, c.add), c.add).toEqual(c.after);
+    type Hit = { feedUrl: string; key: string };
+    for (const c of v.directoryEpisodes) {
+      expect(directoryEpisodes<Hit>(c.results, c.followed, (x) => x.feedUrl, (x) => x.key).map((x) => x.key)).toEqual(c.keep);
+    }
+  });
 });
+

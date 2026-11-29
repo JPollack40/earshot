@@ -8,6 +8,13 @@
 //       with header  apikey: <the project's publishable key>
 // Returns: { results: [{ title, author, feedUrl, artworkUrl, episodeCount, itunesId }] }
 //
+// Row 32 (D4): ...&type=episodes finds single episodes instead, through Podcast Index's
+// /search/byperson, which (API spec 1.12.1) searches person tags, episode titles, episode descriptions
+// and the feed's owner and author. (/search/byterm and /search/bytitle only return feeds.)
+// Returns: { episodes: [{ title, feedTitle, feedUrl, feedAuthor, guid, audioUrl, datePublished (unix s),
+//            durationSec, artworkUrl, description }] }
+// Older apps never send type, so they get exactly what they got before.
+//
 // Podcast Index auth (docs: podcastindex-org.github.io/docs-api, "Authentication"):
 //   X-Auth-Key, X-Auth-Date (unix seconds), User-Agent, Authorization = sha1(key + secret + date) as lowercase hex.
 
@@ -61,8 +68,11 @@ Deno.serve(async (req: Request) => {
   const secret = Deno.env.get("PODCASTINDEX_SECRET");
   if (!key || !secret) return json({ error: "PODCASTINDEX_KEY / PODCASTINDEX_SECRET secrets are not set" }, 500);
 
+  const type = new URL(req.url).searchParams.get("type") === "episodes" ? "episodes" : "podcasts";
   const date = Math.floor(Date.now() / 1000).toString();
-  const url = `${API}/search/byterm?q=${encodeURIComponent(q)}&max=40`;
+  const url = type === "episodes"
+    ? `${API}/search/byperson?q=${encodeURIComponent(q)}&max=40`
+    : `${API}/search/byterm?q=${encodeURIComponent(q)}&max=40`;
   const res = await fetch(url, {
     headers: {
       "User-Agent": "Earshot/0.1",
@@ -75,6 +85,37 @@ Deno.serve(async (req: Request) => {
 
   // deno-lint-ignore no-explicit-any
   const data: any = await res.json();
+
+  if (type === "episodes") {
+    // deno-lint-ignore no-explicit-any
+    const items: any[] = Array.isArray(data?.items) ? data.items : [];
+    const seen = new Set<string>();
+    const episodes = [];
+    for (const it of items) {
+      const feedUrl = typeof it.feedUrl === "string" ? it.feedUrl : "";
+      const audioUrl = typeof it.enclosureUrl === "string" ? it.enclosureUrl : "";
+      const guid = typeof it.guid === "string" && it.guid ? it.guid : audioUrl;
+      if (!feedUrl || !audioUrl) continue;
+      const k = `${feedUrl}\n${guid}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      episodes.push({
+        title: it.title ?? "",
+        feedTitle: it.feedTitle ?? "",
+        feedUrl,
+        feedAuthor: it.feedAuthor ?? "",
+        guid,
+        audioUrl,
+        datePublished: typeof it.datePublished === "number" ? it.datePublished : 0,
+        durationSec: typeof it.duration === "number" ? it.duration : null,
+        artworkUrl: it.image || it.feedImage || null,
+        // Podcast Index cuts descriptions to 100 words unless asked (fulltext); plenty for a snippet.
+        description: typeof it.description === "string" ? it.description : "",
+      });
+    }
+    return json({ episodes });
+  }
+
   // deno-lint-ignore no-explicit-any
   const feeds: any[] = Array.isArray(data?.feeds) ? data.feeds : [];
   const seen = new Set<string>();

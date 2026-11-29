@@ -221,3 +221,22 @@ mark { background: none; color: var(--accent); font-weight: 700; }
 .shortcuts td { padding: 4px 12px 4px 0; vertical-align: top; }
 .shortcuts kbd { display: inline-block; min-width: 22px; text-align: center; padding: 1px 6px; margin-right: 4px; border-radius: 5px; border: 1px solid var(--line); background: var(--surface2); font: inherit; font-size: 12px; }
 .shortcuts > button { margin-left: 14px; }
+
+/* ---------- Row 32: one search field (both themes) ---------- */
+input.search.global-search { flex: 0 1 260px; min-width: 120px; }
+.side-search { padding: 0 6px 10px; }
+.side-search input.search.global-search { width: 100%; flex: none; }
+.gs-form { display: flex; min-width: 0; }
+.gs-form input { width: 100%; }
+.gs-section { border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+.gs-head { display: flex; align-items: center; padding: 12px 14px 4px; font-size: 12px; font-weight: 600; letter-spacing: 0.02em; color: var(--accent); }
+.gs-recent-head { color: var(--text); font-size: 13px; }
+.gs-more { margin: 2px 8px 4px; font-size: 13px; color: var(--accent); }
+.gs-recent { display: flex; gap: 10px; width: 100%; text-align: left; padding: 8px 14px; font-size: 14px; }
+.gs-recent:hover, .gs-dir:hover:not(:disabled) { background: var(--surface2); }
+.gs-dir { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 12px 14px; color: var(--accent); font-weight: 600; font-size: 14px; border-bottom: 1px solid var(--line); }
+.gs-icon { width: 36px; height: 36px; display: grid; place-items: center; color: var(--accent); flex: none; }
+.gs-clip { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+@media (max-width: 760px) {
+  .bar input.search.global-search { flex-basis: 140px; }
+}
