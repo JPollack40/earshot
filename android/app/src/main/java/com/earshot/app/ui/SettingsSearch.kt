@@ -15,6 +15,7 @@ object SettingsSearch {
         "Background" to listOf("keep earshot running", "battery", "sleeping apps", "optimisation", "optimization"),
         "Notifications" to listOf("notifications", "new episodes", "push", "pinned"),
         "AI from transcripts" to listOf("ai", "ads", "found ads", "skip ad", "transcripts"),
+        "Notes folder" to listOf("notes", "folder", "bookmarks", "markdown", "obsidian", "logseq", "export"),
         "Car, backup and updates" to listOf("android auto", "car", "set up", "backup", "back up", "restore", "updates", "check for updates", "beta"),
         "About" to listOf("version", "what's new", "report a problem", "bug", "log"),
     )

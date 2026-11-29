@@ -102,6 +102,12 @@ class MainActivity : ComponentActivity() {
 
     /** The Play button on a "New episode" notification (phase 10), or a voice request (phase 15). */
     private fun handlePlayIntent(intent: Intent?) {
+        // Row 38: earshot:// links, subscribe links (pcast:, itpc:, feed:), OPML files and shared podcast links.
+        if (intent != null && intent.action != null && vm.links.handleIntent(intent)) {
+            intent.action = null // not again on rotation
+            intent.data = null
+            return
+        }
         // Phase 23: a web article shared to Earshot is read aloud into the queue.
         if (intent?.action == Intent.ACTION_SEND) {
             val url = com.earshot.app.data.articles.Articles.firstUrl(intent.getStringExtra(Intent.EXTRA_TEXT))
@@ -252,6 +258,7 @@ fun EarshotRoot(vm: AppViewModel) {
                 }
             }
             ImportBanner(vm)
+            com.earshot.app.ui.screens.LinkSheet(vm) // row 38: confirm sheet for links coming in
             com.earshot.app.ui.screens.HandoffBanner(vm) // phase 20 (C5)
             com.earshot.app.ui.screens.UpdateBanner(vm)
             // Phase 16: Serena's warning and note sit at the bottom, clear of the status bar (her test).

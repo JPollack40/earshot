@@ -57,11 +57,17 @@ import com.earshot.app.ui.AppViewModel
 
 @Composable
 fun AddScreen(vm: AppViewModel) {
-    var query by rememberSaveable { mutableStateOf("") }
+    // Row 38: "Search for it" on a link's sheet (Spotify) fills the box.
+    var query by rememberSaveable { mutableStateOf(vm.links.takePrefill().orEmpty()) }
     val library by vm.library.collectAsStateWithLifecycle()
     val subscribedUrls = library.map { Repository.feedKey(it.podcast.feedUrl) }.toSet()
     val focus = LocalFocusManager.current
     val looksLikeUrl = query.trim().let { it.contains("://") || (it.contains('.') && !it.contains(' ')) }
+    val isAppLink = looksLikeUrl && query.trim().let {
+        com.earshot.app.data.links.PodcastLinks.isPodcastLink(it) &&
+            // a plain feed address still subscribes straight away, as before
+            (com.earshot.app.data.links.PodcastLinks.parse(it) as? com.earshot.app.data.links.PodcastLink.Feed)?.url != it
+    }
 
     val opmlPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -72,7 +78,9 @@ fun AddScreen(vm: AppViewModel) {
 
     fun submit() {
         focus.clearFocus()
-        if (looksLikeUrl) vm.subscribe(query.trim(), openAfter = true) else vm.search(query)
+        // Row 38 (H1): a podcast app's link (Apple, Spotify, Pocket Casts...) goes through Add by link and its sheet.
+        if (looksLikeUrl && isAppLink) vm.links.open(query.trim())
+        else if (looksLikeUrl) vm.subscribe(query.trim(), openAfter = true) else vm.search(query)
     }
 
     Scaffold(
@@ -93,7 +101,7 @@ fun AddScreen(vm: AppViewModel) {
                 value = query,
                 onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                placeholder = { Text("Search podcasts or paste a feed URL") },
+                placeholder = { Text("Search, or paste a feed or podcast link") },
                 singleLine = true,
                 leadingIcon = { Icon(if (looksLikeUrl) Icons.Outlined.RssFeed else Icons.Filled.Search, null) },
                 trailingIcon = {
@@ -109,7 +117,7 @@ fun AddScreen(vm: AppViewModel) {
             )
             Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (looksLikeUrl) {
-                    FilledTonalButton(onClick = { submit() }) { Text("Subscribe to this feed") }
+                    FilledTonalButton(onClick = { submit() }) { Text(if (isAppLink) "Add from this link" else "Subscribe to this feed") }
                     Spacer(Modifier.width(8.dp))
                 }
                 OutlinedButton(onClick = { opmlPicker.launch(arrayOf("*/*")) }) {
