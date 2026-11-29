@@ -74,6 +74,16 @@
             </intent-filter>
         </service>
 
+        <!-- Row 26 (A9): earbuds and Bluetooth cars can start a closed Earshot (Media3's media button
+             receiver). It only starts playback when Settings allows it and the queue isn't empty. -->
+        <receiver
+            android:name=".playback.EarshotMediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
         <!-- Lets episode downloads run as a foreground job with a progress notification. -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"

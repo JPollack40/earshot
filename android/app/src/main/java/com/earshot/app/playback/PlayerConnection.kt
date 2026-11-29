@@ -12,8 +12,11 @@ import com.earshot.app.data.db.EpisodeWithPodcast
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
@@ -28,6 +31,9 @@ data class NowPlaying(
     val durationMs: Long = 0,
     val speed: Float = 1f,
 )
+
+/** Row 26 (A4): playback stopped on an error. [canRetry] offers a Retry button in the app. */
+data class PlaybackIssue(val text: String, val canRetry: Boolean)
 
 /** After a big jump, where "Back to mm:ss" returns to (phase 10). Shown until [untilMs] (wall clock). */
 data class JumpBack(val episodeId: String, val fromMs: Long, val untilMs: Long)
@@ -61,6 +67,22 @@ class PlayerConnection(private val app: EarshotApp) {
 
     fun setFinishBy(f: FinishBy?) {
         _finishBy.value = f
+    }
+
+    // Row 26 (A4): the service reports a playback error it couldn't recover from; the app shows it
+    // with Retry (the service also shows a toast and the car shows it as an error).
+    private val _issues = MutableSharedFlow<PlaybackIssue>(extraBufferCapacity = 4)
+    val issues: SharedFlow<PlaybackIssue> = _issues.asSharedFlow()
+
+    /** Called by the service. */
+    fun reportIssue(issue: PlaybackIssue) {
+        _issues.tryEmit(issue)
+    }
+
+    /** Retry after an error: prepares again from the same place and plays. */
+    fun retry() = withController { c ->
+        if (c.playbackState == Player.STATE_IDLE) c.prepare()
+        c.play()
     }
 
     private val _jumpBack = MutableStateFlow<JumpBack?>(null)
