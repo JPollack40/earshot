@@ -174,6 +174,17 @@ drop trigger if exists transcripts_topics on public.transcripts;
 create trigger transcripts_topics after insert or update on public.transcripts
   for each row execute function public.transcripts_topics();
 
+-- Tick hits as seen (the phone's plain HTTP client can't send PATCH, so this is a function).
+create or replace function public.topic_hits_seen(p_ids uuid[]) returns void
+language sql
+security invoker
+set search_path = ''
+as $$
+  update public.topic_hits set seen = true where id = any (p_ids) and user_id = (select auth.uid());
+$$;
+revoke all on function public.topic_hits_seen(uuid[]) from public, anon;
+grant execute on function public.topic_hits_seen(uuid[]) to authenticated;
+
 -- ------------------------------------------------------------------ 3. followed_people
 
 create or replace function public.person_key(name text) returns text
@@ -250,6 +261,17 @@ grant select, insert, update, delete on table public.person_episodes to service_
 drop policy if exists "own person episodes" on public.person_episodes;
 create policy "own person episodes" on public.person_episodes for all to authenticated
   using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+
+-- Dismiss one found episode (a function for the same reason as topic_hits_seen).
+create or replace function public.person_episode_dismiss(p_episode text) returns void
+language sql
+security invoker
+set search_path = ''
+as $$
+  update public.person_episodes set dismissed = true where episode_id = p_episode and user_id = (select auth.uid());
+$$;
+revoke all on function public.person_episode_dismiss(text) from public, anon;
+grant execute on function public.person_episode_dismiss(text) to authenticated;
 
 -- Unfollowing someone removes what was found for them.
 create or replace function public.followed_people_gone() returns trigger

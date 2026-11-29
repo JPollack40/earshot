@@ -19,6 +19,7 @@ async function db() {
     create function auth.uid() returns uuid language sql as $$ select nullif(current_setting('test.uid', true), '')::uuid $$;
     create role anon; create role authenticated; create role service_role;
     grant usage on schema public to authenticated;
+    grant usage on schema auth to authenticated; -- as on Supabase
   `);
   for (const f of ["001_sync.sql", "002_transcripts_bookmarks.sql", "011_shared_transcripts.sql", "012_drop_private_transcripts.sql", "023_friends_sends.sql", "024_alerts_people.sql"]) {
     await pg.exec(sql(f));
@@ -171,7 +172,13 @@ test("a new transcript that mentions an alert makes one hit at the first passage
   assert.equal((await rows(pg, `select count(*)::int n from public.topic_hits`))[0].n, 0);
   // A can tick a hit as seen, but not change anything else.
   await as(pg, A);
-  await pg.query(`update public.topic_hits set seen = true`);
+  const ids = (await rows(pg, `select id from public.topic_hits`)).map((r) => r.id);
+  await as(pg, B);
+  await pg.query(`select public.topic_hits_seen($1::uuid[])`, [ids]);
+  await as(pg, A);
+  assert.equal((await rows(pg, `select count(*)::int n from public.topic_hits where seen`))[0].n, 0, "B can't tick A's hits");
+  await pg.query(`select public.topic_hits_seen($1::uuid[])`, [ids]);
+  assert.equal((await rows(pg, `select count(*)::int n from public.topic_hits where seen`))[0].n, 2);
   await assert.rejects(pg.query(`update public.topic_hits set snippet = 'x'`));
   await assert.rejects(pg.query(`insert into public.topic_hits (user_id, alert_id, episode_id) select user_id, id, 'ep9' from public.topic_alerts limit 1`));
 });
@@ -214,7 +221,8 @@ test("followed people and their episodes are private; unfollowing removes what w
   assert.equal((await rows(pg, `select count(*)::int n from public.person_episodes`))[0].n, 0);
   assert.equal((await rows(pg, `select count(*)::int n from public.followed_people`))[0].n, 0);
   await as(pg, A);
-  await pg.query(`update public.person_episodes set dismissed = true`);
+  await pg.query(`select public.person_episode_dismiss('e1')`);
+  assert.equal((await rows(pg, `select dismissed from public.person_episodes`))[0].dismissed, true);
   await assert.rejects(pg.query(`update public.person_episodes set title = 'x'`));
   await pg.query(`delete from public.followed_people`);
   await asOwner(pg);
