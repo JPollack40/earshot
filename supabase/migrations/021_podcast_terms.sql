@@ -1,4 +1,4 @@
--- Earshot row 33 (E1, E2): transcript spelling. Run once in the Supabase dashboard after 001-020:
+-- Earshot row 33 (E1, E2): transcript spelling. Run once in the Supabase dashboard (needs only 001):
 -- SQL Editor > New query > paste > Run. Safe to run again. Nothing existing changes.
 --
 -- podcast_terms: one row per person and show (by feed address), synced like playlists (changed_at
