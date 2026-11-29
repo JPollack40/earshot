@@ -79,6 +79,8 @@ sealed interface Screen {
     data object BrowseSettings : Screen
     /** A week, month or year in review, for the calendar period starting at [from]. */
     data class StatsReview(val kind: com.earshot.app.data.stats.ReviewKind, val from: Long) : Screen
+    /** Row 33b: Sent to you, Sent, topic alerts, people you follow. */
+    data object ForYou : Screen
 }
 
 /** Library tabs. Phase 7: Playlists added; the app opens on Podcasts. Phase 13: Browse replaced Latest. */
@@ -152,6 +154,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Phase 13: Browse Podcasts. */
     val browse = BrowseModel(app, viewModelScope) { say(it) }
+
+    /** Row 33b: Send to a friend, links, topic alerts and Follow a person. */
+    val forYou = ForYouModel(app, viewModelScope) { say(it) }
+
+    /** Row 33b: an Earshot link (?share=<id>) opened in the app: show it on Friends and alerts. */
+    fun openShareLink(id: String) {
+        navigate(Screen.ForYou)
+        forYou.openLink(id)
+    }
+
+    /** Row 33b: a topic alert notification's Play: the episode at the moment its transcript mentions the topic. */
+    fun playTopicHit(episodeId: String, startMs: Long) {
+        viewModelScope.launch {
+            var item = repo.episodes.getWithPodcast(episodeId)
+            if (item == null) {
+                app.sync.sync("topic alert")
+                item = repo.episodes.getWithPodcast(episodeId)
+            }
+            if (item == null) say("That episode isn't on this phone yet. Try again in a moment.")
+            else {
+                player.playAt(item, startMs)
+                showPlayer = true
+            }
+        }
+    }
 
     // ---- Data ----
     val library = repo.observeLibrary().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())

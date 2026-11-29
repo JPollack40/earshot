@@ -1,6 +1,7 @@
 package com.earshot.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,10 +65,14 @@ fun InboxList(vm: AppViewModel, modifier: Modifier = Modifier) {
     var openId by remember { mutableStateOf<String?>(null) }
 
     if (inbox.isEmpty()) {
-        EmptyMessage("All caught up", "New episodes from your podcasts show up here. Swipe right to queue, left to archive.", modifier)
+        androidx.compose.foundation.layout.Column(modifier) {
+            ForYouRow(vm)
+            EmptyMessage("All caught up", "New episodes from your podcasts show up here. Swipe right to queue, left to archive.", Modifier.weight(1f))
+        }
         return
     }
     LazyColumn(modifier = modifier, contentPadding = PaddingValues(bottom = 8.dp)) {
+        item(key = "foryou") { ForYouRow(vm) }
         item(key = "header") {
             Row(
                 Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
@@ -112,6 +117,30 @@ fun InboxList(vm: AppViewModel, modifier: Modifier = Modifier) {
         }
     }
     EpisodeSheetFor(vm, openId?.let { id -> inbox.firstOrNull { it.episode.id == id } }) { openId = null }
+}
+
+/**
+ * Row 33b: one compact row at the top of New Episodes: what friends sent, topic alert matches and new episodes
+ * of people you follow, with the count of new ones. Opens Friends and alerts.
+ */
+@Composable
+private fun ForYouRow(vm: AppViewModel) {
+    val m = vm.forYou
+    androidx.compose.runtime.LaunchedEffect(Unit) { m.load() }
+    val n = m.newCount
+    Row(
+        Modifier.fillMaxWidth().clickable(onClickLabel = "Open Friends and alerts") { vm.navigate(com.earshot.app.ui.Screen.ForYou) }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Friends and alerts", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+        Text(
+            if (n > 0) "$n new" else "Sent to you, topics, people",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (n > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
 }
 
 /**

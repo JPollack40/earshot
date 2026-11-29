@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -162,6 +163,8 @@ private fun BookmarkRow(vm: AppViewModel, b: Bookmark, onOpen: (LoadedTranscript
     val quote = transcript?.let { TranscriptFormat.quote(it.segments, it.timed, b.startMs, b.endMs) }
     val title = b.title?.takeIf { it.isNotBlank() }
     var expanded by remember(b.id) { mutableStateOf(false) }
+    val episode by remember(b.episodeId) { vm.episode(b.episodeId) }.collectAsStateWithLifecycle(null)
+    var sending by remember { mutableStateOf(false) }
     Row(
         Modifier
             .fillMaxWidth()
@@ -207,10 +210,18 @@ private fun BookmarkRow(vm: AppViewModel, b: Bookmark, onOpen: (LoadedTranscript
                 )
             }
         }
+        // Row 33b: send this bookmark's stretch to a friend (only while its episode is in the library).
+        if (episode != null) {
+            IconButton(onClick = { sending = true }) {
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send to a friend", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         IconButton(onClick = { vm.playAt(b.episodeId, b.startMs) }) {
             Icon(Icons.Filled.PlayArrow, contentDescription = "Play from ${formatClock(b.startMs)}", tint = MaterialTheme.colorScheme.primary)
         }
     }
+    val ep = episode
+    if (sending && ep != null) SendDialog(vm, ep, startMs = b.startMs, endMs = b.endMs) { sending = false }
 }
 
 /**
