@@ -83,6 +83,7 @@ class SharedVectorsTest {
                     positionMs = o.getLong("positionMs"),
                     played = o.optBoolean("played"),
                     downloaded = o.optBoolean("downloaded"),
+                    starred = o.optBoolean("starred"),
                 )
             }
         for (c in v.getJSONArray("cases").objects()) {

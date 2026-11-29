@@ -158,6 +158,25 @@ fun SettingsScreen(vm: AppViewModel) {
                     { if (it == Settings.SWIPE_MARK_PLAYED) "Mark played" else "Archive" },
                 ) { vm.setInboxSwipes(swipes.first, it) }
                 divider()
+                // Row 36 (D8, D13)
+                val advance by vm.autoAdvance.collectAsStateWithLifecycle()
+                SettingRow(
+                    title = "New Episodes: move on after Queue or Archive",
+                    subtitle = "In an episode's details opened from New Episodes, Queue or Archive opens the next one (\"3 of 12\").",
+                    onClick = { vm.setAutoAdvance(!advance) },
+                ) {
+                    Switch(checked = advance, onCheckedChange = vm::setAutoAdvance)
+                }
+                divider()
+                val why by vm.whyHereOn.collectAsStateWithLifecycle()
+                SettingRow(
+                    title = "New Episodes: why it's here",
+                    subtitle = "A quiet line under a new episode when the history is clear, such as \"You finished 9 of the last 10 from this show\".",
+                    onClick = { vm.setWhyHere(!why) },
+                ) {
+                    Switch(checked = why, onCheckedChange = vm::setWhyHere)
+                }
+                divider()
             }
 
             if (show("Playback")) {

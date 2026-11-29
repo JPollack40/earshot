@@ -180,7 +180,23 @@ class SyncEngine(private val app: EarshotApp) {
      */
     private var phase10Columns = true
 
+    /**
+     * Row 36 columns (podcasts.pin_order, episodes.starred) come from supabase/migrations/026_triage.sql.
+     * Until it has been run, rows go up without them (logged) and the rest of sync keeps working.
+     */
+    private var row36Columns = true
+
     private suspend fun upsertPodcasts(list: List<Podcast>) {
+        if (row36Columns && rulesColumns && phase10Columns) {
+            try {
+                supabase.upsert("podcasts", "user_id,feed_url", JSONArray(list.map { podcastJson(it, rules = true, p10 = true, r36 = true) }))
+                return
+            } catch (e: SupabaseException) {
+                if (!missingSchema(e)) throw e
+                row36Columns = false
+                Log.w(TAG, "Sync: podcasts have no pin_order column yet (run 026_triage.sql)")
+            }
+        }
         if (rulesColumns && phase10Columns) {
             try {
                 supabase.upsert("podcasts", "user_id,feed_url", JSONArray(list.map { podcastJson(it, rules = true, p10 = true) }))
@@ -205,6 +221,16 @@ class SyncEngine(private val app: EarshotApp) {
     }
 
     private suspend fun upsertEpisodes(rows: List<Pair<Episode, String>>) {
+        if (row36Columns && phase10Columns) {
+            try {
+                supabase.upsert("episodes", "user_id,id", JSONArray(rows.map { (e, feed) -> episodeJson(e, feed, p10 = true, r36 = true) }))
+                return
+            } catch (e: SupabaseException) {
+                if (!missingSchema(e)) throw e
+                row36Columns = false
+                Log.w(TAG, "Sync: episodes have no starred column yet (run 026_triage.sql)")
+            }
+        }
         if (phase10Columns) {
             try {
                 supabase.upsert("episodes", "user_id,id", JSONArray(rows.map { (e, feed) -> episodeJson(e, feed, p10 = true) }))
@@ -504,6 +530,7 @@ class SyncEngine(private val app: EarshotApp) {
             changedAt = changedAt,
         )
         if (o.has("ad_trim")) podcastDao.applyRemoteAdTrim(local.id, o.optNullableString("ad_trim"))
+        if (o.has("pin_order")) podcastDao.applyRemotePinOrder(local.id, o.optNullableLong("pin_order")?.toInt() ?: 0)
         when {
             becomesSubscribed -> repo.subscribe(local.feedUrl, inboxNewest = false)
             local.subscribed && !subscribed -> repo.unsubscribe(local.id, keepId = PlaybackService.protectedEpisodeId)
@@ -564,8 +591,9 @@ class SyncEngine(private val app: EarshotApp) {
         val positionMs = o.optLong("position_ms")
         val local = episodeDao.get(id)
         if (local == null) {
-            // Only bring in episodes that need to be visible here: queued, new, or partly played.
-            if (queuePosition == null && !inInbox && (played || positionMs == 0L)) return null
+            // Only bring in episodes that need to be visible here: queued, new, partly played or starred.
+            val starred = o.optBoolean("starred")
+            if (queuePosition == null && !inInbox && !starred && (played || positionMs == 0L)) return null
             val feedUrl = o.getString("feed_url")
             val podcast = repo.findPodcast(feedUrl) ?: createHiddenPodcast(feedUrl)
             episodeDao.insertAll(
@@ -595,6 +623,7 @@ class SyncEngine(private val app: EarshotApp) {
                         episodeNo = o.optNullableDouble("episode_no"),
                         feedDurationMs = o.optLong("duration_ms"),
                         skippedChapters = skippedChaptersOf(o),
+                        starred = starred,
                     ),
                 ),
             )
@@ -611,6 +640,7 @@ class SyncEngine(private val app: EarshotApp) {
             changedAt = changedAt,
         )
         if (o.has("skipped_chapters")) episodeDao.applyRemoteSkippedChapters(id, skippedChaptersOf(o))
+        if (o.has("starred")) episodeDao.applyRemoteStarred(id, o.optBoolean("starred"))
         return Applied(
             queued = queuePosition != null && local.queuePosition == null,
             played = played && !local.played,
@@ -728,7 +758,7 @@ class SyncEngine(private val app: EarshotApp) {
     private fun skippedChaptersOf(o: JSONObject): String? =
         o.optJSONArray("skipped_chapters")?.takeIf { it.length() > 0 }?.toString()
 
-    private fun podcastJson(p: Podcast, rules: Boolean, p10: Boolean) = JSONObject()
+    private fun podcastJson(p: Podcast, rules: Boolean, p10: Boolean, r36: Boolean = false) = JSONObject()
         .put("feed_url", p.feedUrl)
         .put("title", p.title)
         .put("author", p.author)
@@ -753,9 +783,10 @@ class SyncEngine(private val app: EarshotApp) {
                 put("inbox_keep", p.inboxKeep ?: JSONObject.NULL)
             }
             if (p10) put("ad_trim", p.adTrim ?: JSONObject.NULL)
+            if (r36) put("pin_order", if (p.pinned) p.sortOrder else JSONObject.NULL)
         }
 
-    private fun episodeJson(e: Episode, feedUrl: String, p10: Boolean) = JSONObject()
+    private fun episodeJson(e: Episode, feedUrl: String, p10: Boolean, r36: Boolean = false) = JSONObject()
         .put("id", e.id)
         .put("feed_url", feedUrl)
         .put("guid", e.guid)
@@ -781,6 +812,7 @@ class SyncEngine(private val app: EarshotApp) {
                 put("season", e.season ?: JSONObject.NULL)
                 put("episode_no", e.episodeNo ?: JSONObject.NULL)
             }
+            if (r36) put("starred", e.starred)
         }
 
     private fun bookmarkJson(b: Bookmark) = JSONObject()

@@ -369,6 +369,22 @@ class Repository(private val context: Context, private val db: AppDatabase) {
         }
     }
 
+    suspend fun queueIdsNow(): List<String> = episodes.queueIds()
+
+    /**
+     * Row 36 (D12): the queue exactly in [order] ("Queue part 1 first"). [newlyQueued] leave New
+     * Episodes and are downloaded per the setting, as any queued episode.
+     */
+    suspend fun setQueueOrder(order: List<String>, newlyQueued: List<String>) {
+        queueLock.withLock {
+            db.withTransaction {
+                writeQueue(order)
+                for (id in newlyQueued) episodes.setInInbox(id, false)
+            }
+        }
+        for (id in newlyQueued) autoDownload(id)
+    }
+
     /** Saves a new order after a drag; ids not in [ordered] (changed meanwhile) keep their relative order at the end. */
     suspend fun reorderQueue(ordered: List<String>) {
         queueLock.withLock {
@@ -392,6 +408,17 @@ class Repository(private val context: Context, private val db: AppDatabase) {
     }
 
     suspend fun setPinned(podcastId: Long, pinned: Boolean) = podcasts.setPinned(podcastId, pinned)
+
+    /** Row 36 (D16): the pinned shows in the order given (also the car's Podcasts order). */
+    suspend fun setPinnedOrder(ids: List<Long>) {
+        db.withTransaction { ids.forEachIndexed { i, id -> podcasts.setPinOrder(id, i) } }
+    }
+
+    /** Row 36 (D10): star or unstar an episode (synced). */
+    suspend fun setStarred(id: String, starred: Boolean) = episodes.setStarred(id, starred)
+
+    /** Row 36: every episode of the shows with something in New Episodes. */
+    fun observeInboxShowRows() = episodes.observeInboxShowRows()
 
     private suspend fun autoDownload(id: String) {
         if (!Settings.autoDownloadQueued(context)) return
@@ -835,6 +862,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
                     positionMs = it.positionMs,
                     played = it.played,
                     downloaded = it.downloadState == DownloadState.DONE,
+                    starred = it.starred,
                 )
             },
             System.currentTimeMillis(),
@@ -1142,6 +1170,8 @@ class Repository(private val context: Context, private val db: AppDatabase) {
                 if (e.id == protectedId) continue
                 // Queued episodes never expire; finished ones have already left the queue.
                 if (e.queuePosition != null && !e.played) continue
+                // Row 36 (D10): a starred episode keeps its download.
+                if (e.starred) continue
                 val file = e.localPath?.let { File(it) }
                 var downloadedAt = e.downloadedAt
                 if (downloadedAt == 0L) {
@@ -1177,7 +1207,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
             StorageCap.Item(
                 id = e.id,
                 bytes = f.length(),
-                keep = e.queuePosition != null && !e.played,
+                keep = (e.queuePosition != null && !e.played) || e.starred, // row 36: starred keeps its download
                 lastUsedAt = maxOf(e.downloadedAt, e.lastPlayedAt),
                 downloadedAt = e.downloadedAt,
             )

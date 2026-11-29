@@ -19,7 +19,8 @@
       "title": "Long interview",
       "pub": 999000000000,
       "durationMs": 5400000,
-      "positionMs": 600000
+      "positionMs": 600000,
+      "starred": true
     },
     {
       "id": "a3",
@@ -28,7 +29,8 @@
       "pub": 900000000000,
       "durationMs": 1800000,
       "positionMs": 0,
-      "played": true
+      "played": true,
+      "starred": true
     },
     {
       "id": "a4",
@@ -193,6 +195,18 @@
       "ids": [
         "a1",
         "b1"
+      ]
+    },
+    {
+      "name": "starred only (row 36), any status",
+      "filters": {
+        "starred": true,
+        "status": "any",
+        "sort": "oldest"
+      },
+      "ids": [
+        "a3",
+        "a2"
       ]
     }
   ]

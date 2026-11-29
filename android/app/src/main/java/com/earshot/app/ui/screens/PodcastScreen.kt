@@ -21,6 +21,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.FilterChip
+import com.earshot.app.data.Triage
+import com.earshot.app.data.TriageEp
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -142,7 +147,36 @@ fun PodcastScreen(vm: AppViewModel, podcastId: Long) {
     val searching = searchOpen && EpisodeSearch.terms(query).isNotEmpty()
     val hasNumbers = remember(episodes) { episodes.any { it.episode.episodeNo != null } }
     val sorted = remember(episodes, sortMode) { sortEpisodes(episodes, sortMode) }
-    val shown = if (searching) matches?.episodes.orEmpty() else sorted
+    // Row 36 (D9): a filter chip, remembered per podcast; the line under it says what it hides.
+    val feedUrl = podcast?.feedUrl
+    var pageFilter by remember(feedUrl) { mutableStateOf(feedUrl?.let { vm.podcastFilter(it) } ?: Triage.PageFilter.ALL) }
+    fun choose(f: Triage.PageFilter) {
+        pageFilter = f
+        feedUrl?.let { vm.setPodcastFilter(it, f) }
+    }
+    val bookmarkList by vm.bookmarks.collectAsStateWithLifecycle()
+    val bookmarked = remember(bookmarkList) { bookmarkList.map { it.episodeId }.toSet() }
+    val triage = remember(sorted, bookmarked) {
+        sorted.map {
+            val e = it.episode
+            TriageEp(
+                id = e.id, show = "p", title = e.title, pubDate = e.pubDate, positionMs = e.positionMs, played = e.played,
+                downloaded = e.downloadState == com.earshot.app.data.db.DownloadState.DONE, bookmarked = e.id in bookmarked, starred = e.starred,
+            )
+        }
+    }
+    val filtered = remember(triage, pageFilter) { Triage.pageFilter(triage, pageFilter) }
+    val filteredEpisodes = remember(filtered, sorted) {
+        val ids = filtered.shown.mapTo(HashSet()) { it.id }
+        sorted.filter { it.episode.id in ids }
+    }
+    // Row 36 (D12): "Part 2 of 3" labels, and "Queue part 1 first" in the details.
+    val partNotes = remember(triage) {
+        Triage.partInfos(triage).mapValues { (_, info) ->
+            com.earshot.app.ui.EpisodeNotes(part = info, partButton = info.queueLabel(Triage.partNumbers(info.earlierUnplayed, triage)))
+        }
+    }
+    val shown = if (searching) matches?.episodes.orEmpty() else filteredEpisodes
 
     fun closeSearch() {
         searchOpen = false
@@ -294,6 +328,7 @@ fun PodcastScreen(vm: AppViewModel, podcastId: Long) {
             snippets = if (searching) matches?.snippets.orEmpty() else emptyMap(),
             // Phase 7b: "Mark older/newer played" counts the whole podcast, even while searching.
             markRange = if (p != null && !previewing) episodes else null,
+            notes = partNotes,
             header = {
                 if (p != null && searching) {
                     item(key = "matches") {
@@ -469,6 +504,30 @@ fun PodcastScreen(vm: AppViewModel, podcastId: Long) {
                         }
                     }
                     if (podTab == 1) similarItems(vm, p.feedUrl, p.title, browseExcluded)
+                    if (podTab == 0) {
+                        item(key = "page-filters") {
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                for (f in Triage.PageFilter.entries) {
+                                    if (f == Triage.PageFilter.DOWNLOADED && previewing) continue
+                                    FilterChip(selected = pageFilter == f, onClick = { choose(f) }, label = { Text(f.label) })
+                                }
+                            }
+                            if (filtered.text.isNotEmpty()) {
+                                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        filtered.text,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(onClick = { choose(Triage.PageFilter.ALL) }) { Text("Show") }
+                                }
+                            }
+                        }
+                    }
                 }
             },
         )

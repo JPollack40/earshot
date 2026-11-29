@@ -241,3 +241,20 @@ mark { background: none; color: var(--accent); font-weight: 700; }
 .history-point { width: 100%; text-align: left; gap: 12px; }
 .history-point .time { min-width: 64px; font-variant-numeric: tabular-nums; color: var(--accent, inherit); font-weight: 600; }
 .history-point .row-main { display: flex; flex-direction: column; }
+
+/* Row 36: triage extras (labels, quick filters, date headings, "new since", show groups) */
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; align-items: center; }
+.chip { font-size: 11px; line-height: 16px; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; color: var(--accent); white-space: nowrap; }
+.meta.why { opacity: 0.75; }
+.chip-bar { display: flex; gap: 6px; padding: 6px 14px; overflow-x: auto; border-bottom: 1px solid var(--line); }
+.filter-chip { font-size: 12px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 14px; background: transparent; color: inherit; white-space: nowrap; cursor: pointer; }
+.filter-chip.on { background: var(--surface2); color: var(--accent); border-color: var(--accent); }
+.accent { color: var(--accent); }
+.list-heading { font-size: 12px; opacity: 0.7; padding: 10px 14px 2px; }
+.new-since { display: flex; align-items: center; gap: 8px; padding: 4px 14px; color: var(--accent); font-size: 12px; }
+.new-since::before, .new-since::after { content: ""; flex: 1; border-top: 1px solid var(--accent); opacity: 0.5; }
+.show-group .text { font-size: 12px; }
+.sheet-stepper { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+.loose-actions { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; justify-content: flex-end; }
+.pinned-order .row { padding: 4px 0; border-bottom: none; }
+@media (max-width: 600px) { .show-group { flex-wrap: wrap; } .loose-actions { flex-basis: 100%; } }

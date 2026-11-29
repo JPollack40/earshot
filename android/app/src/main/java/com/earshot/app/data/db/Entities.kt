@@ -19,6 +19,10 @@ data class Podcast(
     val description: String = "",
     val imageUrl: String? = null,
     val lastRefreshedAt: Long = 0,
+    /**
+     * Row 36 (D16), synced as podcasts.pin_order: place among the pinned shows, set by dragging them
+     * (lower first; pinned shows with the same value sort by title). Unused before row 36, so 0 everywhere.
+     */
     val sortOrder: Int = 0,
     /**
      * False after unsubscribing while some of its episodes were still queued: the podcast is hidden
@@ -138,6 +142,8 @@ data class Episode(
     @ColumnInfo(defaultValue = "0") val enclosureBytes: Long = 0,
     /** Row 28 (v13, A19): when the show replaced this downloaded episode's audio and it was fetched again (ms; 0 = never). */
     @ColumnInfo(defaultValue = "0") val audioUpdatedAt: Long = 0,
+    /** Row 36 (v17, D10), synced: starred, a keep-flag. Never tidied out of New Episodes; its download is kept. */
+    @ColumnInfo(defaultValue = "0") val starred: Boolean = false,
 )
 
 object DownloadState {

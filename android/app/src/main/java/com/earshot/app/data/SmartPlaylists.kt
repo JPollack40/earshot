@@ -11,6 +11,8 @@ data class PlaylistFilters(
     val status: Status = Status.UNPLAYED,
     /** Only downloaded episodes (phone only: the web player has no downloads and ignores it). */
     val downloaded: Boolean = false,
+    /** Row 36 (D10): only starred episodes. */
+    val starred: Boolean = false,
     val minMinutes: Int? = null,
     val maxMinutes: Int? = null,
     /** Only episodes released in the last N days. */
@@ -56,6 +58,7 @@ data class PlaylistFilters(
         }
         if (status != Status.ANY) parts += status.label.substringBefore(" (").lowercase()
         if (downloaded) parts += "downloaded"
+        if (starred) parts += "starred"
         val min = minMinutes?.takeIf { it > 0 }
         val max = maxMinutes?.takeIf { it > 0 }
         when {
@@ -86,6 +89,7 @@ data class PlaylistCandidate(
     val positionMs: Long,
     val played: Boolean,
     val downloaded: Boolean,
+    val starred: Boolean = false,
 )
 
 object SmartPlaylists {
@@ -111,6 +115,7 @@ object SmartPlaylists {
                     PlaylistFilters.Status.ANY -> true
                 } &&
                 (!filters.downloaded || c.downloaded) &&
+                (!filters.starred || c.starred) &&
                 // Unknown length (0) only passes when there's no length filter.
                 (min == null || c.durationMs >= min * 60_000L) &&
                 (max == null || (c.durationMs in 1..max * 60_000L)) &&

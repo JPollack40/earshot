@@ -42,6 +42,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +67,7 @@ import com.earshot.app.ui.theme.rememberArtColor
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import sh.calvin.reorderable.ReorderableItem
 
 @Composable
 fun LibraryScreen(vm: AppViewModel) {
@@ -190,8 +195,23 @@ fun RefreshAction(refreshing: Boolean, onRefresh: () -> Unit) {
 @Composable
 private fun PodcastList(vm: AppViewModel, library: List<PodcastWithCount>) {
     var confirmUnsubscribe by remember { mutableStateOf<PodcastWithCount?>(null) }
+    var ordering by remember { mutableStateOf(false) } // row 36 (D16)
+    val pinned = library.filter { it.podcast.pinned }
 
     LazyColumn(Modifier.fillMaxSize()) {
+        if (pinned.size > 1) {
+            item(key = "pin-order") {
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${pinned.size} pinned, in your order (the car shows them first too)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { ordering = true }) { Text("Order pinned") }
+                }
+            }
+        }
         items(library, key = { it.podcast.id }) { row ->
             Row(
                 Modifier
@@ -231,6 +251,8 @@ private fun PodcastList(vm: AppViewModel, library: List<PodcastWithCount>) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
         }
     }
+
+    if (ordering) PinnedOrderDialog(pinned, onDismiss = { ordering = false }) { ids -> vm.setPinnedOrder(ids) }
 
     confirmUnsubscribe?.let { row ->
         AlertDialog(
@@ -303,5 +325,61 @@ private fun TabLabel(name: String, count: Int) {
         style = MaterialTheme.typography.labelLarge,
         maxLines = 1,
         softWrap = false,
+    )
+}
+
+/**
+ * Row 36 (D16): drag the pinned shows into her own order (or use the arrows). Saved on Done; the
+ * Podcasts list, the web player and the car's Podcasts grid all follow it.
+ */
+@Composable
+private fun PinnedOrderDialog(pinned: List<PodcastWithCount>, onDismiss: () -> Unit, onSave: (List<Long>) -> Unit) {
+    var order by remember { mutableStateOf(pinned.map { it.podcast }) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val reorder = sh.calvin.reorderable.rememberReorderableLazyListState(listState) { from, to ->
+        val list = order.toMutableList()
+        val a = list.indexOfFirst { it.id == from.key }
+        val b = list.indexOfFirst { it.id == to.key }
+        if (a >= 0 && b >= 0) {
+            list.add(b, list.removeAt(a))
+            order = list
+        }
+    }
+    fun move(i: Int, j: Int) {
+        if (j !in order.indices) return
+        order = order.toMutableList().apply { add(j, removeAt(i)) }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Order pinned shows") },
+        text = {
+            LazyColumn(state = listState, modifier = Modifier.heightIn(max = 420.dp)) {
+                items(order, key = { it.id }) { p ->
+                    ReorderableItem(reorder, key = p.id) {
+                        val i = order.indexOf(p)
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                            Icon(
+                                Icons.Filled.DragHandle,
+                                contentDescription = "Drag to reorder",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.draggableHandle().padding(end = 8.dp),
+                            )
+                            Artwork(p.imageUrl, 32)
+                            Spacer(Modifier.width(8.dp))
+                            Text(p.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { move(i, i - 1) }, enabled = i > 0) { Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Move up") }
+                            IconButton(onClick = { move(i, i + 1) }, enabled = i < order.size - 1) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Move down") }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(order.map { it.id })
+                onDismiss()
+            }) { Text("Done") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

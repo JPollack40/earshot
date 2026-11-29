@@ -1495,6 +1495,168 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun skipForward() {
         if (currentAd.value != null) skipAd() else player.skipBy(currentPrefs.value.skipForwardMs)
     }
+
+    // ---- Row 36: triage and library extras ----
+
+    /** D8: Queue or Archive in an episode's details moves on to the next New Episode. */
+    val autoAdvance: StateFlow<Boolean> = Settings.autoAdvance(app)
+    fun setAutoAdvance(on: Boolean) = Settings.setAutoAdvance(app, on)
+
+    /** D13: the quiet "why it's here" line. */
+    val whyHereOn: StateFlow<Boolean> = Settings.whyHere(app)
+    fun setWhyHere(on: Boolean) = Settings.setWhyHere(app, on)
+
+    /** D6: New Episodes by date or by show, and its quick filters. */
+    val inboxView: StateFlow<Settings.InboxView> = Settings.inboxView(app)
+    fun setInboxView(v: Settings.InboxView) = Settings.setInboxView(app, v)
+
+    /** D7: when New Episodes was last left; read once when it opens, so the line stays put while she's there. */
+    fun inboxLastLooked(): Long = Settings.inboxLastLooked(app)
+    fun markInboxLooked() = Settings.setInboxLastLooked(app, System.currentTimeMillis())
+
+    /** D9: the podcast page's chip, remembered per podcast. */
+    fun podcastFilter(feedUrl: String) = com.earshot.app.data.Triage.PageFilter.of(Settings.podcastFilter(app, feedUrl))
+    fun setPodcastFilter(feedUrl: String, f: com.earshot.app.data.Triage.PageFilter) = Settings.setPodcastFilter(app, feedUrl, f.key)
+
+    /** D10: star or unstar. */
+    fun setStarred(item: EpisodeWithPodcast, starred: Boolean) {
+        viewModelScope.launch {
+            repo.setStarred(item.episode.id, starred)
+            app.sync.request("star")
+            say(if (starred) "Starred: kept in New Episodes and its download is kept" else "Star removed")
+        }
+    }
+
+    /** D16: the pinned shows in the order given (also the car's Podcasts order). */
+    fun setPinnedOrder(ids: List<Long>) {
+        viewModelScope.launch { repo.setPinnedOrder(ids) }
+    }
+
+    /** What the rules need about one episode. */
+    private fun com.earshot.app.data.db.TriageRow.toTriage() = com.earshot.app.data.TriageEp(
+        id = id,
+        show = podcastId.toString(),
+        title = title,
+        pubDate = pubDate,
+        durationMs = if (feedDurationMs > 0) feedDurationMs else durationMs,
+        positionMs = positionMs,
+        played = played,
+        lastPlayedAt = lastPlayedAt,
+        inInbox = inInbox,
+        queued = queued,
+        changedAt = changedAt,
+        starred = starred,
+    )
+
+    /**
+     * D11, D12, D13: what New Episodes rows say beyond the basics (part, rerun, "why it's here"),
+     * worked out off the main thread from every episode of the shows in New Episodes.
+     */
+    val inboxNotes: StateFlow<Map<String, EpisodeNotes>> = repo.observeInboxShowRows()
+        .mapLatest { rows ->
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val out = HashMap<String, EpisodeNotes>()
+                for (group in rows.map { it.toTriage() }.groupBy { it.show }.values) {
+                    val parts = com.earshot.app.data.Triage.partInfos(group)
+                    val byId = group.associateBy { it.id }
+                    for (e in group.filter { it.inInbox }) {
+                        val part = parts[e.id]
+                        val rerun = com.earshot.app.data.Triage.rerun(e, group)
+                        val original = rerun?.originalId?.let { byId[it] }
+                        out[e.id] = EpisodeNotes(
+                            part = part,
+                            partButton = part?.queueLabel(com.earshot.app.data.Triage.partNumbers(part.earlierUnplayed, group)),
+                            rerun = rerun != null,
+                            rerunNote = original?.takeIf { com.earshot.app.data.Triage.playedOriginal(it) }
+                                ?.let { "You played the original on ${formatDate(it.lastPlayedAt)}" },
+                            why = com.earshot.app.data.Triage.whyHere(e, group),
+                        )
+                    }
+                }
+                out as Map<String, EpisodeNotes>
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    /** D12: "Queue part 1 first": the earlier unplayed parts go just before this one (or all to the end). */
+    fun queueEarlierPartsFirst(item: EpisodeWithPodcast, earlier: List<String>) {
+        if (earlier.isEmpty()) return
+        val ids = earlier + item.episode.id
+        undoable(ids, { n -> "Queued ${earlier.size} earlier part${if (earlier.size == 1) "" else "s"} first" }) {
+            val order = com.earshot.app.data.Triage.queueEarlierFirst(repo.queueIdsNow(), item.episode.id, earlier)
+            repo.setQueueOrder(order, newlyQueued = ids)
+            ids.size
+        }
+    }
+
+    /** D5: a one-shot sort of the queue, with Undo (puts the old order back). */
+    fun sortQueue(sort: com.earshot.app.data.Triage.QueueSort, keepTop: Int) {
+        viewModelScope.launch {
+            val queue = repo.episodes.getQueue()
+            if (queue.size < 2) return@launch
+            val before = queue.map { it.episode.id }
+            val titles = library.value.associate { it.podcast.id to it.podcast.title }
+            val items = queue.map {
+                com.earshot.app.data.TriageEp(
+                    id = it.episode.id,
+                    show = it.episode.podcastId.toString(),
+                    showTitle = titles[it.episode.podcastId] ?: it.podcastTitle,
+                    pubDate = it.episode.pubDate,
+                    durationMs = it.episode.durationMs,
+                    positionMs = it.episode.positionMs,
+                )
+            }
+            val after = com.earshot.app.data.Triage.sortQueue(items, sort, keepTop)
+            if (after == before) {
+                say("The queue is already in that order")
+                return@launch
+            }
+            repo.reorderQueue(after)
+            sayWithUndo("Queue sorted: ${sort.label.lowercase()}") { repo.reorderQueue(before) }
+        }
+    }
+
+    /** D6: queue every listed New Episode (end of the queue, newest last), with Undo. */
+    fun queueAllLast(ids: List<String>) {
+        if (ids.isEmpty()) return
+        undoable(ids, { n -> "Queued $n episode${if (n == 1) "" else "s"}" }) {
+            for (id in ids) repo.queueLast(id)
+            ids.size
+        }
+    }
+
+    /** D6: archive these New Episodes (a show's "Archive all", or "Keep newest"), with Undo. */
+    fun archiveMany(ids: List<String>) {
+        if (ids.isEmpty()) return
+        undoable(ids, { n -> "Archived $n episode${if (n == 1) "" else "s"}" }) {
+            for (id in ids) repo.archive(id)
+            ids.size
+        }
+    }
+
+    /** D14: loose ends she let go (not offered again; nothing else changes). */
+    val looseEndsLetGo: StateFlow<Set<String>> = Settings.looseEndsLetGo(app)
+
+    fun letGo(item: EpisodeWithPodcast) {
+        val before = looseEndsLetGo.value
+        Settings.setLooseEndsLetGo(app, before + item.episode.id)
+        sayWithUndo("Let go. It stays in Continue listening.") { Settings.setLooseEndsLetGo(app, looseEndsLetGo.value - item.episode.id) }
+    }
+}
+
+/** Row 36: what a New Episodes row says beyond the basics (D11, D12, D13). */
+data class EpisodeNotes(
+    val part: com.earshot.app.data.Triage.PartInfo? = null,
+    /** "Queue part 1 first", when an earlier part is unplayed. */
+    val partButton: String? = null,
+    val rerun: Boolean = false,
+    /** "You played the original on Mar 3". */
+    val rerunNote: String? = null,
+    /** "You finished 9 of the last 10 from this show". */
+    val why: String? = null,
+) {
+    /** The small labels on the row. */
+    val chips: List<String> get() = listOfNotNull(part?.label, "Rerun".takeIf { rerun })
 }
 
 /** Phase 16: a snackbar message, optionally with one action (Undo). */

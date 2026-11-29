@@ -8,6 +8,9 @@ import { Art, EpisodeItem, type Nav } from "./common";
 import { SimilarList } from "./Browse";
 import { Glyph } from "./Icons";
 import { RulesPanel } from "./Playlists";
+import * as T from "../triage";
+import * as prefs from "../triagePrefs";
+import * as notes from "../notes";
 import { NamesAndTermsSheet } from "./Spelling";
 import * as podcastTerms from "../terms";
 
@@ -69,6 +72,29 @@ export function PodcastPage({ feedUrl, nav }: { feedUrl: string; nav: Nav }) {
         return terms.every((t) => text.includes(t));
       })
     : episodes;
+
+  // Row 36 (D9): a filter chip, remembered per podcast; the line under it says what it hides.
+  const [pageFilter, setPageFilterState] = useState<T.PageFilter>(() => prefs.getPageFilter(url));
+  useEffect(() => setPageFilterState(prefs.getPageFilter(url)), [url]);
+  const choose = (f: T.PageFilter) => {
+    setPageFilterState(f);
+    prefs.setPageFilter(url, f);
+  };
+  const n = notes.useNotes();
+  const triage = useMemo(
+    () => episodes.map((e) => T.fromRow(e, { show: "p", bookmarked: notes.bookmarks(n, e.id).length > 0 })),
+    [episodes, n],
+  );
+  const filtered = T.pageFilter(triage, pageFilter);
+  const keepIds = new Set(filtered.shown.map((e) => e.id));
+  const listed = terms.length ? shown : shown.filter((e) => keepIds.has(e.id));
+  // Row 36 (D12): "Part 2 of 3", and "Queue part 1 first" in the details.
+  const parts = useMemo(() => T.partInfos(triage), [triage]);
+  const partExtras = (id: string) => {
+    const info = parts.get(id);
+    if (!info) return undefined;
+    return { chips: [T.partLabel(info)], partButton: T.partQueueLabel(T.partNumbers(info.earlierUnplayed, triage)), earlierParts: info.earlierUnplayed };
+  };
 
   const subscribed = !!podcast?.subscribed;
   const title = feed?.title || podcast?.title || url;
@@ -227,7 +253,29 @@ export function PodcastPage({ feedUrl, nav }: { feedUrl: string; nav: Nav }) {
         <SimilarList feedUrl={url} title={feed?.title ?? podcast?.title ?? ""} nav={nav} />
       ) : (
       <section className="list">
-        {shown.map((e) => (
+        {!terms.length && (
+          <>
+            <div className="chip-bar">
+              {(Object.keys(T.PAGE_FILTER_LABELS) as T.PageFilter[])
+                .filter((f) => f !== "downloaded") // downloads are the phone's
+                .map((f) => (
+                  <button key={f} className={`filter-chip ${pageFilter === f ? "on" : ""}`} aria-pressed={pageFilter === f} onClick={() => choose(f)}>
+                    {T.PAGE_FILTER_LABELS[f]}
+                  </button>
+                ))}
+            </div>
+            {filtered.text && (
+              <div className="subbar">
+                <span className="accent small">{filtered.text}</span>
+                <span className="spacer" />
+                <button className="text" onClick={() => choose("all")}>
+                  Show
+                </button>
+              </div>
+            )}
+          </>
+        )}
+        {listed.map((e) => (
           <EpisodeItem
             key={e.id}
             e={e}
@@ -235,6 +283,8 @@ export function PodcastPage({ feedUrl, nav }: { feedUrl: string; nav: Nav }) {
             feed={feed ?? undefined}
             snippet={terms.length ? snippet(index.get(e.id) ?? "", terms) : null}
             markRange={subscribed ? episodes : undefined}
+            chips={partExtras(e.id)?.chips}
+            sheetExtras={partExtras(e.id)}
           />
         ))}
       </section>

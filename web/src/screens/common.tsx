@@ -9,6 +9,7 @@ import { episodeMeta, safeHtml } from "../util";
 import * as notes from "../notes";
 import { pickRange, type Direction } from "../markRange";
 import { Glyph } from "./Icons";
+import { queueEarlierFirst } from "../triage";
 
 export interface Nav {
   open: (r: Route) => void;
@@ -86,6 +87,10 @@ export function EpisodeItem({
   onDragStart,
   onDropOn,
   markRange,
+  chips,
+  why,
+  onOpen,
+  sheetExtras,
 }: {
   e: EpisodeRow;
   podcastTitle?: string;
@@ -98,6 +103,13 @@ export function EpisodeItem({
   onDropOn?: () => void;
   /** The podcast's whole episode list, for "Mark older/newer played" (podcast pages only). */
   markRange?: EpisodeRow[];
+  /** Row 36: small labels ("Part 2 of 3", "Rerun") and a quiet "why it's here" line. */
+  chips?: string[];
+  why?: string | null;
+  /** Row 36: the list opens the details itself (New Episodes' "3 of 12"). */
+  onOpen?: () => void;
+  /** Row 36: part details for the sheet this row opens. */
+  sheetExtras?: SheetExtras;
 }) {
   const p = player.usePlayer();
   const [open, setOpen] = useState(false);
@@ -117,7 +129,7 @@ export function EpisodeItem({
       >
         {draggable && <span className="handle" title="Drag to reorder">≡</span>}
         {podcastTitle ? <ArtLink url={e.image_url ?? art} feedUrl={e.feed_url} /> : <Art url={e.image_url ?? art} />}
-        <button className="row-main" onClick={() => setOpen(true)}>
+        <button className="row-main" onClick={() => (onOpen ? onOpen() : setOpen(true))}>
           <div className={`title ${isCurrent ? "current" : ""}`}>{e.title}</div>
           <div className="meta">
             {podcastTitle ? (
@@ -129,6 +141,16 @@ export function EpisodeItem({
               episodeMeta(e)
             )}
           </div>
+          {chips && chips.length > 0 && (
+            <div className="chips">
+              {chips.map((c) => (
+                <span key={c} className="chip">
+                  {c}
+                </span>
+              ))}
+            </div>
+          )}
+          {why && <div className="meta why">{why}</div>}
           {snippet && <div className="meta snippet">{snippet}</div>}
           {progress > 0 && (
             <div className="progress">
@@ -145,9 +167,29 @@ export function EpisodeItem({
           <Glyph name={isCurrent && p.playing ? "pause" : "play"} text={isCurrent && p.playing ? "❚❚" : "▶"} />
         </button>
       </div>
-      {open && <EpisodeSheet e={store.getState().episodes.get(e.id) ?? e} podcastTitle={podcastTitle} feed={feed} markRange={markRange} onClose={() => setOpen(false)} />}
+      {open && (
+        <EpisodeSheet e={store.getState().episodes.get(e.id) ?? e} podcastTitle={podcastTitle} feed={feed} markRange={markRange} extras={sheetExtras} onClose={() => setOpen(false)} />
+      )}
     </>
   );
+}
+
+/** Row 36: what the details sheet adds for parts and reruns (D11, D12). */
+export interface SheetExtras {
+  chips?: string[];
+  rerunNote?: string | null;
+  /** "Queue part 1 first" and the earlier parts it queues. */
+  partButton?: string | null;
+  earlierParts?: string[];
+}
+
+/** Row 36 (D8): "3 of 12" with arrows; with [advance], Queue and Archive move on instead of closing. */
+export interface SheetStepper {
+  index: number;
+  total: number;
+  onPrev?: () => void;
+  onNext?: () => void;
+  advance?: () => void;
 }
 
 export function EpisodeSheet({
@@ -155,17 +197,27 @@ export function EpisodeSheet({
   podcastTitle,
   feed,
   markRange,
+  extras,
+  stepper,
   onClose,
 }: {
   e: EpisodeRow;
   podcastTitle?: string;
   feed?: ParsedFeed;
   markRange?: EpisodeRow[];
+  extras?: SheetExtras;
+  stepper?: SheetStepper;
   onClose: () => void;
 }) {
   const act = (f: () => void) => () => {
     f();
     onClose();
+  };
+  // Queue and Archive: the next episode (D8), else close.
+  const triage = (f: () => void) => () => {
+    f();
+    if (stepper?.advance) stepper.advance();
+    else onClose();
   };
   const p = player.usePlayer();
   // Phase 7b: what "Mark older/newer played" would change (queued and loaded episodes are left alone).
@@ -195,7 +247,31 @@ export function EpisodeSheet({
   return (
     <div className="scrim" onClick={onClose}>
       <div className="sheet" onClick={(ev) => ev.stopPropagation()}>
+        {stepper && (
+          <div className="sheet-stepper">
+            <span className="muted small">
+              {stepper.index + 1} of {stepper.total}
+            </span>
+            <span className="spacer" />
+            <button className="icon" title="Previous episode" disabled={!stepper.onPrev} onClick={stepper.onPrev}>
+              ‹
+            </button>
+            <button className="icon" title="Next episode" disabled={!stepper.onNext} onClick={stepper.onNext}>
+              ›
+            </button>
+          </div>
+        )}
         <div className="sheet-title">{e.title}</div>
+        {extras?.chips && extras.chips.length > 0 && (
+          <div className="chips">
+            {extras.chips.map((c) => (
+              <span key={c} className="chip">
+                {c}
+              </span>
+            ))}
+            {extras.rerunNote && <span className="muted small">{extras.rerunNote}</span>}
+          </div>
+        )}
         <div className="meta">
           {podcastTitle ? (
             <>
@@ -210,8 +286,8 @@ export function EpisodeSheet({
           <button onClick={act(() => playEpisode(e, feed))}>Play</button>
           {e.queue_position == null ? (
             <>
-              <button onClick={act(() => store.queueNext(e, feed))}>Play next</button>
-              <button onClick={act(() => store.queueLast(e, feed))}>Play last</button>
+              <button onClick={triage(() => store.queueNext(e, feed))}>Play next</button>
+              <button onClick={triage(() => store.queueLast(e, feed))}>Play last</button>
             </>
           ) : (
             <>
@@ -221,8 +297,26 @@ export function EpisodeSheet({
             </>
           )}
           <button onClick={act(() => store.setPlayed(e, !e.played, feed))}>{e.played ? "Mark unplayed" : "Mark played"}</button>
-          {e.in_inbox && <button onClick={act(() => store.archive(e))}>Archive</button>}
+          {e.in_inbox && <button onClick={triage(() => store.archive(e))}>Archive</button>}
+          {/* Row 36 (D10): a keep-flag, synced with the phone. */}
+          <button onClick={() => store.setStarred(e, !e.starred, feed)} aria-pressed={!!e.starred}>
+            {e.starred ? "★ Starred" : "☆ Star"}
+          </button>
         </div>
+        {extras?.partButton && extras.earlierParts && extras.earlierParts.length > 0 && (
+          <div className="actions">
+            <button
+              onClick={triage(() => {
+                const all = store.getState().episodes;
+                const order = queueEarlierFirst(store.queue().map((q) => q.id), e.id, extras.earlierParts!);
+                // Earlier parts and this one join the queue (and leave New Episodes) in that order.
+                store.queueManyAt(order, [...extras.earlierParts!, e.id].map((id) => all.get(id) ?? (id === e.id ? e : undefined)).filter((x): x is EpisodeRow => !!x));
+              })}
+            >
+              {extras.partButton}
+            </button>
+          </div>
+        )}
         {(older?.rows.length || newer?.rows.length) ? (
           <div className="actions">
             {/* The list is newest first, so newer episodes are above this one and older below. */}
