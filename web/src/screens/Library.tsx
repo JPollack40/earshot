@@ -86,6 +86,9 @@ export function Library({ nav, tab }: { nav: Nav; tab: Tab }) {
         <a className="icon" href={ANDROID_APP_URL} target="_blank" rel="noreferrer" title="Get the Android app">
           ⬇
         </a>
+        <button className="icon" title="Account: password, export, privacy" onClick={() => nav.open({ name: "account" })}>
+          <Icon name="account" />
+        </button>
         <button className="icon" title="Sign out" onClick={signOut}>
           <Icon name="signOut" />
         </button>
@@ -128,6 +131,9 @@ export function Library({ nav, tab }: { nav: Nav; tab: Tab }) {
         <a className="text" href={ANDROID_APP_URL} target="_blank" rel="noreferrer" title="Download the Android app (latest release on GitHub)">
           Android app
         </a>
+        <button className="text" title="Password, export, privacy, delete account" onClick={() => nav.open({ name: "account" })}>
+          Account
+        </button>
         <button className="text" title="Sign out" onClick={signOut}>
           Sign out
         </button>

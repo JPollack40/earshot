@@ -28,6 +28,7 @@ Edge Functions > the function > Code, paste the file, Deploy updates. Secrets li
 | `ai` | Gemini from the transcript: summary, chapters, ads, Ask about this episode, bookmark titles | `GEMINI_API_KEY`, optional `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` |
 | `browse` | The Browse page, categories and "You might like" | Podcast Index and Gemini keys |
 | `new-episodes` | Runs every 15 minutes (pg_cron): new episodes for every subscribed feed, push notifications, leftover bookmark titles | Podcast Index and Gemini keys, `FCM_SERVICE_ACCOUNT`, `NEW_EPISODES_SECRET` |
+| `delete-account` | Row 30: "Delete my account" (self-service from phone and web, and per friend from the owner console; typed DELETE; owner accounts refused). Needs `020_account_delete.sql`. Verify JWT off | none (service key provided by Supabase) |
 
 ### Phase 16: switches and keys
 

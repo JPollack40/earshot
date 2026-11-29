@@ -6,7 +6,7 @@ package com.earshot.app.ui
  */
 object SettingsSearch {
     val GROUPS: Map<String, List<String>> = linkedMapOf(
-        "Sync" to listOf("account", "sign in", "sign out", "password", "email", "sync now"),
+        "Sync" to listOf("account", "sign in", "sign out", "password", "change password", "email", "sync now", "export", "opml", "csv", "listening history", "delete account", "delete my account"),
         "Appearance" to listOf("theme", "glow", "classic", "true black", "dark", "text size", "font", "bigger", "compact", "comfortable", "swipe", "new episodes"),
         "Playback" to listOf("speed", "smart speed", "silence", "voice boost", "loudness", "skip back", "skip forward", "per output", "earbuds", "headphones", "speaker", "car", "continue between phone and web", "handoff", "rewind", "pause", "sleep timer", "automatic sleep", "when the queue ends", "playlist", "per-speaker", "speaker levels", "lab", "guest", "host"),
         "Time saved" to listOf("time saved", "saved", "smart speed"),
@@ -16,7 +16,7 @@ object SettingsSearch {
         "Notifications" to listOf("notifications", "new episodes", "push", "pinned"),
         "AI from transcripts" to listOf("ai", "ads", "found ads", "skip ad", "transcripts"),
         "Car, backup and updates" to listOf("android auto", "car", "set up", "backup", "back up", "restore", "updates", "check for updates", "beta"),
-        "About" to listOf("version", "what's new", "report a problem", "bug", "log"),
+        "About" to listOf("version", "what's new", "report a problem", "bug", "log", "privacy", "what earshot stores"),
     )
 
     /** The groups to show for [query]; all of them when it's blank. */

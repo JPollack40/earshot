@@ -4,6 +4,10 @@
 //   { action: "create_friend", email, password }   makes a friend's account (sign-ups stay closed)
 //   { action: "check_credit" }                     reads the Deepgram credit now (also done every
 //                                                  6 hours by the new-episodes function)
+//   { action: "reset_password", user_id, password } row 30: sets a new (temporary) password for someone
+//                                                  who forgot theirs. There are no reset emails: the
+//                                                  owner sends it herself and they change it in Settings.
+// Deleting an account is the delete-account function (it also serves the self-service button).
 // Anyone else gets 403. The console's reads (people, devices, crash reports, switches) go straight to
 // the database through owner_overview(), owner_crashes() and app_config.
 //
@@ -99,7 +103,7 @@ Deno.serve(async (req: Request) => {
   if (!owner.ok) return json({ error: owner.status === 404 ? "Run 014_owner_console.sql first" : "Sign in first" }, owner.status === 404 ? 500 : 401);
   if ((await owner.json()) !== true) return json({ error: "Owners only" }, 403);
 
-  let body: { action?: string; email?: string; password?: string };
+  let body: { action?: string; email?: string; password?: string; user_id?: string };
   try {
     body = await req.json();
   } catch (_) {
@@ -127,6 +131,30 @@ Deno.serve(async (req: Request) => {
           // keep the text
         }
         return json({ error: `Couldn't create the account: ${msg}` }, res.status === 422 ? 409 : 502);
+      }
+      const user = JSON.parse(text) as { id?: string; email?: string };
+      return json({ ok: true, id: user.id, email: user.email });
+    }
+    if (body.action === "reset_password") {
+      const id = (body.user_id ?? "").trim();
+      const password = body.password ?? "";
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return json({ error: "That account id doesn't look right" }, 400);
+      if (password.length < 8) return json({ error: "The password needs at least 8 characters" }, 400);
+      const res = await fetch(`${base()}/auth/v1/admin/users/${id}`, {
+        method: "PUT",
+        headers: serviceHeaders(),
+        body: JSON.stringify({ password }),
+      });
+      const text = await res.text();
+      if (!res.ok) {
+        let msg = text.slice(0, 200);
+        try {
+          const o = JSON.parse(text);
+          msg = o.msg ?? o.message ?? o.error_description ?? o.error ?? msg;
+        } catch (_) {
+          // keep the text
+        }
+        return json({ error: `Couldn't set the password: ${msg}` }, res.status === 404 ? 404 : res.status === 422 ? 400 : 502);
       }
       const user = JSON.parse(text) as { id?: string; email?: string };
       return json({ ok: true, id: user.id, email: user.email });
