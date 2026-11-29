@@ -18,8 +18,10 @@ import android.media.AudioManager
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -142,6 +144,8 @@ class PlaybackService : MediaLibraryService() {
         skipPlayer.onJump = ::jumpTo
         skipPlayer.onNext = ::smartNext
         skipPlayer.snapBack = { raw, from -> snapToSentence(raw, from) }
+        // Row 26 (A4): the lock screen and the car show a plain sentence, not "Source error".
+        skipPlayer.friendlyError = { e -> PlaybackErrors.message(errorKind(e)) }
         prefs = PlaybackPrefs.resolve(Settings.playbackDefaults(this).value, null)
         player.setPlaybackSpeed(prefs.speed)
 
@@ -912,8 +916,84 @@ class PlaybackService : MediaLibraryService() {
     private fun inCar(): Boolean =
         session?.connectedControllers?.any { it.packageName == ANDROID_AUTO_PACKAGE } == true
 
+    // ---- Row 26 (A4): playback errors are caught, retried, then explained ----
+
+    /** Episode the retries below count for, and how many automatic retries it has had. */
+    private var errorEpisodeId: String? = null
+    private var errorRetries = 0
+    private var retryJob: Job? = null
+    /** When playback last started (elapsed realtime), to tell a stream that played a while from one failing at once. */
+    private var playingSince = 0L
+
+    private fun isOnline(): Boolean {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return true
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun errorKind(e: PlaybackException): PlaybackErrors.Kind {
+        val unsupported = player.currentMediaItem?.mediaMetadata?.extras?.getBoolean(EpisodeMedia.EXTRA_UNSUPPORTED) == true
+        val status = (e.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+        return PlaybackErrors.classify(e.errorCode, status, unsupported, isOnline())
+    }
+
+    /**
+     * The player stopped on an error (it is now idle, keeping its place). A dropped connection or a busy
+     * server is retried twice from the same place (after 3 s, then 8 s); after that, or for any other
+     * error, she gets one sentence with the next step: a toast, a message with Retry in the app, and
+     * the same sentence on the lock screen and in the car (see [SkipLengthPlayer.friendlyError]).
+     * Pressing play again (phone, car or earbuds) prepares the player and tries again.
+     */
+    private fun onPlaybackError(error: PlaybackException) {
+        val id = player.currentMediaItem?.mediaId
+        val now = SystemClock.elapsedRealtime()
+        // A different episode, or one that had been playing a good while: start counting again.
+        if (id != errorEpisodeId || (playingSince > 0 && now - playingSince > RETRY_RESET_MS)) {
+            errorEpisodeId = id
+            errorRetries = 0
+        }
+        playingSince = 0L
+        val kind = errorKind(error)
+        Log.w(TAG, "Playback error ${error.errorCodeName} ($kind) on $id, retries so far $errorRetries", error)
+        scope.launch { savePosition() }
+        if (PlaybackErrors.shouldRetry(kind, errorRetries)) {
+            val wait = PlaybackErrors.retryDelayMs(errorRetries)
+            errorRetries++
+            retryJob?.cancel()
+            retryJob = scope.launch {
+                delay(wait)
+                if (player.playerError != null && player.currentMediaItem?.mediaId == id) {
+                    Log.i(TAG, "Playback: retry $errorRetries of ${PlaybackErrors.MAX_RETRIES}")
+                    player.prepare()
+                }
+            }
+            return
+        }
+        val text = PlaybackErrors.message(kind)
+        Toast.makeText(applicationContext, text, Toast.LENGTH_LONG).show()
+        val canRetry = kind == PlaybackErrors.Kind.NETWORK || kind == PlaybackErrors.Kind.SERVER || kind == PlaybackErrors.Kind.OTHER
+        app.player.reportIssue(PlaybackIssue(text, canRetry))
+        // Not every dead zone: only errors worth a look go to her own problem reports.
+        if (kind != PlaybackErrors.Kind.NETWORK && kind != PlaybackErrors.Kind.SERVER) {
+            val title = player.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty()
+            val trace = Log.getStackTraceString(error)
+            app.appScope.launch(Dispatchers.IO) {
+                runCatching {
+                    val row = com.earshot.app.data.CrashReports.report(
+                        app, "report", "Playback error: ${error.errorCodeName} ($kind)", trace, "",
+                        "Episode: $title ($id)", System.currentTimeMillis(),
+                    )
+                    com.earshot.app.data.CrashReports.saveProblemReport(app, row)
+                }
+            }
+        }
+    }
+
     private val listener = object : Player.Listener {
+        override fun onPlayerError(error: PlaybackException) = onPlaybackError(error)
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying && playingSince == 0L) playingSince = SystemClock.elapsedRealtime()
             if (!isPlaying) {
                 listening.finish()
                 scope.launch { savePosition() }
@@ -946,6 +1026,11 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // Row 26 (A4): her own press of play or pause cancels a pending retry and resets the count.
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                retryJob?.cancel()
+                errorRetries = 0
+            }
             // Phase 17: the automatic sleep timer, on a press of play (not buffering or focus coming back).
             if (playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) autoSleepTimer()
             // Phase 20 (C5): starting to play here takes playback from the web or another phone.
@@ -1553,6 +1638,8 @@ class PlaybackService : MediaLibraryService() {
         /** Phase 19: "Say that again, slower". */
         private const val SAY_AGAIN_SPEED = 0.8f
         private const val ANDROID_AUTO_PACKAGE = "com.google.android.projection.gearhead"
+        /** Row 26 (A4): after this long playing, a new error gets fresh retries. */
+        private const val RETRY_RESET_MS = 60_000L
 
         /**
          * Id of the episode loaded in the player, unless it has played to the end. Download cleanup

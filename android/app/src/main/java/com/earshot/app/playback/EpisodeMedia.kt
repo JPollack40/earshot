@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaConstants
 import com.earshot.app.data.db.DownloadState
@@ -37,6 +38,8 @@ object EpisodeMedia {
     const val CHAPTER_PREFIX = "chapter:"
     /** Phase 13: "Continue listening" (a folder in the Queue tab): started, unfinished, not queued. */
     const val CONTINUE = "continue"
+    /** Row 26 (A6): set in an item's metadata extras when its address is an HLS playlist. */
+    const val EXTRA_UNSUPPORTED = "earshot.unsupported"
 
     /**
      * A playable episode, from its download when there is one. Android Auto shows its progress
@@ -67,10 +70,16 @@ object EpisodeMedia {
         }
         extras.putLong(MediaConstants.EXTRAS_KEY_DOWNLOAD_STATUS, download)
         if (group != null) extras.putString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE, group)
+        // Row 26 (A6): an HLS playlist. Media3 would throw while building the playlist (its HLS module
+        // isn't in the build), so it is handed over as plain audio: it then fails as an ordinary
+        // playback error, which the service shows as "not supported" (it checks this flag).
+        val unsupported = localFile == null && !MediaSupport.canPlay(e.audioUrl, e.mimeType)
+        if (unsupported) extras.putBoolean(EXTRA_UNSUPPORTED, true)
 
         return MediaItem.Builder()
             .setMediaId(e.id)
             .setUri(uri)
+            .apply { if (unsupported) setMimeType(MimeTypes.AUDIO_MPEG) }
             .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
             .setMediaMetadata(
                 MediaMetadata.Builder()

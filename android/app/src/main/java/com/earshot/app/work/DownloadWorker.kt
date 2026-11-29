@@ -40,6 +40,13 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val app = applicationContext as EarshotApp
         val dao = app.db.episodes()
         val episode = dao.get(id) ?: return Result.failure()
+        // Row 26 (A6): an HLS playlist would be saved as a tiny text "episode", and a video would pull
+        // the whole video to play its sound. Refuse both (streaming a video still plays its sound).
+        com.earshot.app.playback.MediaSupport.of(episode.audioUrl, episode.mimeType)?.let { kind ->
+            android.util.Log.i("Earshot", "Not downloading \"${episode.title}\": $kind isn't supported")
+            dao.setDownload(id, DownloadState.FAILED, 0, null)
+            return Result.failure()
+        }
 
         // Android 12+ can refuse to start a foreground job while the app is in the background;
         // in that case the download just runs as a normal background job.

@@ -19,8 +19,11 @@ import java.net.URL
 /** The signed-in account, or null. */
 data class Session(val email: String, val userId: String)
 
-/** A request Supabase refused, with its HTTP status and message. */
-class SupabaseException(val status: Int, message: String) : IOException(message)
+/**
+ * A request Supabase refused, with its HTTP status and message. [errorCode] is Supabase's
+ * `error_code` (or the older `error` field) when the answer had one (row 26, A10).
+ */
+class SupabaseException(val status: Int, message: String, val errorCode: String? = null) : IOException(message)
 
 /**
  * Minimal Supabase client over plain HTTPS: password sign-in (Supabase Auth) and the Data API
@@ -51,11 +54,33 @@ class Supabase(context: Context) {
         val body = JSONObject().put("email", email.trim()).put("password", password)
         val res = request("POST", "/auth/v1/token?grant_type=password", body.toString(), auth = false)
         saveTokens(JSONObject(res), email.trim())
+        notice.edit { remove(KEY_ENDED_AT) }
+        _sessionEndedAt.value = 0L
         requireNotNull(_session.value)
     }
 
+    /** Signs this phone out (her choice): clears the tokens and any "session ended" notice. */
     fun signOut() {
         prefs.edit { clear() }
+        notice.edit { remove(KEY_ENDED_AT) }
+        _sessionEndedAt.value = 0L
+        _session.value = null
+    }
+
+    // Row 26 (A10): when the server ended the session by itself, Settings > Sync says so (until the
+    // next sign-in). Kept apart from the tokens, which a sign-out clears.
+    private val notice = context.getSharedPreferences("sync_notice", Context.MODE_PRIVATE)
+    private val _sessionEndedAt = MutableStateFlow(notice.getLong(KEY_ENDED_AT, 0L))
+
+    /** When the server last ended this phone's session by itself (wall clock ms), or 0. */
+    val sessionEndedAt: StateFlow<Long> = _sessionEndedAt.asStateFlow()
+
+    /** The server said the session is gone: sign out, and remember to tell her. */
+    private fun sessionEnded() {
+        val now = System.currentTimeMillis()
+        prefs.edit { clear() }
+        notice.edit { putLong(KEY_ENDED_AT, now) }
+        _sessionEndedAt.value = now
         _session.value = null
     }
 
@@ -84,7 +109,14 @@ class Supabase(context: Context) {
             val res = request("POST", "/auth/v1/token?grant_type=refresh_token", JSONObject().put("refresh_token", refresh).toString(), auth = false)
             saveTokens(JSONObject(res))
         } catch (e: SupabaseException) {
-            if (e.status in 400..499) signOut() // the session was revoked or expired: sign in again
+            // Row 26 (A10): only a real "session ended" answer signs out. A rate limit (429), a server
+            // error or anything else keeps her signed in; the next sync tries again.
+            if (AuthErrors.endsSession(e.status, e.errorCode, e.message)) {
+                android.util.Log.w("Earshot", "Sync: the server ended this session (${e.status} ${e.errorCode ?: e.message}), signing out")
+                sessionEnded()
+            } else {
+                android.util.Log.w("Earshot", "Sync: sign-in refresh failed (${e.status} ${e.message}), staying signed in")
+            }
             throw e
         }
         prefs.getString("access_token", null) ?: throw SupabaseException(401, "Not signed in")
@@ -172,15 +204,21 @@ class Supabase(context: Context) {
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
-                val msg = runCatching { JSONObject(text) }.getOrNull()?.let {
+                val json = runCatching { JSONObject(text) }.getOrNull()
+                val msg = json?.let {
                     it.optString("msg").ifBlank { it.optString("message") }.ifBlank { it.optString("error_description") }
                         .ifBlank { it.optString("error") }
                 }?.ifBlank { null } ?: "HTTP $code"
-                throw SupabaseException(code, msg)
+                val errorCode = json?.let { it.optString("error_code").ifBlank { it.optString("error") } }?.ifBlank { null }
+                throw SupabaseException(code, msg, errorCode)
             }
             return text.ifBlank { "[]" }
         } finally {
             conn.disconnect()
         }
+    }
+
+    private companion object {
+        const val KEY_ENDED_AT = "session_ended_at"
     }
 }

@@ -603,6 +603,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         player.connect()
+        // Row 26 (A4): a playback error the service couldn't get past, with Retry when it may help.
+        viewModelScope.launch {
+            player.issues.collect { issue ->
+                _messages.trySend(
+                    if (issue.canRetry) UiMessage(issue.text, "Retry") { player.retry() } else UiMessage(issue.text),
+                )
+            }
+        }
+        // Row 26 (A10): the server ended the session while the app is open: say so once.
+        viewModelScope.launch {
+            var last = app.sync.supabase.sessionEndedAt.value
+            app.sync.supabase.sessionEndedAt.collect { at ->
+                if (at > last) say("Your Earshot sign-in ended. Sign in again in Settings > Sync to keep syncing.")
+                last = at
+            }
+        }
         // Phase 13: the Latest tab became a smart playlist (made once per phone).
         viewModelScope.launch {
             val prefs = app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
@@ -780,6 +796,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun download(item: EpisodeWithPodcast) {
+        // Row 26 (A6): HLS playlists and video files aren't downloaded; say so instead of failing.
+        com.earshot.app.playback.MediaSupport.of(item.episode.audioUrl, item.episode.mimeType)?.let {
+            say(com.earshot.app.playback.MediaSupport.downloadRefusal(it))
+            return
+        }
         viewModelScope.launch { if (!repo.download(item.episode.id)) sayOverStorageCap() }
     }
 
@@ -1109,7 +1130,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun signOut() = app.sync.supabase.signOut()
+    /** When the server ended the session by itself (Settings > Sync says so), or 0. */
+    val sessionEndedAt = app.sync.supabase.sessionEndedAt
+    var signingOut by mutableStateOf(false)
+        private set
+
+    /**
+     * Row 26 (A20): first removes this phone's notification registration (best effort, a few seconds
+     * at most), then signs out, so the old account's new-episode notifications stop coming here.
+     */
+    fun signOut() {
+        if (signingOut) return
+        signingOut = true
+        viewModelScope.launch {
+            try {
+                com.earshot.app.push.Push.unregister(app)
+            } finally {
+                app.sync.supabase.signOut()
+                signingOut = false
+            }
+        }
+    }
 
     fun syncNow() {
         viewModelScope.launch {

@@ -217,6 +217,17 @@ fun SettingsScreen(vm: AppViewModel) {
                     Switch(checked = rewind, onCheckedChange = vm::updateResumeRewind)
                 }
                 divider()
+                // Row 26 (A9): earbuds and Bluetooth cars can start a closed Earshot.
+                val buttonCtx = androidx.compose.ui.platform.LocalContext.current
+                var buttonStart by remember { mutableStateOf(com.earshot.app.playback.MediaButtonStart.enabled(buttonCtx)) }
+                SettingRow(
+                    title = "Let a car or headset start Earshot when it is closed",
+                    subtitle = "Pressing play on earbuds or in a Bluetooth car resumes the top of your queue where you left off. Never starts with an empty queue.",
+                    onClick = { buttonStart = !buttonStart; com.earshot.app.playback.MediaButtonStart.setEnabled(buttonCtx, buttonStart) },
+                ) {
+                    Switch(checked = buttonStart, onCheckedChange = { buttonStart = it; com.earshot.app.playback.MediaButtonStart.setEnabled(buttonCtx, it) })
+                }
+                divider()
                 // Phase 24 (lab)
                 val labCtx = androidx.compose.ui.platform.LocalContext.current
                 val labVersion by com.earshot.app.playback.SpeakerLab.version.collectAsStateWithLifecycle()

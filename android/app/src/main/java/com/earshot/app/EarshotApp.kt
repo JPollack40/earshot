@@ -18,6 +18,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class EarshotApp : Application() {
@@ -68,6 +70,13 @@ class EarshotApp : Application() {
         transcripts.fetchMissingInBackground("app start")
         checkSerialShowsOnce()
         com.earshot.app.push.Push.init(this)
+        // Row 26 (A9): earbuds may start a closed Earshot only when the queue has something to resume.
+        appScope.launch {
+            repository.episodes.observeQueue()
+                .map { it.isNotEmpty() }
+                .distinctUntilChanged()
+                .collect { com.earshot.app.playback.MediaButtonStart.noteQueue(this@EarshotApp, it) }
+        }
         refreshRemoteConfig(force = true)
         appScope.launch {
             try {
