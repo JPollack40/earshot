@@ -9,6 +9,7 @@ import { setAppearance, useAppearance, useArtColor } from "../appearance";
 import { Art, PlayerError, PodcastLink, type Nav } from "./common";
 import { Icon } from "./Icons";
 import { BookmarkButton, TranscriptButton } from "./Notes";
+import { SendMomentButton } from "./ForYou";
 import { AiPanel } from "./AiPanel";
 
 const chapterCache = new Map<string, Chapter[]>();
@@ -230,6 +231,7 @@ export function PlayerBar({ prefs, podcast, nav }: { prefs: PlaybackDefaults; po
             <JumpBackButton />
             <SkipAdButton adSkip={prefs.adSkip ?? "button"} />
             <BookmarkButton />
+            <SendMomentButton />
             <TranscriptButton nav={nav} />
             <AudioChips prefs={prefs} podcast={podcast} />
             <SleepSelect className={`chip ${p.sleepAtEnd || p.sleepEndsAt ? "on" : ""}`} label="Sleep" />
@@ -298,6 +300,7 @@ export function PlayerBar({ prefs, podcast, nav }: { prefs: PlaybackDefaults; po
         <JumpBackButton />
         <SkipAdButton adSkip={prefs.adSkip ?? "button"} />
         <BookmarkButton />
+        <SendMomentButton />
         <TranscriptButton nav={nav} />
         <button className="icon" title="More" onClick={() => setMore(!more)}>
           ⋯

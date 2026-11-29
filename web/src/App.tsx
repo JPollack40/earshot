@@ -27,6 +27,8 @@ import { startHandoff } from "./handoff";
 import { actionFor, stepSpeed } from "./shortcuts";
 import { ShortcutsSheet } from "./screens/ShortcutsSheet";
 import { audioChanger } from "./screens/PlayerBar";
+import { ForYouPage } from "./screens/ForYou";
+import { shareIdIn } from "./social";
 
 // Phase 15: the Stats pages load only when opened (their charts and maths aren't needed at start).
 const StatsPage = lazy(() => import("./screens/Stats").then((m) => ({ default: m.StatsPage })));
@@ -46,7 +48,8 @@ export type Route =
   | { name: "browseList"; title: string; category?: string; items?: BrowseCard[] }
   | { name: "browseCategories" }
   | { name: "browseSettings" }
-  | { name: "owner" };
+  | { name: "owner" }
+  | { name: "forYou"; shareId?: string };
 
 export function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
@@ -54,6 +57,13 @@ export function App() {
   // Phase 7: the app opens on Podcasts (as on the phone).
   const [tab, setTab] = useState<Tab>("podcasts");
   const look = useAppearance();
+  // Row 33b: an Earshot link (?share=<id>) opens Friends and alerts once signed in. Read once, then
+  // taken out of the address so a reload doesn't open it again.
+  const [linkId] = useState<string | null>(() => {
+    const id = shareIdIn(window.location.search);
+    if (id) window.history.replaceState(null, "", window.location.pathname);
+    return id;
+  });
   const s = store.useStore();
   const p = player.usePlayer();
 
@@ -64,6 +74,9 @@ export function App() {
   }, []);
 
   const userId = session?.user.id;
+  useEffect(() => {
+    if (userId && linkId) setStack([{ name: "library" }, { name: "forYou", shareId: linkId }]);
+  }, [userId, linkId]);
   useEffect(() => {
     if (!userId) return;
     store.startPolling();
@@ -152,7 +165,13 @@ export function App() {
   }, []);
 
   if (session === undefined) return <div className="center muted">Loading…</div>;
-  if (!session) return <SignIn />;
+  if (!session)
+    return (
+      <>
+        {linkId && <div className="notice">Sign in to open the Earshot link you were sent. Earshot links open only for Earshot accounts.</div>}
+        <SignIn />
+      </>
+    );
 
   const route = stack[stack.length - 1];
   const nav = {
@@ -186,6 +205,7 @@ export function App() {
       {route.name === "browseCategories" && <BrowseCategoriesPage nav={nav} />}
       {route.name === "browseSettings" && <BrowseSettingsPage nav={nav} />}
       {route.name === "owner" && <OwnerPage nav={nav} />}
+      {route.name === "forYou" && <ForYouPage key={route.shareId ?? ""} nav={nav} shareId={route.shareId} />}
       <WhatsNew />
       {shortcutsOpen && <ShortcutsSheet onClose={() => setShortcutsOpen(false)} />}
     </>

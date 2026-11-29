@@ -20,6 +20,7 @@ import type { EpisodeRow } from "../types";
 import { formatClock, searchTerms } from "../util";
 import { Art, ArtLink, PodcastLink, type Nav } from "./common";
 import { Glyph } from "./Icons";
+import { SendDialog } from "./ForYou";
 
 // Phase 6 pages: an episode's transcript, all bookmarks, and search across transcripts.
 
@@ -391,6 +392,7 @@ export function BookmarkDialog({ bookmark, transcript, onClose }: { bookmark: Bo
   const [end, setEnd] = useState(bookmark.end_ms);
   const [note, setNote] = useState(bookmark.note);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [sending, setSending] = useState(false); // row 33b
   const [message, setMessage] = useState<string | null>(null);
   const [titling, setTitling] = useState(false);
   const q = transcript ? quote(transcript.segments, transcript.timed, start, end) : null;
@@ -400,6 +402,10 @@ export function BookmarkDialog({ bookmark, transcript, onClose }: { bookmark: Bo
     if (start !== bookmark.start_ms || end !== bookmark.end_ms || note !== bookmark.note) notes.updateBookmark(bookmark, { start_ms: start, end_ms: end, note });
     onClose();
   };
+  const sendEp = sending ? store.episode(bookmark.episode_id) : undefined;
+  if (sendEp) {
+    return <SendDialog e={sendEp} podcastTitle={bookmark.podcast_title} imageUrl={bookmark.image_url} startMs={start} endMs={end} onClose={() => setSending(false)} />;
+  }
   return (
     <div className="scrim" onClick={onClose}>
       <div className="sheet" role="dialog" aria-label="Bookmark" onClick={(ev) => ev.stopPropagation()}>
@@ -430,6 +436,7 @@ export function BookmarkDialog({ bookmark, transcript, onClose }: { bookmark: Bo
             Save
           </button>
           <button onClick={() => setMessage(playFrom(bookmark.episode_id, start))}>Play from start</button>
+          {store.episode(bookmark.episode_id) && <button onClick={() => setSending(true)}>Send to a friend</button>}
           {transcript?.timed && (
             <button
               disabled={titling}
