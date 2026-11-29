@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
+import { countsAsFinished, effectiveThreshold } from "./finish";
 import { supabase } from "./supabase";
 import * as store from "./store";
 import * as player from "./player";
 import { useAppearance } from "./appearance";
-import { Library, type Tab } from "./screens/Library";
+import { Library } from "./screens/Library";
 import { NowPanel } from "./screens/NowPanel";
 import { BottomTabs, Sidebar } from "./screens/Sidebar";
 import { PodcastPage } from "./screens/PodcastPage";
@@ -13,49 +14,52 @@ import { PlayerBar } from "./screens/PlayerBar";
 import { SignIn } from "./screens/SignIn";
 import { resolvePlayback } from "./util";
 import { BookmarksPage, TranscriptPage, TranscriptSearchPage } from "./screens/Notes";
-import { navHolder } from "./screens/common";
+import { RecentlyPlayedPage } from "./screens/History";
+import { navHolder, type Nav } from "./screens/common";
 import { PlaylistPage } from "./screens/Playlists";
 import { startListenLog } from "./listens";
-import type { ReviewKind } from "./stats";
-import type { BrowseCard } from "./browse";
 import { BrowseCategoriesPage, BrowseListPage, BrowsePage, BrowseSettingsPage } from "./screens/Browse";
 import { WhatsNew } from "./screens/WhatsNew";
 import { ConfigBanner } from "./screens/ConfigBanner";
 import { HandoffBanner } from "./screens/HandoffBanner";
 import { OwnerPage } from "./screens/Owner";
+import { AccountPage } from "./screens/Account";
+import { PrivacyPage } from "./screens/Privacy";
 import { startHandoff } from "./handoff";
 import { actionFor, stepSpeed } from "./shortcuts";
 import { ShortcutsSheet } from "./screens/ShortcutsSheet";
 import { audioChanger } from "./screens/PlayerBar";
+import { ForYouPage } from "./screens/ForYou";
+import { shareIdIn } from "./social";
+import { GlobalSearchPage } from "./screens/GlobalSearch";
+import { OPEN_SHORTCUTS } from "./globalSearch";
+import { formatHash, goBack, goHome, navigate, useLocation } from "./router";
+import { useTabChrome } from "./tabChrome";
+import { ElsewhereBanner } from "./screens/HandoffBanner";
+import { ScreenErrorBoundary } from "./screens/ErrorBoundary";
 
 // Phase 15: the Stats pages load only when opened (their charts and maths aren't needed at start).
 const StatsPage = lazy(() => import("./screens/Stats").then((m) => ({ default: m.StatsPage })));
 const StatsReviewPage = lazy(() => import("./screens/Stats").then((m) => ({ default: m.StatsReviewPage })));
 
-export type Route =
-  | { name: "library" }
-  | { name: "podcast"; feedUrl: string }
-  | { name: "add" }
-  | { name: "transcript"; episodeId: string; focusMs?: number }
-  | { name: "bookmarks" }
-  | { name: "search" }
-  | { name: "playlist"; id: string }
-  | { name: "stats" }
-  | { name: "statsReview"; kind: ReviewKind; from: number }
-  | { name: "browse" }
-  | { name: "browseList"; title: string; category?: string; items?: BrowseCard[] }
-  | { name: "browseCategories" }
-  | { name: "browseSettings" }
-  | { name: "owner" };
+// Row 31 (G1): screens have addresses; see router.ts.
+export type { Route } from "./router";
 
 export function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
-  const [stack, setStack] = useState<Route[]>([{ name: "library" }]);
-  // Phase 7: the app opens on Podcasts (as on the phone).
-  const [tab, setTab] = useState<Tab>("podcasts");
+  // Phase 7: the app opens on Podcasts (as on the phone), unless the address names another screen.
+  const { route, tab } = useLocation();
   const look = useAppearance();
+  // Row 33b: an Earshot link (?share=<id>) opens Friends and alerts once signed in. Read once, then
+  // taken out of the address so a reload doesn't open it again.
+  const [linkId] = useState<string | null>(() => {
+    const id = shareIdIn(window.location.search);
+    if (id) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.hash);
+    return id;
+  });
   const s = store.useStore();
   const p = player.usePlayer();
+  useTabChrome(); // row 31 (G3)
 
   useEffect(() => {
     void supabase.auth.getSession().then(({ data }) => setSession(data.session));
@@ -64,6 +68,9 @@ export function App() {
   }, []);
 
   const userId = session?.user.id;
+  useEffect(() => {
+    if (userId && linkId) navigate({ name: "forYou", shareId: linkId });
+  }, [userId, linkId]);
   useEffect(() => {
     if (!userId) return;
     store.startPolling();
@@ -84,6 +91,13 @@ export function App() {
       store.setPlayed(e, true); // also takes it out of the queue
       const next = store.queue()[0];
       if (next) player.load(next, !stop);
+    };
+    // Row 35 (B4): leaving an episode with less than the "Counts as finished" time left marks it played.
+    player.hooks.onLeave = (e, positionMs, durationMs) => {
+      const st = store.getState();
+      const cur = st.episodes.get(e.id) ?? e;
+      if (cur.played) return;
+      if (countsAsFinished(positionMs, durationMs, effectiveThreshold(st.defaults.finishThresholdMs ?? 0, null))) store.setPlayed(cur, true);
     };
   }, []);
 
@@ -136,7 +150,7 @@ export function App() {
           break;
         }
         case "search":
-          setStack((st2) => [...st2, { name: "search" }]);
+          navigate({ name: "search" });
           break;
         case "help":
           setShortcutsOpen(true);
@@ -148,33 +162,45 @@ export function App() {
       ev.preventDefault();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const openShortcuts = () => setShortcutsOpen(true); // row 32: the "Keyboard shortcuts" search result
+    window.addEventListener(OPEN_SHORTCUTS, openShortcuts);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener(OPEN_SHORTCUTS, openShortcuts);
+    };
   }, []);
 
+  // Row 30 (I1): the privacy page opens at #privacy (now also #/privacy), signed in or not (linked from
+  // the phone and the sign-in page). Signed in, it shows inside the app below.
+  if (route.name === "privacy" && !session) return <PrivacyPage onBack={() => goHome()} />;
   if (session === undefined) return <div className="center muted">Loading…</div>;
-  if (!session) return <SignIn />;
+  if (!session)
+    return (
+      <>
+        {linkId && <div className="notice">Sign in to open the Earshot link you were sent. Earshot links open only for Earshot accounts.</div>}
+        <SignIn />
+      </>
+    );
 
-  const route = stack[stack.length - 1];
-  const nav = {
-    open: (r: Route) => setStack((st) => [...st, r]),
-    back: () => setStack((st) => (st.length > 1 ? st.slice(0, -1) : st)),
-    home: () => setStack([{ name: "library" }]),
-    showTab: (t: Tab) => {
-      setTab(t);
-      setStack([{ name: "library" }]);
-    },
+  const nav: Nav = {
+    open: (r) => navigate(r),
+    back: goBack,
+    home: () => goHome(),
+    showTab: (t) => goHome(t),
   };
   navHolder.current = nav;
 
   const page = (
-    <>
+    <ScreenErrorBoundary resetKey={formatHash(route)} onHome={() => goHome()}>
       <ConfigBanner />
       <HandoffBanner />
+      <ElsewhereBanner />
       {route.name === "library" && <Library nav={nav} tab={tab} />}
       {route.name === "podcast" && <PodcastPage key={route.feedUrl} feedUrl={route.feedUrl} nav={nav} />}
       {route.name === "add" && <AddPage nav={nav} />}
       {route.name === "transcript" && <TranscriptPage key={`${route.episodeId}-${route.focusMs ?? ""}`} episodeId={route.episodeId} focusMs={route.focusMs} nav={nav} />}
       {route.name === "bookmarks" && <BookmarksPage nav={nav} />}
+      {route.name === "history" && <RecentlyPlayedPage nav={nav} />}
       {route.name === "search" && <TranscriptSearchPage nav={nav} />}
       {route.name === "playlist" && <PlaylistPage key={route.id} id={route.id} nav={nav} />}
       <Suspense fallback={null}>
@@ -186,9 +212,13 @@ export function App() {
       {route.name === "browseCategories" && <BrowseCategoriesPage nav={nav} />}
       {route.name === "browseSettings" && <BrowseSettingsPage nav={nav} />}
       {route.name === "owner" && <OwnerPage nav={nav} />}
+      {route.name === "forYou" && <ForYouPage key={route.shareId ?? ""} nav={nav} shareId={route.shareId} />}
+      {route.name === "account" && <AccountPage nav={nav} />}
+      {route.name === "privacy" && <PrivacyPage onBack={nav.back} />}
+      {route.name === "find" && <GlobalSearchPage nav={nav} />}
       <WhatsNew />
       {shortcutsOpen && <ShortcutsSheet onClose={() => setShortcutsOpen(false)} />}
-    </>
+    </ScreenErrorBoundary>
   );
 
   if (look.theme === "glow") {

@@ -34,7 +34,14 @@ import java.util.UUID
 private const val TAG = "Earshot"
 
 /** A transcript ready to show: segments parsed from storage. */
-data class LoadedTranscript(val episodeId: String, val segments: List<Segment>, val timed: Boolean, val source: String) {
+data class LoadedTranscript(
+    val episodeId: String,
+    val segments: List<Segment>,
+    val timed: Boolean,
+    val source: String,
+    /** Row 28 (A18): length of the audio it was made from, 0 = unknown. */
+    val audioDurationMs: Long = 0,
+) {
     fun info() = MarkdownExport.TranscriptInfo(segments, timed, source)
 }
 
@@ -82,14 +89,14 @@ class Transcripts(private val app: EarshotApp) {
     suspend fun get(episodeId: String): LoadedTranscript? = withContext(Dispatchers.Default) { dao.get(episodeId)?.let(::load) }
 
     private fun load(t: Transcript): LoadedTranscript? = try {
-        LoadedTranscript(t.episodeId, TranscriptFormat.fromJson(t.segmentsJson), t.timed, t.source)
+        LoadedTranscript(t.episodeId, TranscriptFormat.fromJson(t.segmentsJson), t.timed, t.source, t.audioDurationMs)
     } catch (e: Exception) {
         Log.w(TAG, "Unreadable transcript for ${t.episodeId}", e)
         null
     }
 
     /** Saves a transcript made or fetched on this phone (uploaded by the next sync). */
-    suspend fun save(episodeId: String, source: String, segments: List<Segment>, timed: Boolean) {
+    suspend fun save(episodeId: String, source: String, segments: List<Segment>, timed: Boolean, audioDurationMs: Long = 0) {
         val json = TranscriptFormat.toJson(segments)
         dao.upsert(
             Transcript(
@@ -100,6 +107,7 @@ class Transcripts(private val app: EarshotApp) {
                 plain = TranscriptFormat.plain(segments),
                 dirty = true,
                 changedAt = System.currentTimeMillis(),
+                audioDurationMs = audioDurationMs,
             ),
         )
         if (timed) titleBookmarksLater(episodeId)
@@ -119,6 +127,9 @@ class Transcripts(private val app: EarshotApp) {
                 plain = TranscriptFormat.plain(parsed),
                 dirty = false,
                 changedAt = changedAt,
+                // Row 28 (A18): the length isn't synced; keep this phone's when it's the same transcript coming back.
+                audioDurationMs = local?.takeIf { l -> runCatching { TranscriptMatch.sameTranscript(l.source, TranscriptFormat.fromJson(l.segmentsJson), source, parsed) }.getOrDefault(false) }
+                    ?.audioDurationMs ?: 0,
             ),
         )
         if (timed) titleBookmarksLater(episodeId)
@@ -224,6 +235,10 @@ class Transcripts(private val app: EarshotApp) {
             part = saved.optInt("next", 0)
         }
         var parts = 1 // Deepgram does the whole episode in one call; the function says if there are more
+        // Row 28 (A18): the length of the audio Deepgram heard ("endMs" of its answer).
+        var audioMs = saved?.takeIf { part > 0 }?.optLong("audioMs", 0L) ?: 0L
+        // Row 33 (E1): the show's Names and terms go to Deepgram as key terms, so names come out spelt right.
+        val keyterms = runCatching { app.podcastTerms.keytermsFor(episode) }.getOrDefault(emptyList())
         onPart(part, parts)
         while (true) {
             val res = supabase.function(
@@ -232,17 +247,19 @@ class Transcripts(private val app: EarshotApp) {
                     .put("audioUrl", episode.audioUrl)
                     .put("mimeType", episode.mimeType ?: JSONObject.NULL)
                     .put("durationMs", episode.durationMs)
-                    .put("part", part),
+                    .put("part", part)
+                    .put("keyterms", JSONArray(keyterms)),
                 readTimeoutMs = 240_000,
             )
             val got = res.optJSONArray("segments") ?: JSONArray()
+            if (part == 0) audioMs = res.optLong("endMs", 0L).coerceAtLeast(0L)
             for (i in 0 until got.length()) segments.put(got.get(i))
             val reported = res.optInt("parts", 0)
             if (reported > 0) parts = reported
             part++
             val done = res.optBoolean("done", false)
             withContext(Dispatchers.IO) {
-                file.writeText(JSONObject().put("audioUrl", episode.audioUrl).put("engine", SOURCE_DEEPGRAM).put("next", part).put("segments", segments).toString())
+                file.writeText(JSONObject().put("audioUrl", episode.audioUrl).put("engine", SOURCE_DEEPGRAM).put("next", part).put("audioMs", audioMs).put("segments", segments).toString())
             }
             onPart(part, if (done) part else maxOf(parts, part + 1))
             if (done) break
@@ -250,7 +267,7 @@ class Transcripts(private val app: EarshotApp) {
         }
         val list = TranscriptFormat.fromJsonArray(segments)
         if (list.isEmpty()) throw IllegalStateException("No speech was found in this episode")
-        save(episode.id, SOURCE_DEEPGRAM, list, timed = true)
+        save(episode.id, SOURCE_DEEPGRAM, list, timed = true, audioDurationMs = audioMs)
         withContext(Dispatchers.IO) { file.delete() }
         Log.i(TAG, "Deepgram transcript saved for ${episode.title}: ${list.size} segments in $part parts")
         app.sync.request("transcript")

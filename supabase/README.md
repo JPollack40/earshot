@@ -22,25 +22,47 @@ Edge Functions > the function > Code, paste the file, Deploy updates. Secrets li
 
 | Function | What | Secrets |
 |---|---|---|
-| `podcast-search` | Podcast Index search for the Add screen | `PODCASTINDEX_KEY`, `PODCASTINDEX_SECRET` |
+| `podcast-search` | Podcast Index search for the Add screen, and (row 38) one feed by id for podcastindex.org links (`?feedid=`) | `PODCASTINDEX_KEY`, `PODCASTINDEX_SECRET` |
 | `feed-proxy` | Fetches feeds and chapters for the web player (browsers can't read most feeds directly) | none |
-| `transcribe` | Transcribes an episode on demand with Deepgram Nova-3 | `DEEPGRAM_API_KEY` |
+| `transcribe` | Transcribes an episode on demand with Deepgram Nova-3 (row 33: the show's Names and terms go as `keyterm`s; `mip_opt_out=true`) | `DEEPGRAM_API_KEY` |
 | `ai` | Gemini from the transcript: summary, chapters, ads, Ask about this episode, bookmark titles | `GEMINI_API_KEY`, optional `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` |
 | `browse` | The Browse page, categories and "You might like" | Podcast Index and Gemini keys |
-| `new-episodes` | Runs every 15 minutes (pg_cron): new episodes for every subscribed feed, push notifications, leftover bookmark titles | Podcast Index and Gemini keys, `FCM_SERVICE_ACCOUNT`, `NEW_EPISODES_SECRET` |
+| `new-episodes` | Runs every 15 minutes (pg_cron): new episodes for every subscribed feed, push notifications, leftover bookmark titles; row 33b: followed people's new episodes (Podcast Index by person) and the pushes for topic alerts, followed people and missed sends | Podcast Index and Gemini keys, `FCM_SERVICE_ACCOUNT`, `NEW_EPISODES_SECRET` |
+| `handoff-push` | Phase 20: tells your phones another device took playback | `FCM_SERVICE_ACCOUNT` |
+| `friend-push` | Row 33b: pushes a send to the friend's phone right away (only the sender can ask, once per send) | `FCM_SERVICE_ACCOUNT` |
+| `delete-account` | Row 30: "Delete my account" (self-service from phone and web, and per friend from the owner console; typed DELETE; owner accounts refused). Needs `020_account_delete.sql`. Verify JWT off | none (service key provided by Supabase) |
 
 ### Phase 16: switches and keys
 
 - `app_config` (010): Serena's switches, read by `ai`, `transcribe`, `browse` and `new-episodes` on every call.
   `gemini_model` / `gemini_fallback_model` there win over the secrets. With nothing set, the fallback model is
   `gemini-3.5-flash-lite` (`gemini-3.1-flash-lite` shuts down from 2027-05-07).
-- **Verify JWT is off** for `ai`, `transcribe`, `browse`, `feed-proxy`, `podcast-search` and `new-episodes`.
+- **Verify JWT is off** for `ai`, `transcribe`, `browse`, `feed-proxy`, `podcast-search`, `new-episodes`, `handoff-push`
+  and `friend-push`.
   The built-in check only understands the legacy JWT keys; each function checks the sign-in (or its secret)
   itself.
 - No function accepts the legacy `anon` / `service_role` keys from callers any more. `browse` and `new-episodes`
   use the new secret key (`SUPABASE_SECRET_KEYS`, provided by Supabase once a secret key exists under Project
   Settings > API Keys) and fall back to the legacy service_role key only when there is none, so check a secret
   key exists before deactivating the legacy keys.
+
+### Row 33b: friends, links, topic alerts, people, speaker names
+
+- `023_friends_sends.sql`: `friend_profiles` (opt-in and the name friends see), `sends` (episodes and moments sent
+  to a friend, or links with no recipient; readable only by sender and recipient, written only through
+  `send_episode()` / `share_mark()`; a link is read with `open_share(id)` by any signed-in account, never listed),
+  `friend_list()`, and `speaker_names` (synced between your own devices like the other sync tables).
+- `024_alerts_people.sql`: `topic_alerts` / `topic_hits` (a trigger on `transcripts` checks each new transcript
+  against its owner's own alerts), `followed_people` / `person_episodes` (filled by `new-episodes`) and
+  `person_checks` (service role only).
+- Tests: `tests/friends_alerts.test.mjs`.
+
+### Row 39: the Listened tick
+
+- `027_listened_tick.sql` (after 023): `friend_profiles.tell_finished` (the recipient's opt-in, off by default;
+  turning it off clears the ticks they gave) and `sends.finished_at`, set only by the recipient through
+  `share_finished(ids)`, and only when they opted in. The sender sees a tick; no push.
+- Tests: `tests/listened_tick.test.mjs`.
 
 ## Tests
 

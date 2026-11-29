@@ -5,6 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
     <meta name="robots" content="noindex" />
+    <!--
+      Row 31 (K1): Content Security Policy. Scripts and styles only from this site; data only from
+      Earshot's Supabase project (REST, functions such as feed-proxy and podcast-search, realtime) and
+      GitHub's API (release notes). Artwork and audio come from any podcast host over https.
+      __SUPABASE_ORIGIN__ / __SUPABASE_WS__ are filled in from src/config.ts at build time (vite.config.ts);
+      `npm run dev` leaves this policy out, because Vite's dev server needs inline scripts.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; font-src 'self' data:; connect-src 'self' __SUPABASE_ORIGIN__ __SUPABASE_WS__ https://api.github.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Earshot</title>
   </head>
   <body>

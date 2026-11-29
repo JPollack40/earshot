@@ -3,6 +3,7 @@ import * as notes from "../notes";
 import type { BookmarkRow, LoadedTranscript } from "../notes";
 import * as player from "../player";
 import * as store from "../store";
+import * as speakers from "../speakers";
 import {
   allBookmarksMd,
   downloadMarkdown,
@@ -17,8 +18,11 @@ import {
 } from "../transcript";
 import type { EpisodeRow } from "../types";
 import { formatClock, searchTerms } from "../util";
-import { Art, ArtLink, PodcastLink, type Nav } from "./common";
+import { Art, ArtLink, PodcastLink, Sheet, type Nav } from "./common";
 import { Glyph } from "./Icons";
+import * as terms from "../terms";
+import { CorrectWordSheet, FixedText, FixedWordSheet } from "./Spelling";
+import { SendDialog } from "./ForYou";
 
 // Phase 6 pages: an episode's transcript, all bookmarks, and search across transcripts.
 
@@ -182,7 +186,13 @@ export function TranscriptPage({ episodeId, focusMs, nav }: { episodeId: string;
   const [message, setMessage] = useState<string | null>(null);
   const transcribing = n.transcribing.get(episodeId);
   const bms = notes.bookmarks(n, episodeId);
+  // Row 33 (E2): the show's word fixes, and "Correct to…" for a long-pressed word.
+  const tm = terms.useTerms();
+  const fixes = info.feedUrl ? terms.fixesFor(info.feedUrl, tm) : [];
+  const [correcting, setCorrecting] = useState<string | null>(null);
+  const [fixedWord, setFixedWord] = useState<{ original: string; shown: string } | null>(null);
   const isLoaded = p.episode?.id === episodeId;
+  speakers.useSpeakerNames(); // row 33b: re-render when names arrive
 
   // Load the saved transcript; if there's none, fetch the feed's (free) when it has one.
   useEffect(() => {
@@ -330,6 +340,7 @@ export function TranscriptPage({ episodeId, focusMs, nav }: { episodeId: string;
       ) : (
         <section className="transcript">
           {!timed && <div className="muted small t-note">This transcript has no timings, so it can't follow along or jump to a moment.</div>}
+          {info.feedUrl && <div className="muted small t-note">Long-press or right-click a word to correct its spelling.</div>}
           {segments.map((seg, i) => {
             const prev = segments[i - 1];
             const showSpeaker = !!seg.sp && seg.sp !== prev?.sp;
@@ -344,14 +355,32 @@ export function TranscriptPage({ episodeId, focusMs, nav }: { episodeId: string;
                     {b.note ? ` · ${b.note}` : ""}
                   </button>
                 ))}
-                {showSpeaker && <div className="t-speaker">{speakerName(seg.sp!)}</div>}
+                {showSpeaker && (
+                  // Row 33b: tap a speaker to name them; the name syncs with your phone.
+                  <button
+                    className="t-speaker text"
+                    title="Rename speaker"
+                    onClick={() => {
+                      const was = speakers.namesFor(episodeId)[seg.sp!] ?? "";
+                      const name = window.prompt(`Name for ${speakerName(seg.sp!)} (empty goes back to "${speakerName(seg.sp!)}")`, was);
+                      if (name != null) speakers.setSpeakerName(episodeId, seg.sp!, name).catch((err) => setMessage(String(err instanceof Error ? err.message : err)));
+                    }}
+                  >
+                    {speakers.speakerLabel(episodeId, seg.sp!)}
+                  </button>
+                )}
                 <div
                   className={`t-line ${i === current ? "now" : ""} ${i === focus && !following ? "focus" : ""} ${timed ? "timed" : ""}`}
                   onClick={timed ? () => setMessage(playFrom(episodeId, seg.s)) : undefined}
                   title={timed ? "Play from here" : undefined}
                 >
                   {timed && <span className="time">{formatClock(seg.s)}</span>}
-                  <span>{seg.t}</span>
+                  <FixedText
+                    text={seg.t}
+                    fixes={fixes}
+                    onWord={info.feedUrl ? setCorrecting : null}
+                    onFixed={(original, shown) => setFixedWord({ original, shown })}
+                  />
                 </div>
               </div>
             );
@@ -365,6 +394,18 @@ export function TranscriptPage({ episodeId, focusMs, nav }: { episodeId: string;
         </button>
       )}
       {editing && <BookmarkDialog bookmark={editing} transcript={t ?? null} onClose={() => setEditing(null)} />}
+      {correcting && info.feedUrl && (
+        <CorrectWordSheet
+          feedUrl={info.feedUrl}
+          podcastTitle={info.podcastTitle}
+          word={correcting}
+          episodeText={segments.map((x) => x.t).join("\n")}
+          onClose={() => setCorrecting(null)}
+        />
+      )}
+      {fixedWord && info.feedUrl && (
+        <FixedWordSheet feedUrl={info.feedUrl} podcastTitle={info.podcastTitle} original={fixedWord.original} shown={fixedWord.shown} onClose={() => setFixedWord(null)} />
+      )}
     </>
   );
 }
@@ -376,6 +417,7 @@ export function BookmarkDialog({ bookmark, transcript, onClose }: { bookmark: Bo
   const [end, setEnd] = useState(bookmark.end_ms);
   const [note, setNote] = useState(bookmark.note);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [sending, setSending] = useState(false); // row 33b
   const [message, setMessage] = useState<string | null>(null);
   const [titling, setTitling] = useState(false);
   const q = transcript ? quote(transcript.segments, transcript.timed, start, end) : null;
@@ -385,9 +427,12 @@ export function BookmarkDialog({ bookmark, transcript, onClose }: { bookmark: Bo
     if (start !== bookmark.start_ms || end !== bookmark.end_ms || note !== bookmark.note) notes.updateBookmark(bookmark, { start_ms: start, end_ms: end, note });
     onClose();
   };
+  const sendEp = sending ? store.episode(bookmark.episode_id) : undefined;
+  if (sendEp) {
+    return <SendDialog e={sendEp} podcastTitle={bookmark.podcast_title} imageUrl={bookmark.image_url} startMs={start} endMs={end} onClose={() => setSending(false)} />;
+  }
   return (
-    <div className="scrim" onClick={onClose}>
-      <div className="sheet" role="dialog" aria-label="Bookmark" onClick={(ev) => ev.stopPropagation()}>
+    <Sheet label="Bookmark" onClose={onClose}>
         <div className="sheet-title">{bookmark.title || `Bookmark at ${formatClock(bookmark.position_ms)}`}</div>
         <div className="meta">
           {bookmark.episode_title}
@@ -415,6 +460,7 @@ export function BookmarkDialog({ bookmark, transcript, onClose }: { bookmark: Bo
             Save
           </button>
           <button onClick={() => setMessage(playFrom(bookmark.episode_id, start))}>Play from start</button>
+          {store.episode(bookmark.episode_id) && <button onClick={() => setSending(true)}>Send to a friend</button>}
           {transcript?.timed && (
             <button
               disabled={titling}
@@ -449,8 +495,7 @@ export function BookmarkDialog({ bookmark, transcript, onClose }: { bookmark: Bo
             <button onClick={() => setConfirmDelete(true)}>Delete</button>
           )}
         </div>
-      </div>
-    </div>
+    </Sheet>
   );
 }
 

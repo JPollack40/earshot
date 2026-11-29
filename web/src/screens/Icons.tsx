@@ -2,6 +2,15 @@
 import { useAppearance } from "../appearance";
 
 const paths: Record<string, React.ReactNode> = {
+  // Row 33b: Send to a friend, Friends and alerts.
+  send: <path d="M4 12 20 4l-6 16-3-7z" />,
+  friends: (
+    <>
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6" />
+      <path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .8 3 2.8 3 6" />
+    </>
+  ),
   queue: (
     <>
       <path d="M4 6h16M4 12h10M4 18h7" />
@@ -106,8 +115,15 @@ const paths: Record<string, React.ReactNode> = {
     </>
   ),
   signOut: <path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10" />,
+  account: <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20c1.5-4 4.5-6 8-6s6.5 2 8 6" />,
   bookmark: <path d="M7 4h10v16l-5-4-5 4z" />,
   stats: <path d="M5 20V12M10 20V6M15 20v-9M20 20V4" />,
+  history: (
+    <>
+      <path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5" />
+      <path d="M4 4v4.5h4.5M12 8v4l3 2" />
+    </>
+  ),
   bookmarkOn: <path d="M7 4h10v16l-5-4-5 4z" fill="currentColor" />,
   transcript: <path d="M5 6h14M5 10h14M5 14h9M5 18h6" />,
   sparkle: <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" />,

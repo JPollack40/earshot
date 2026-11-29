@@ -1,6 +1,7 @@
 package com.earshot.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.earshot.app.data.db.EpisodeWithPodcast
+import com.earshot.app.data.db.DownloadState
+import com.earshot.app.data.Triage
+import com.earshot.app.data.TriageEp
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.DisposableEffect
 import com.earshot.app.ui.AppViewModel
 import kotlinx.coroutines.launch
 import sh.calvin.reorderable.ReorderableItem
@@ -55,19 +65,93 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 /**
  * Inbox: new episodes waiting to be triaged. Swipe right to add to the end of the queue,
  * swipe left to archive. The episode sheet has "Play next" for putting one at the front.
+ *
+ * Row 36: date headings and a "New since Tue 18:40 · 7" line (D7); the sheet moves on to the next
+ * episode after Queue or Archive (D8); by date or by show, with quick filters whose line always says
+ * what they hide (D6); "Part 2 of 3" and "Rerun" labels (D11, D12); a quiet "why it's here" line (D13).
  */
 @Composable
 fun InboxList(vm: AppViewModel, modifier: Modifier = Modifier) {
     val inbox by vm.inbox.collectAsStateWithLifecycle()
     val swipes by vm.inboxSwipes.collectAsStateWithLifecycle()
     val now by vm.nowPlaying.collectAsStateWithLifecycle()
+    val view by vm.inboxView.collectAsStateWithLifecycle()
+    val notes by vm.inboxNotes.collectAsStateWithLifecycle()
+    val whyOn by vm.whyHereOn.collectAsStateWithLifecycle()
+    val autoAdvance by vm.autoAdvance.collectAsStateWithLifecycle()
+    val library by vm.library.collectAsStateWithLifecycle()
     var openId by remember { mutableStateOf<String?>(null) }
+    // D7: read when the tab opens and kept while she is here; moved on only when she leaves it.
+    val lastLooked = remember { vm.inboxLastLooked() }
+    DisposableEffect(Unit) { onDispose { vm.markInboxLooked() } }
+    var expanded by remember { mutableStateOf(emptySet<String>()) }
 
     if (inbox.isEmpty()) {
-        EmptyMessage("All caught up", "New episodes from your podcasts show up here. Swipe right to queue, left to archive.", modifier)
+        androidx.compose.foundation.layout.Column(modifier) {
+            ForYouRow(vm)
+            EmptyMessage("All caught up", "New episodes from your podcasts show up here. Swipe right to queue, left to archive.", Modifier.weight(1f))
+        }
         return
     }
+    val pinnedIds = remember(library) { library.filter { it.podcast.pinned }.map { it.podcast.id }.toSet() }
+    val byId = remember(inbox) { inbox.associateBy { it.episode.id } }
+    val triage = remember(inbox, pinnedIds) {
+        inbox.map {
+            val e = it.episode
+            TriageEp(
+                id = e.id,
+                show = e.podcastId.toString(),
+                showTitle = it.podcastTitle,
+                title = e.title,
+                pubDate = e.pubDate,
+                durationMs = if (e.feedDurationMs > 0) e.feedDurationMs else e.durationMs,
+                downloaded = e.downloadState == DownloadState.DONE,
+                pinned = e.podcastId in pinnedIds,
+            )
+        }
+    }
+    val filtered = remember(triage, view) { Triage.inboxFilter(triage, view.pinned, view.short, view.downloaded) }
+    val todayStart = remember { startOfToday() }
+    val entries = remember(filtered, lastLooked, todayStart) { Triage.inboxEntries(filtered.shown, todayStart, lastLooked) }
+    val groups = remember(filtered) { Triage.groupByShow(filtered.shown) }
+    // The order on screen, for the sheet's "3 of 12" and moving on.
+    val shownIds = if (view.byShow) groups.flatMap { g -> g.episodes.map { it.id } } else entries.mapNotNull { (it as? Triage.Entry.Item)?.ep?.id }
+    val filtering = view.pinned || view.short || view.downloaded
+
+    @Composable
+    fun InboxRow(item: EpisodeWithPodcast) {
+        val isCurrent = now.episodeId == item.episode.id
+        // Phase 22: which way does what is a setting (Settings > New Episodes swipes).
+        val right = if (swipes.first == Settings.SWIPE_QUEUE_NEXT) {
+            SwipeAction(Icons.AutoMirrored.Filled.PlaylistAdd, "Play next", MaterialTheme.colorScheme.primaryContainer) { vm.queueNext(item) }
+        } else {
+            SwipeAction(Icons.AutoMirrored.Filled.PlaylistAdd, "Queue", MaterialTheme.colorScheme.primaryContainer) { vm.queueLast(item) }
+        }
+        val left = if (swipes.second == Settings.SWIPE_MARK_PLAYED) {
+            SwipeAction(Icons.Filled.Archive, "Mark played", MaterialTheme.colorScheme.surfaceContainerHighest) { vm.setPlayed(item, true) }
+        } else {
+            SwipeAction(Icons.Filled.Archive, "Archive", MaterialTheme.colorScheme.surfaceContainerHighest) { vm.archive(item) }
+        }
+        val n = notes[item.episode.id]
+        SwipeRow(startToEnd = right, endToStart = left) {
+            EpisodeRow(
+                item = item,
+                showPodcast = true,
+                isCurrent = isCurrent,
+                isPlaying = now.isPlaying,
+                onOpen = { openId = item.episode.id },
+                onPlay = { if (isCurrent) vm.player.togglePlay() else vm.play(item) },
+                onDownload = { vm.download(item) },
+                onOpenPodcast = { vm.openPodcastPage(item.episode.podcastId) },
+                chips = n?.chips.orEmpty(),
+                why = n?.why?.takeIf { whyOn },
+            )
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
+    }
+
     LazyColumn(modifier = modifier, contentPadding = PaddingValues(bottom = 8.dp)) {
+        item(key = "foryou") { ForYouRow(vm) }
         item(key = "header") {
             Row(
                 Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
@@ -79,39 +163,159 @@ fun InboxList(vm: AppViewModel, modifier: Modifier = Modifier) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = vm::archiveInbox) { Text("Archive all") }
+                if (filtering) {
+                    // Only what is shown: the filters never act on what they hide.
+                    TextButton(onClick = { vm.archiveMany(filtered.shown.map { it.id }) }, enabled = filtered.shown.isNotEmpty()) { Text("Archive shown") }
+                } else {
+                    TextButton(onClick = vm::archiveInbox) { Text("Archive all") }
+                }
+            }
+            // D6: view and quick filters.
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(selected = view.byShow, onClick = { vm.setInboxView(view.copy(byShow = !view.byShow)) }, label = { Text("By show") })
+                FilterChip(selected = view.pinned, onClick = { vm.setInboxView(view.copy(pinned = !view.pinned)) }, label = { Text("Pinned") })
+                FilterChip(selected = view.short, onClick = { vm.setInboxView(view.copy(short = !view.short)) }, label = { Text("Short") })
+                FilterChip(selected = view.downloaded, onClick = { vm.setInboxView(view.copy(downloaded = !view.downloaded)) }, label = { Text("Downloaded") })
+            }
+            if (filtered.text.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        filtered.text,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { vm.setInboxView(view.copy(pinned = false, short = false, downloaded = false)) }) { Text("Show all") }
+                }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
         }
-        items(inbox, key = { it.episode.id }) { item ->
-            val isCurrent = now.episodeId == item.episode.id
-            // Phase 22: which way does what is a setting (Settings > New Episodes swipes).
-            val right = if (swipes.first == Settings.SWIPE_QUEUE_NEXT) {
-                SwipeAction(Icons.AutoMirrored.Filled.PlaylistAdd, "Play next", MaterialTheme.colorScheme.primaryContainer) { vm.queueNext(item) }
-            } else {
-                SwipeAction(Icons.AutoMirrored.Filled.PlaylistAdd, "Queue", MaterialTheme.colorScheme.primaryContainer) { vm.queueLast(item) }
+        if (!view.byShow) {
+            items(entries, key = {
+                when (it) {
+                    is Triage.Entry.Heading -> "h:" + it.label
+                    is Triage.Entry.NewLine -> "new-since"
+                    is Triage.Entry.Item -> it.ep.id
+                }
+            }) { entry ->
+                when (entry) {
+                    is Triage.Entry.Heading -> Text(
+                        entry.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 2.dp),
+                    )
+                    is Triage.Entry.NewLine -> Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), thickness = 0.5.dp)
+                        Text(
+                            "New since ${sinceLabel(lastLooked)} · ${entry.count}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        )
+                        HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), thickness = 0.5.dp)
+                    }
+                    is Triage.Entry.Item -> byId[entry.ep.id]?.let { InboxRow(it) }
+                }
             }
-            val left = if (swipes.second == Settings.SWIPE_MARK_PLAYED) {
-                SwipeAction(Icons.Filled.Archive, "Mark played", MaterialTheme.colorScheme.surfaceContainerHighest) { vm.setPlayed(item, true) }
-            } else {
-                SwipeAction(Icons.Filled.Archive, "Archive", MaterialTheme.colorScheme.surfaceContainerHighest) { vm.archive(item) }
+        } else {
+            for (g in groups) {
+                item(key = "g:" + g.show) {
+                    val open = g.show in expanded
+                    val first = byId[g.newest.id]
+                    Row(
+                        Modifier.fillMaxWidth().clickable { expanded = if (open) expanded - g.show else expanded + g.show }
+                            .padding(start = 12.dp, end = 4.dp, top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Artwork(first?.artworkUrl, 36)
+                        Spacer(Modifier.size(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(g.showTitle, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                            Text(
+                                "${g.episodes.size} new · newest ${com.earshot.app.ui.formatDate(g.newest.pubDate)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = if (open) "Hide episodes" else "Show episodes",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth().padding(start = 52.dp), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                        // Oldest first, so a show's episodes play in order.
+                        TextButton(onClick = { vm.queueAllLast(g.episodes.reversed().map { it.id }) }) { Text("Queue all") }
+                        TextButton(onClick = { vm.archiveMany(g.episodes.map { it.id }) }) { Text("Archive all") }
+                        if (g.episodes.size > 1) TextButton(onClick = { vm.archiveMany(g.allButNewest) }) { Text("Keep newest") }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
+                }
+                if (g.show in expanded) {
+                    items(g.episodes, key = { it.id }) { ep -> byId[ep.id]?.let { InboxRow(it) } }
+                }
             }
-            SwipeRow(startToEnd = right, endToStart = left) {
-                EpisodeRow(
-                    item = item,
-                    showPodcast = true,
-                    isCurrent = isCurrent,
-                    isPlaying = now.isPlaying,
-                    onOpen = { openId = item.episode.id },
-                    onPlay = { if (isCurrent) vm.player.togglePlay() else vm.play(item) },
-                    onDownload = { vm.download(item) },
-                    onOpenPodcast = { vm.openPodcastPage(item.episode.podcastId) },
-                )
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
         }
     }
-    EpisodeSheetFor(vm, openId?.let { id -> inbox.firstOrNull { it.episode.id == id } }) { openId = null }
+    val openItem = openId?.let { byId[it] }
+    val index = openId?.let { shownIds.indexOf(it) } ?: -1
+    EpisodeSheetFor(
+        vm,
+        openItem,
+        notes = openId?.let { notes[it] },
+        stepper = if (openItem != null && index >= 0) {
+            SheetStepper(
+                index = index,
+                total = shownIds.size,
+                onPrev = shownIds.getOrNull(index - 1)?.let { id -> { openId = id } },
+                onNext = shownIds.getOrNull(index + 1)?.let { id -> { openId = id } },
+                advance = if (autoAdvance) ({ openId = Triage.advanceTarget(shownIds, openItem.episode.id) }) else null,
+            )
+        } else null,
+    ) { openId = null }
+}
+
+/** Local midnight today. */
+private fun startOfToday(): Long = java.util.Calendar.getInstance().apply {
+    set(java.util.Calendar.HOUR_OF_DAY, 0)
+    set(java.util.Calendar.MINUTE, 0)
+    set(java.util.Calendar.SECOND, 0)
+    set(java.util.Calendar.MILLISECOND, 0)
+}.timeInMillis
+
+/** "Tue 18:40" within the week, else "Nov 12 18:40". */
+private fun sinceLabel(at: Long): String {
+    val pattern = if (System.currentTimeMillis() - at < 6 * Triage.DAY_MS) "EEE HH:mm" else "MMM d HH:mm"
+    return java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(java.util.Date(at))
+}
+
+/**
+ * Row 33b: one compact row at the top of New Episodes: what friends sent, topic alert matches and new episodes
+ * of people you follow, with the count of new ones. Opens Friends and alerts.
+ */
+@Composable
+private fun ForYouRow(vm: AppViewModel) {
+    val m = vm.forYou
+    androidx.compose.runtime.LaunchedEffect(Unit) { m.load() }
+    val n = m.newCount
+    Row(
+        Modifier.fillMaxWidth().clickable(onClickLabel = "Open Friends and alerts") { vm.navigate(com.earshot.app.ui.Screen.ForYou) }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Friends and alerts", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+        Text(
+            if (n > 0) "$n new" else "Sent to you, topics, people",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (n > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
 }
 
 /**
@@ -125,6 +329,19 @@ fun QueueList(vm: AppViewModel, modifier: Modifier = Modifier) {
     val now by vm.nowPlaying.collectAsStateWithLifecycle()
     var openId by remember { mutableStateOf<String?>(null) }
     var showAllContinue by remember { mutableStateOf(false) }
+    var sortOpen by remember { mutableStateOf(false) }
+    // Row 36 (D14): more than three-quarters heard, untouched for three days.
+    val letGo by vm.looseEndsLetGo.collectAsStateWithLifecycle()
+    val looseEnds = remember(continuing, letGo) {
+        val ids = Triage.looseEnds(
+            continuing.map { TriageEp(it.episode.id, durationMs = it.episode.durationMs, positionMs = it.episode.positionMs, lastPlayedAt = it.episode.lastPlayedAt) },
+            System.currentTimeMillis(),
+            letGo,
+        ).map { it.id }
+        // A few at most; any others stay in the list below.
+        ids.mapNotNull { id -> continuing.firstOrNull { it.episode.id == id } }.take(3)
+    }
+    val otherContinuing = remember(continuing, looseEnds) { continuing.filter { c -> looseEnds.none { it.episode.id == c.episode.id } } }
 
     // Local copy so a drag moves rows instantly; saved to the database when the drag ends.
     var local by remember { mutableStateOf(queue) }
@@ -159,15 +376,24 @@ fun QueueList(vm: AppViewModel, modifier: Modifier = Modifier) {
         com.earshot.app.ui.queueTimeLeftMs(local, { id -> speeds[id] ?: defaults.speed }, now.episodeId, now.positionMs),
     )
 
+    @Composable
+    fun SortButton() {
+        // D5: one-shot sorts, with Undo.
+        if (local.size > 1) TextButton(onClick = { sortOpen = true }) { Text("Sort") }
+    }
+
     LazyColumn(modifier = modifier, state = listState, contentPadding = PaddingValues(bottom = 8.dp)) {
-        if (continuing.isEmpty() && local.isNotEmpty() && timeLabel.isNotEmpty()) {
+        if (continuing.isEmpty() && local.isNotEmpty()) {
             item(key = "queue-time") {
-                Text(
-                    "Queue · ${local.size} · $timeLabel",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 4.dp),
-                )
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Queue · ${local.size}" + if (timeLabel.isNotEmpty()) " · $timeLabel" else "",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f).padding(top = 8.dp, bottom = 4.dp),
+                    )
+                    SortButton()
+                }
             }
         }
         // Phase 13: Continue listening (started, unfinished, not queued).
@@ -179,12 +405,49 @@ fun QueueList(vm: AppViewModel, modifier: Modifier = Modifier) {
                         style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.weight(1f),
                     )
-                    if (continuing.size > 3) {
+                    if (otherContinuing.size > 3) {
                         TextButton(onClick = { showAllContinue = !showAllContinue }) { Text(if (showAllContinue) "Show less" else "Show all") }
                     }
                 }
             }
-            items(if (showAllContinue) continuing else continuing.take(3), key = { "c:" + it.episode.id }) { item ->
+            // D14: Loose ends, a small row of its own. No notification.
+            if (looseEnds.isNotEmpty()) {
+                item(key = "loose-header") {
+                    Text(
+                        "Loose ends · nearly finished, untouched for 3 days",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 12.dp, top = 2.dp),
+                    )
+                }
+                items(looseEnds, key = { "l:" + it.episode.id }) { item ->
+                    val e = item.episode
+                    Column {
+                        EpisodeRow(
+                            item = item,
+                            showPodcast = true,
+                            isCurrent = now.episodeId == e.id,
+                            isPlaying = now.isPlaying,
+                            onOpen = { openId = e.id },
+                            onPlay = { if (now.episodeId == e.id) vm.player.togglePlay() else vm.play(item) },
+                            onDownload = { vm.download(item) },
+                            onOpenPodcast = { vm.openPodcastPage(e.podcastId) },
+                        )
+                        Row(Modifier.fillMaxWidth().padding(start = 66.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                com.earshot.app.ui.formatDuration(e.durationMs - e.positionMs) + " left",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TextButton(onClick = { vm.play(item) }) { Text("Finish") }
+                            TextButton(onClick = { vm.setPlayed(item, true) }) { Text("Mark played") }
+                            TextButton(onClick = { vm.letGo(item) }) { Text("Let go") }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
+                    }
+                }
+            }
+            items(if (showAllContinue) otherContinuing else otherContinuing.take(3), key = { "c:" + it.episode.id }) { item ->
                 val isCurrent = now.episodeId == item.episode.id
                 EpisodeRow(
                     item = item,
@@ -199,11 +462,14 @@ fun QueueList(vm: AppViewModel, modifier: Modifier = Modifier) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
             }
             item(key = "queue-header") {
-                Text(
-                    if (local.isEmpty()) "Queue is empty" else "Queue · ${local.size}" + if (timeLabel.isNotEmpty()) " · $timeLabel" else "",
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 4.dp),
-                )
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (local.isEmpty()) "Queue is empty" else "Queue · ${local.size}" + if (timeLabel.isNotEmpty()) " · $timeLabel" else "",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f).padding(top = 12.dp, bottom = 4.dp),
+                    )
+                    SortButton()
+                }
             }
         }
         items(local, key = { it.episode.id }) { item ->
@@ -259,6 +525,48 @@ fun QueueList(vm: AppViewModel, modifier: Modifier = Modifier) {
         }
     }
     EpisodeSheetFor(vm, openId?.let { id -> local.firstOrNull { it.episode.id == id } ?: continuing.firstOrNull { it.episode.id == id } }) { openId = null }
+    if (sortOpen) {
+        // Keep what's playing at the top in place by default.
+        val playingOnTop = local.firstOrNull()?.episode?.id == now.episodeId && now.episodeId != null
+        QueueSortDialog(defaultKeepTop = if (playingOnTop) 1 else 0, onDismiss = { sortOpen = false }) { sort, keep ->
+            sortOpen = false
+            vm.sortQueue(sort, keep)
+        }
+    }
+}
+
+/** Row 36 (D5): pick a one-shot order for the queue; Undo puts the old one back. */
+@Composable
+private fun QueueSortDialog(defaultKeepTop: Int, onDismiss: () -> Unit, onSort: (Triage.QueueSort, Int) -> Unit) {
+    var keep by remember { mutableStateOf(defaultKeepTop) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Sort the queue") },
+        text = {
+            Column {
+                Text(
+                    "Sorts once; new episodes still join where they always do. Undo puts the old order back.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("Keep the top in place", style = MaterialTheme.typography.labelMedium)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (n in listOf(0, 1, 3, 5)) {
+                        FilterChip(selected = keep == n, onClick = { keep = n }, label = { Text(if (n == 0) "None" else "Top $n") })
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                for (sort in Triage.QueueSort.entries) {
+                    TextButton(onClick = { onSort(sort, keep) }, modifier = Modifier.fillMaxWidth()) {
+                        Text(sort.label, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 class SwipeAction(val icon: ImageVector, val label: String, val color: Color, val onSwipe: () -> Unit)

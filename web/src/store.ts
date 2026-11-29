@@ -4,11 +4,15 @@ import { supabase } from "./supabase";
 import { DEFAULT_PLAYBACK, type EpisodeRow, type PlaybackDefaults, type PodcastRow } from "./types";
 import { feedKey } from "./util";
 import { flushNotes, pullNotes, resetNotes } from "./notes";
+import { flushTerms, hasPendingTerms, pullTerms, resetTerms } from "./terms";
 import { filtersOf, type PlaylistFilters, type PlaylistRow } from "./playlists";
+import { pullSpeakerNames, resetSpeakerNames } from "./speakers";
+import { afterPull, newCursor, pullFrom } from "./syncCursor";
 
 // The web player's copy of the library, synced with the same Supabase tables as the phone.
 // A change here is applied locally at once and uploaded shortly after; the server keeps the newest
-// change (changed_at). Changes from the phone come in by polling rows with a higher rev.
+// change (changed_at). Changes from the phone come in by polling rows with a higher rev (with a few
+// minutes' overlap, row 27).
 
 const RECENT_MS = 60 * 24 * 60 * 60 * 1000;
 
@@ -40,7 +44,8 @@ let state: State = {
   version: 0,
 };
 const listeners = new Set<() => void>();
-const lastRev = { podcasts: 0, episodes: 0, settings: 0, playlists: 0 };
+// Row 27 (A11): where each table's pull starts; asks again for the last few minutes (see syncCursor.ts).
+const cursors = { podcasts: newCursor(), episodes: newCursor(), settings: newCursor(), playlists: newCursor() };
 
 /** A table or column from a migration that hasn't been run yet. */
 function missingSchema(message: string) {
@@ -66,16 +71,22 @@ export const getState = () => state;
 
 // ------------------------------------------------------------------ pull
 
+/** Rows changed since the table's cursor, oldest first. Rows seen before may come again: every apply keeps the newer change. */
 async function pullTable<T extends { rev?: number }>(table: "podcasts" | "episodes" | "settings" | "playlists", apply: (row: T) => void) {
+  const startedAt = Date.now();
+  let last = pullFrom(cursors[table]);
+  let seen = 0;
   for (;;) {
-    const { data, error } = await supabase.from(table).select("*").gt("rev", lastRev[table]).order("rev").limit(1000);
+    const { data, error } = await supabase.from(table).select("*").gt("rev", last).order("rev").limit(1000);
     if (error) throw new Error(error.message);
     for (const row of data as T[]) {
       apply(row);
-      lastRev[table] = Math.max(lastRev[table], row.rev ?? 0);
+      last = Math.max(last, row.rev ?? 0);
+      seen = last;
     }
-    if (data.length < 1000) return;
+    if (data.length < 1000) break;
   }
+  cursors[table] = afterPull(cursors[table], startedAt, seen, true);
 }
 
 export async function pull() {
@@ -112,6 +123,9 @@ export async function pull() {
     state.error = null;
     // Transcripts and bookmarks (skipped quietly until 002_transcripts_bookmarks.sql has been run).
     await pullNotes();
+    // Row 33: each show's Names and terms and word fixes (skipped quietly until 021 has been run).
+    await pullTerms();
+    await pullSpeakerNames(); // row 33b
   } catch (e) {
     state.error = e instanceof Error ? e.message : String(e);
   } finally {
@@ -122,8 +136,13 @@ export async function pull() {
 
 export function resetStore() {
   state = { ...state, podcasts: new Map(), episodes: new Map(), playlists: new Map(), loaded: false, defaults: DEFAULT_PLAYBACK, defaultsChangedAt: 0 };
-  lastRev.podcasts = lastRev.episodes = lastRev.settings = lastRev.playlists = 0;
+  cursors.podcasts = newCursor();
+  cursors.episodes = newCursor();
+  cursors.settings = newCursor();
+  cursors.playlists = newCursor();
   resetNotes();
+  resetTerms();
+  resetSpeakerNames();
   emit();
 }
 
@@ -139,6 +158,10 @@ const RULE_KEYS = ["new_episode_action", "include_words", "exclude_words", "min_
 const P10_PODCAST_KEYS = ["ad_trim"] as const;
 const P10_EPISODE_KEYS = ["skipped_chapters", "season", "episode_no"] as const;
 let phase10 = true;
+/** Columns added by 026_triage.sql (row 36); left out of uploads until it has been run. */
+const R36_PODCAST_KEYS = ["pin_order"] as const;
+const R36_EPISODE_KEYS = ["starred"] as const;
+let row36 = true;
 const without = (row: object, keys: readonly string[]) => {
   const r: Record<string, unknown> = { ...row };
   for (const k of keys) delete r[k];
@@ -173,19 +196,27 @@ export async function flush() {
   };
   try {
     if (podcasts.length) {
+      const p36 = (p: PodcastRow) => (row36 ? strip(p) : without(strip(p), R36_PODCAST_KEYS));
       let { error } = await supabase
         .from("podcasts")
-        .upsert(podcasts.map((p) => (phase10 ? strip(p) : without(strip(p), P10_PODCAST_KEYS))), { onConflict: "user_id,feed_url" });
+        .upsert(podcasts.map((p) => (phase10 ? p36(p) : without(p36(p), P10_PODCAST_KEYS))), { onConflict: "user_id,feed_url" });
+      if (error && missingSchema(error.message) && row36) {
+        // 026 hasn't been run: save everything except the row 36 columns.
+        row36 = false;
+        ({ error } = await supabase
+          .from("podcasts")
+          .upsert(podcasts.map((p) => without(strip(p), phase10 ? R36_PODCAST_KEYS : [...R36_PODCAST_KEYS, ...P10_PODCAST_KEYS])), { onConflict: "user_id,feed_url" }));
+      }
       if (error && missingSchema(error.message) && phase10) {
         // 004 hasn't been run: save everything except the phase 10 columns.
         phase10 = false;
-        ({ error } = await supabase.from("podcasts").upsert(podcasts.map((p) => without(strip(p), P10_PODCAST_KEYS)), { onConflict: "user_id,feed_url" }));
+        ({ error } = await supabase.from("podcasts").upsert(podcasts.map((p) => without(strip(p), [...P10_PODCAST_KEYS, ...R36_PODCAST_KEYS])), { onConflict: "user_id,feed_url" }));
       }
       if (error && missingSchema(error.message)) {
         // 003 hasn't been run: save everything except the rules.
         state.phase7 = false;
         const plain = podcasts.map((p) => {
-          return without(strip(p), [...RULE_KEYS, ...P10_PODCAST_KEYS]);
+          return without(strip(p), [...RULE_KEYS, ...P10_PODCAST_KEYS, ...R36_PODCAST_KEYS]);
         });
         const retry = await supabase.from("podcasts").upsert(plain, { onConflict: "user_id,feed_url" });
         if (retry.error) throw new Error(retry.error.message);
@@ -196,11 +227,18 @@ export async function flush() {
       if (error) throw new Error(error.message);
     }
     for (let i = 0; i < episodes.length; i += 500) {
-      const rows = episodes.slice(i, i + 500).map((e) => (phase10 ? strip(e) : without(strip(e), P10_EPISODE_KEYS)));
+      const rows = episodes
+        .slice(i, i + 500)
+        .map((e) => (row36 ? strip(e) : without(strip(e), R36_EPISODE_KEYS)))
+        .map((e) => (phase10 ? e : without(e, P10_EPISODE_KEYS)));
       let { error } = await supabase.from("episodes").upsert(rows, { onConflict: "user_id,id" });
+      if (error && missingSchema(error.message) && row36) {
+        row36 = false;
+        ({ error } = await supabase.from("episodes").upsert(rows.map((r) => without(r, R36_EPISODE_KEYS)), { onConflict: "user_id,id" }));
+      }
       if (error && missingSchema(error.message) && phase10) {
         phase10 = false;
-        ({ error } = await supabase.from("episodes").upsert(rows.map((r) => without(r, P10_EPISODE_KEYS)), { onConflict: "user_id,id" }));
+        ({ error } = await supabase.from("episodes").upsert(rows.map((r) => without(r, [...P10_EPISODE_KEYS, ...R36_EPISODE_KEYS])), { onConflict: "user_id,id" }));
       }
       if (error) throw new Error(error.message);
     }
@@ -223,7 +261,7 @@ export async function flush() {
 }
 
 /** True while changes are waiting to be uploaded (shown as "Saving…"). */
-export const hasPending = () => pendingEpisodes.size + pendingPodcasts.size + pendingPlaylists.size > 0 || pendingSettings;
+export const hasPending = () => pendingEpisodes.size + pendingPodcasts.size + pendingPlaylists.size > 0 || pendingSettings || hasPendingTerms();
 
 function putEpisode(e: EpisodeRow, delayMs = 1000) {
   const row = { ...e, changed_at: Math.max(Date.now(), e.changed_at + 1) };
@@ -281,8 +319,11 @@ export function latest(s: State = state, limit = 300): EpisodeRow[] {
 export function library(s: State = state): PodcastRow[] {
   return [...s.podcasts.values()]
     .filter((p) => p.subscribed)
-    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || pinOrder(a) - pinOrder(b) || a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
 }
+
+/** Row 36 (D16): pinned shows in her own order (as on the phone and in the car), then by title. */
+const pinOrder = (p: PodcastRow) => (p.pinned ? (p.pin_order ?? 0) : 0);
 
 /** The library's podcast for a feed address, allowing for directories spelling it differently. */
 export function findPodcast(url: string, s: State = state): PodcastRow | undefined {
@@ -479,9 +520,76 @@ export function unsubscribe(feedUrl: string) {
 export function setPinned(feedUrl: string, pinned: boolean) {
   const p = state.podcasts.get(feedUrl);
   if (p) {
-    putPodcast({ ...p, pinned });
+    // A newly pinned show goes after the other pinned ones (row 36, D16).
+    const last = Math.max(-1, ...library().filter((x) => x.pinned && x.feed_url !== feedUrl).map((x) => x.pin_order ?? 0));
+    putPodcast({ ...p, pinned, pin_order: pinned ? (p.pinned ? (p.pin_order ?? 0) : last + 1) : null });
     emit();
   }
+}
+
+/** Row 36 (D16): moves a pinned show up or down among the pinned ones. */
+export function movePinned(feedUrl: string, delta: number) {
+  const pinned = library().filter((p) => p.pinned);
+  const from = pinned.findIndex((p) => p.feed_url === feedUrl);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= pinned.length) return;
+  const order = [...pinned];
+  order.splice(to, 0, order.splice(from, 1)[0]);
+  order.forEach((p, i) => {
+    if ((p.pin_order ?? 0) !== i || p.pin_order == null) putPodcast({ ...p, pin_order: i });
+  });
+  emit();
+}
+
+// ------------------------------------------------------------------ row 36: star, queue order, triage
+
+/** D10: star or unstar (a keep-flag, synced with the phone). */
+export function setStarred(e: EpisodeRow, starred: boolean, feed?: ParsedFeed) {
+  ensurePodcastFor(e, feed);
+  putEpisode({ ...known(e), starred });
+  emit();
+}
+
+/** D5: puts the queue in the order given (a one-shot sort, or Undo of one). Unknown ids are skipped. */
+export function setQueueOrder(ids: string[]) {
+  const current = queue().map((q) => q.id);
+  const known2 = ids.filter((id) => current.includes(id));
+  writeQueue([...known2, ...current.filter((id) => !known2.includes(id))]);
+  emit();
+}
+
+/** D12: "Queue part 1 first": [rows] join the queue (leaving New Episodes), which becomes [order]. */
+export function queueManyAt(order: string[], rows: EpisodeRow[]) {
+  for (const r of rows) {
+    const cur = known(r);
+    ensurePodcastFor(cur);
+    state.episodes.set(cur.id, cur);
+    putEpisode({ ...cur, in_inbox: false, queue_position: order.indexOf(cur.id) });
+  }
+  writeQueue(order.filter((id) => state.episodes.has(id)));
+  emit();
+}
+
+/** D6: archives several New Episodes at once. */
+export function archiveMany(rows: EpisodeRow[]) {
+  for (const r of rows) {
+    const cur = known(r);
+    if (cur.in_inbox) putEpisode({ ...cur, in_inbox: false });
+  }
+  emit();
+}
+
+/** D6: queues several at the end, in the order given. */
+export function queueManyLast(rows: EpisodeRow[]) {
+  const ids = queue().map((q) => q.id).filter((id) => !rows.some((r) => r.id === id));
+  for (const r of rows) {
+    const cur = known(r);
+    ids.push(cur.id);
+    state.episodes.set(cur.id, cur);
+    putEpisode({ ...cur, in_inbox: false, queue_position: ids.length - 1 });
+  }
+  writeQueue(ids);
+  emit();
 }
 
 export function updatePodcastPlayback(feedUrl: string, patch: Partial<PodcastRow>) {
@@ -597,9 +705,11 @@ function onVisible() {
   else {
     void flush();
     void flushNotes().catch(() => {});
+    void flushTerms().catch(() => {});
   }
 }
 function onHide() {
   void flush();
   void flushNotes().catch(() => {});
+  void flushTerms().catch(() => {});
 }

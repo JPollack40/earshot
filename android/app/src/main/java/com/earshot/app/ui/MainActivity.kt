@@ -53,6 +53,7 @@ import com.earshot.app.ui.screens.PodcastScreen
 import com.earshot.app.ui.screens.PlaylistScreen
 import com.earshot.app.ui.screens.StatsReviewScreen
 import com.earshot.app.ui.screens.StatsScreen
+import com.earshot.app.ui.screens.RecentlyPlayedScreen
 import com.earshot.app.data.Settings
 import com.earshot.app.ui.screens.GlowMiniPlayer
 import com.earshot.app.ui.screens.GlowNavBar
@@ -102,6 +103,44 @@ class MainActivity : ComponentActivity() {
 
     /** The Play button on a "New episode" notification (phase 10), or a voice request (phase 15). */
     private fun handlePlayIntent(intent: Intent?) {
+        // Row 33b: an Earshot link (opened, or shared to Earshot from a chat) opens on Friends and alerts.
+        val linkId = when (intent?.action) {
+            Intent.ACTION_VIEW -> com.earshot.app.data.social.Friends.shareIdIn(intent?.dataString)
+            Intent.ACTION_SEND -> com.earshot.app.data.social.Friends.shareIdIn(intent?.getStringExtra(Intent.EXTRA_TEXT))
+            else -> null
+        }
+        if (linkId != null) {
+            intent?.action = null // not again on rotation
+            vm.openShareLink(linkId)
+            return
+        }
+        if (intent?.action == com.earshot.app.push.Push.ACTION_FOR_YOU) {
+            intent.action = null
+            vm.navigate(Screen.ForYou)
+            return
+        }
+        if (intent?.action == com.earshot.app.push.Push.ACTION_PLAY_AT) {
+            val id = intent.getStringExtra(com.earshot.app.push.Push.EXTRA_EPISODE)
+            val at = intent.getLongExtra(com.earshot.app.push.Push.EXTRA_START_MS, 0L)
+            intent.action = null
+            intent.getIntExtra(com.earshot.app.push.Push.EXTRA_NOTIFICATION, 0).takeIf { it != 0 }?.let {
+                androidx.core.app.NotificationManagerCompat.from(this).cancel(it)
+            }
+            if (id != null) vm.playTopicHit(id, at)
+            return
+        }
+        // The web player's own address without a share (row 33b's link filter catches every page of it):
+        // just open the app, rather than trying it as a podcast link below.
+        if (intent?.action == Intent.ACTION_VIEW && intent.data?.host.equals("jpollack40.github.io", ignoreCase = true)) {
+            intent.action = null
+            return
+        }
+        // Row 38: earshot:// links, subscribe links (pcast:, itpc:, feed:), OPML files and shared podcast links.
+        if (intent != null && intent.action != null && vm.links.handleIntent(intent)) {
+            intent.action = null // not again on rotation
+            intent.data = null
+            return
+        }
         // Phase 23: a web article shared to Earshot is read aloud into the queue.
         if (intent?.action == Intent.ACTION_SEND) {
             val url = com.earshot.app.data.articles.Articles.firstUrl(intent.getStringExtra(Intent.EXTRA_TEXT))
@@ -245,13 +284,18 @@ fun EarshotRoot(vm: AppViewModel) {
                     is Screen.PlaylistDetail -> PlaylistScreen(vm, screen.playlistId)
                     Screen.CarSetup -> com.earshot.app.ui.screens.CarSetupScreen(vm)
                     Screen.Stats -> StatsScreen(vm)
+                    Screen.RecentlyPlayed -> RecentlyPlayedScreen(vm)
                     is Screen.StatsReview -> StatsReviewScreen(vm, screen.kind, screen.from)
                     Screen.BrowseList -> com.earshot.app.ui.screens.BrowseListScreen(vm)
                     Screen.BrowseCategories -> com.earshot.app.ui.screens.BrowseCategoriesScreen(vm)
                     Screen.BrowseSettings -> com.earshot.app.ui.screens.BrowseSettingsScreen(vm)
+                    Screen.Activity -> com.earshot.app.ui.screens.ActivityScreen(vm)
+                    Screen.ForYou -> com.earshot.app.ui.screens.ForYouScreen(vm) // row 33b
+                    Screen.GlobalSearch -> com.earshot.app.ui.screens.GlobalSearchScreen(vm)
                 }
             }
             ImportBanner(vm)
+            com.earshot.app.ui.screens.LinkSheet(vm) // row 38: confirm sheet for links coming in
             com.earshot.app.ui.screens.HandoffBanner(vm) // phase 20 (C5)
             com.earshot.app.ui.screens.UpdateBanner(vm)
             // Phase 16: Serena's warning and note sit at the bottom, clear of the status bar (her test).
@@ -262,6 +306,103 @@ fun EarshotRoot(vm: AppViewModel) {
 
     if (vm.showPlayer) {
         PlayerSheet(vm, onDismiss = { vm.showPlayer = false })
+    }
+
+    // Row 28 (A6): a video episode's size, before it is downloaded.
+    vm.videoDownloadAsk?.let { item ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { vm.videoDownloadAsk = null },
+            title = { androidx.compose.material3.Text("Download a video?") },
+            text = {
+                androidx.compose.material3.Text(
+                    com.earshot.app.playback.MediaSupport.videoWarning(item.episode.enclosureBytes),
+                    style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = vm::downloadVideoAnyway) { androidx.compose.material3.Text("Download anyway") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { vm.videoDownloadAsk = null }) { androidx.compose.material3.Text("Cancel") } },
+        )
+    }
+
+    // Row 25 (A17): an episode that ended while the sleep timer was running isn't marked finished by itself.
+    val heldAfterSleep by vm.heldAfterSleep.collectAsStateWithLifecycle()
+    heldAfterSleep.firstOrNull { it.id !in vm.heldAskLater }?.takeIf { vm.whatsNew == null }?.let { held ->
+        val name = held.title.ifBlank { "An episode" }
+        val show = held.podcastTitle.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { vm.heldLater(held.id) },
+            title = { androidx.compose.material3.Text("Did you hear the end?") },
+            text = {
+                androidx.compose.material3.Text(
+                    "\"$name\"$show played to the end while the sleep timer was running, so it wasn't marked " +
+                        "played or archived yet.",
+                    style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { vm.heldHeard(held.id) }) {
+                    androidx.compose.material3.Text("Yes, finished")
+                }
+            },
+            dismissButton = {
+                androidx.compose.foundation.layout.Row {
+                    androidx.compose.material3.TextButton(onClick = { vm.heldLater(held.id) }) {
+                        androidx.compose.material3.Text("Later")
+                    }
+                    androidx.compose.material3.TextButton(onClick = { vm.heldNotHeard(held) }) {
+                        androidx.compose.material3.Text("No, queue it")
+                    }
+                }
+            },
+        )
+    }
+
+    // Row 39 (J2, lab): after an episode finished, one question about a skip that looked like an ad.
+    val adQuestion by vm.adQuestion.collectAsStateWithLifecycle()
+    val labCtx = androidx.compose.ui.platform.LocalContext.current
+    val adLabSwitch by com.earshot.app.data.labs.Labs.switch(labCtx, com.earshot.app.data.labs.Labs.AD_QUESTIONS).collectAsStateWithLifecycle()
+    val labsOwner by vm.labsOwner.collectAsStateWithLifecycle()
+    adQuestion?.takeIf { adLabSwitch && com.earshot.app.data.labs.Labs.visible(com.earshot.app.BuildConfig.DEBUG, labsOwner) }
+        ?.takeIf { vm.whatsNew == null && heldAfterSleep.none { it.id !in vm.heldAskLater } }
+        ?.let { q ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { vm.answerAdQuestion(q, false) },
+                title = { androidx.compose.material3.Text("Was that an ad?") },
+                text = {
+                    androidx.compose.material3.Text(
+                        "In \"${q.episodeTitle.ifBlank { "the episode you just finished" }}\"" +
+                            (if (q.podcastTitle.isNotBlank()) " (${q.podcastTitle})" else "") + ": " +
+                            com.earshot.app.data.labs.AdQuestions.question(q) +
+                            " Yes adds it to the found ads for this episode, so Skip ad and automatic skipping use it." +
+                            (q.hint?.let { " $it" } ?: ""),
+                        style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                    )
+                },
+                confirmButton = { androidx.compose.material3.TextButton(onClick = { vm.answerAdQuestion(q, true) }) { androidx.compose.material3.Text("Yes, an ad") } },
+                dismissButton = { androidx.compose.material3.TextButton(onClick = { vm.answerAdQuestion(q, false) }) { androidx.compose.material3.Text("No") } },
+            )
+        }
+
+    // Row 39 (J5, lab): a level memory suggestion, at most once a month. Nothing changes unless she says Yes.
+    vm.levelSuggestion?.takeIf { vm.whatsNew == null && adQuestion == null }?.let { (_, text) ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { vm.answerLevel(null) },
+            title = { androidx.compose.material3.Text("Level memory") },
+            text = { androidx.compose.material3.Text(text, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { vm.answerLevel(true) }) { androidx.compose.material3.Text("Yes") } },
+            dismissButton = {
+                androidx.compose.foundation.layout.Row {
+                    androidx.compose.material3.TextButton(onClick = { vm.answerLevel(null) }) { androidx.compose.material3.Text("Not now") }
+                    androidx.compose.material3.TextButton(onClick = { vm.answerLevel(false) }) { androidx.compose.material3.Text("No") }
+                }
+            },
+        )
+    }
+
+    // Row 32: an episode opened from search (its sheet shows over whatever page is open).
+    vm.sheetEpisodeId?.let { id ->
+        val item by remember(id) { vm.repo.observeEpisode(id) }.collectAsStateWithLifecycle(null)
+        com.earshot.app.ui.screens.EpisodeSheetFor(vm, item) { vm.sheetEpisodeId = null }
     }
 
     // Phase 13: this version's release notes, once after an update (or from Settings > About).

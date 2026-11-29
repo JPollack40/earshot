@@ -4,7 +4,8 @@
 //   "chapters": chapters for an episode that has none (shown as generated)
 //   "summary":  a short summary plus key moments with timestamps
 //   "ads":      ad reads and sponsor segments, so players can skip them
-//   "ask":      (phase 13) { question }: an answer from the transcript with quotes and their times; not saved
+//   "ask":      (phase 13) { question }: an answer from the transcript with quotes and their times; not saved.
+//               Row 27: each quote also carries found (true when its words are in the transcript near its time)
 //   "title":    (phase 13) { startMs, endMs }: a short title for a bookmark's passage; not saved
 // Reads the user's saved transcript (it must have timings), asks Gemini, checks the answer, saves it in
 // public.episode_ai (006_ai.sql) as the user, and returns { kind, data, model }.
@@ -61,6 +62,69 @@ function transcriptText(segments: Segment[]): string {
     out += line;
   }
   return out;
+}
+
+// ------------------------------------------------------------ quote check (row 27, A12)
+// Every quote in an AI answer is looked for in the transcript near its stated time, so a made-up quote
+// can't look exactly like a real one. Plain text matching, no AI call. Cases (shared with any later copy,
+// e.g. Ask my library): shared/test-vectors/quoteMatch.json, run by supabase/tests/quote_match.test.mjs.
+
+/** How far either side of the quote's stated time the transcript is searched. */
+export const QUOTE_WINDOW_MS = 90_000;
+/** Share of the quote's words that must appear together in the transcript (quotes of 3 words or fewer need all). */
+export const QUOTE_MIN_SHARE = 0.75;
+const FILLERS = new Set(["um", "umm", "uh", "uhh", "er", "erm", "ah", "hmm", "mm", "mhm"]);
+
+/** Lower case, accents and apostrophes dropped ("Don’t" -> "dont"), other punctuation as spaces, fillers out. */
+export function quoteWords(text: string): string[] {
+  return text
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/['‘’ʼ`]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .split(" ")
+    .filter((w) => w && !FILLERS.has(w));
+}
+
+/**
+ * True when the quote's words are found together in the transcript within QUOTE_WINDOW_MS of [atMs]: some run
+ * of transcript words (the quote's length plus a quarter, for dropped or added small words) holds at least
+ * QUOTE_MIN_SHARE of the quote's words, counting repeats. Order isn't checked; a paraphrase of a few changed
+ * words still passes, a made-up sentence doesn't.
+ */
+export function quoteFound(segments: Segment[], atMs: number, text: string): boolean {
+  const q = quoteWords(text);
+  if (!q.length) return false;
+  const from = atMs - QUOTE_WINDOW_MS;
+  const to = atMs + QUOTE_WINDOW_MS;
+  const words: string[] = [];
+  for (const seg of segments) {
+    const end = Math.max(seg.e || 0, seg.s);
+    if (end >= from && seg.s <= to) words.push(...quoteWords(seg.t ?? ""));
+  }
+  if (!words.length) return false;
+  const need = q.length <= 3 ? q.length : Math.ceil(q.length * QUOTE_MIN_SHARE);
+  const want = new Map<string, number>();
+  for (const w of q) want.set(w, (want.get(w) ?? 0) + 1);
+  const len = Math.min(words.length, q.length + Math.ceil(q.length / 4));
+  // Sliding window over the transcript words: have = how many of the quote's words (with repeats) it holds.
+  const got = new Map<string, number>();
+  let have = 0;
+  const add = (w: string, d: 1 | -1) => {
+    const cap = want.get(w);
+    if (cap == null) return;
+    const before = got.get(w) ?? 0;
+    const after = before + d;
+    got.set(w, after);
+    have += Math.min(after, cap) - Math.min(before, cap);
+  };
+  for (let i = 0; i < words.length; i++) {
+    add(words[i], 1);
+    if (i >= len) add(words[i - len], -1);
+    if (have >= need) return true;
+  }
+  return false;
 }
 
 const PROMPTS: Record<Kind, string> = {
@@ -435,10 +499,13 @@ Deno.serve(async (req: Request) => {
     if (g.error) return g.error;
     const o = await answerOf(g.res, g.model);
     if (!o) return json({ error: "Gemini's answer wasn't readable. Try again." }, 502);
+    const segments = t.segments;
     // deno-lint-ignore no-explicit-any
     const quotes = (Array.isArray(o?.quotes) ? o.quotes : []).map((q: any) => ({ at: parseClock(q?.at), text: String(q?.text ?? "").trim().slice(0, 400) }))
-      .filter((q: { at: number | null; text: string }) => q.at != null && q.at <= lastMs + 60_000 && q.text);
-    console.log(`Gemini ${g.model}: ask for ${episodeId} OK`);
+      .filter((q: { at: number | null; text: string }) => q.at != null && q.at <= lastMs + 60_000 && q.text)
+      // Row 27 (A12): found = the words are in the transcript near the stated time (apps tick it or grey it out).
+      .map((q: { at: number; text: string }) => ({ ...q, found: quoteFound(segments, q.at, q.text) }));
+    console.log(`Gemini ${g.model}: ask for ${episodeId} OK (${quotes.filter((q: { found: boolean }) => q.found).length}/${quotes.length} quotes found)`);
     return json({ kind, data: { answer: String(o?.answer ?? "").trim(), quotes }, model: g.model });
   }
 

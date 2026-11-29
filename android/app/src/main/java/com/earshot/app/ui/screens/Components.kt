@@ -3,6 +3,11 @@
 package com.earshot.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.filled.VerticalAlignBottom
 import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.foundation.clickable
@@ -26,6 +31,7 @@ import androidx.compose.material.icons.automirrored.outlined.Subject
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.PlaylistRemove
 import androidx.compose.material.icons.filled.CheckCircle
@@ -116,10 +122,13 @@ private fun episodeMeta(item: EpisodeWithPodcast, showPodcast: Boolean): String 
         else -> formatDuration(e.durationMs)
     }
     return listOfNotNull(
+        "\u2605".takeIf { e.starred }, // row 36 (D10): starred
         item.podcastTitle.takeIf { showPodcast },
         com.earshot.app.data.feed.episodeBadge(e.season, e.episodeNo),
         formatDate(e.pubDate).takeIf { it.isNotEmpty() },
         timeText.takeIf { it.isNotEmpty() },
+        // Row 28 (A19): the show replaced the audio and it was downloaded again.
+        "Updated audio".takeIf { com.earshot.app.data.feed.AudioReplaced.showLabel(e.audioUpdatedAt, System.currentTimeMillis()) },
     ).joinToString(" • ")
 }
 
@@ -138,6 +147,9 @@ fun EpisodeRow(
     snippet: String? = null,
     /** Opens the episode's podcast (tapping its artwork or name); null where the row is already on that page. */
     onOpenPodcast: (() -> Unit)? = null,
+    /** Row 36: small labels ("Part 2 of 3", "Rerun") and a quiet "why it's here" line. */
+    chips: List<String> = emptyList(),
+    why: String? = null,
 ) {
     val e = item.episode
     Row(
@@ -185,6 +197,20 @@ fun EpisodeRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (chips.isNotEmpty()) {
+                Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    chips.forEach { SmallChip(it) }
+                }
+            }
+            if (why != null) {
+                Text(
+                    why,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (snippet != null) {
                 Text(
                     snippet,
@@ -214,6 +240,32 @@ fun EpisodeRow(
         }
     }
 }
+
+/** Row 36: a small outlined label on an episode row ("Part 2 of 3", "Rerun"). */
+@Composable
+fun SmallChip(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.primary,
+        maxLines = 1,
+        modifier = Modifier
+            .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp))
+            .padding(horizontal = 4.dp, vertical = 0.dp),
+    )
+}
+
+/**
+ * Row 36 (D8): the episode sheet opened from New Episodes: "3 of 12" with arrows, and, when [advance]
+ * is set, Queue and Archive move on to the next episode instead of closing.
+ */
+class SheetStepper(
+    val index: Int,
+    val total: Int,
+    val onPrev: (() -> Unit)?,
+    val onNext: (() -> Unit)?,
+    val advance: (() -> Unit)?,
+)
 
 @Composable
 private fun DownloadButton(item: EpisodeWithPodcast, onDownload: () -> Unit) {
@@ -265,20 +317,51 @@ fun EpisodeSheet(
     onMoveToBottom: (() -> Unit)? = null,
     /** Phase 16: a tapped timestamp in the show notes ("12:34", "1:02:03") plays from there. */
     onTimestamp: ((Long) -> Unit)? = null,
+    /** Row 33b: Send to a friend (or make a link). */
+    onSend: (() -> Unit)? = null,
+    /** Row 33b: follow one of the episode's people (podcast:person). */
+    onFollowPerson: ((String) -> Unit)? = null,
+    /** Row 36 (D10): star or unstar. */
+    onToggleStar: (() -> Unit)? = null,
+    /** Row 36 (D11, D12): part and rerun details for this episode. */
+    notes: com.earshot.app.ui.EpisodeNotes? = null,
+    onQueueEarlierParts: (() -> Unit)? = null,
+    /** Row 36 (D8). */
+    stepper: SheetStepper? = null,
 ) {
     val e = item.episode
+    // After Queue / Archive: the next episode (D8), else close.
+    val afterTriage: () -> Unit = stepper?.advance ?: onDismiss
     val linkColor = MaterialTheme.colorScheme.primary
-    val notes = remember(e.description, onTimestamp != null) {
+    val showNotes = remember(e.description, onTimestamp != null) {
         val html = AnnotatedString.fromHtml(e.description)
         if (onTimestamp == null) html else com.earshot.app.ui.linkTimestamps(html, e.durationMs, linkColor) { ms -> onDismiss(); onTimestamp(ms) }
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))) {
+        // A new episode (D8 moved on) starts at the top.
+        val scroll = remember(e.id) { androidx.compose.foundation.ScrollState(0) }
         Column(
             Modifier
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp),
         ) {
+            if (stepper != null) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${stepper.index + 1} of ${stepper.total}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { stepper.onPrev?.invoke() }, enabled = stepper.onPrev != null) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous episode")
+                    }
+                    IconButton(onClick = { stepper.onNext?.invoke() }, enabled = stepper.onNext != null) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next episode")
+                    }
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val open = onOpenPodcast?.let { { onDismiss(); it() } }
                 Artwork(
@@ -297,6 +380,15 @@ fun EpisodeSheet(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    // Row 36: "Part 2 of 3", "Rerun · You played the original on Mar 3".
+                    if (notes != null && notes.chips.isNotEmpty()) {
+                        Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            notes.chips.forEach { SmallChip(it) }
+                            notes.rerunNote?.let {
+                                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
                     // podcast:person on the episode (guests and hosts), phase 10.
                     val people = remember(e.personsJson) { com.earshot.app.data.feed.Persons.parse(e.personsJson) }
                     if (people.isNotEmpty()) {
@@ -305,6 +397,19 @@ fun EpisodeSheet(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                    // Row 33b: follow a host or guest; their new episodes on other shows reach Friends and alerts.
+                    if (onFollowPerson != null && people.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            people.map { it.name }.distinct().take(4).forEach { name ->
+                                Text(
+                                    "Follow $name",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.clickable(onClickLabel = "Follow $name") { onFollowPerson(name) }.padding(vertical = 4.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -333,6 +438,28 @@ fun EpisodeSheet(
                     Spacer(Modifier.width(4.dp))
                     Text(if (e.played) "Unplayed" else "Played")
                 }
+                if (onSend != null) {
+                    OutlinedButton(onClick = onSend) {
+                        Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Send to a friend")
+                    }
+                }
+                if (onToggleStar != null) {
+                    OutlinedButton(onClick = onToggleStar) {
+                        Icon(if (e.starred) Icons.Filled.Star else Icons.Outlined.StarOutline, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (e.starred) "Starred" else "Star")
+                    }
+                }
+            }
+            if (onQueueEarlierParts != null && notes?.partButton != null) {
+                Spacer(Modifier.height(4.dp))
+                OutlinedButton(onClick = { onQueueEarlierParts(); afterTriage() }) {
+                    Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(notes.partButton)
+                }
             }
             Spacer(Modifier.height(4.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -349,7 +476,7 @@ fun EpisodeSheet(
                         Text("Move to bottom")
                     }
                 } else {
-                    OutlinedButton(onClick = { onQueueNext(); onDismiss() }) {
+                    OutlinedButton(onClick = { onQueueNext(); afterTriage() }) {
                         Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Play next")
@@ -362,14 +489,14 @@ fun EpisodeSheet(
                         Text("Remove from queue")
                     }
                 } else {
-                    OutlinedButton(onClick = { onQueueLast(); onDismiss() }) {
+                    OutlinedButton(onClick = { onQueueLast(); afterTriage() }) {
                         Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Play last")
                     }
                 }
                 if (e.inInbox) {
-                    OutlinedButton(onClick = { onArchive(); onDismiss() }) {
+                    OutlinedButton(onClick = { onArchive(); afterTriage() }) {
                         Icon(Icons.Filled.Archive, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Archive")
@@ -422,7 +549,7 @@ fun EpisodeSheet(
             Spacer(Modifier.height(12.dp))
             HorizontalDivider()
             Spacer(Modifier.height(12.dp))
-            Text(notes, style = MaterialTheme.typography.bodyMedium)
+            Text(showNotes, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

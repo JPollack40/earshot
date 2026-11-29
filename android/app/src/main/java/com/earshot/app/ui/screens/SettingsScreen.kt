@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
@@ -45,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import com.earshot.app.data.Settings
 import com.earshot.app.data.StorageCap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.earshot.app.playback.SmartSpeedStrength
 import com.earshot.app.playback.skipLengthName
 import com.earshot.app.ui.AppViewModel
 import com.earshot.app.ui.formatSaved
@@ -55,7 +57,11 @@ fun SettingsScreen(vm: AppViewModel) {
     // Phase 22: Settings search (shows only the groups that match).
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
-    val shown = remember(query) { com.earshot.app.ui.SettingsSearch.groups(query) }
+    // Row 32: a setting found by the one search field opens Settings showing only its group.
+    var focusGroup by remember { mutableStateOf(vm.settingsFocus.also { vm.settingsFocus = null }) }
+    val shown = remember(query, focusGroup) {
+        focusGroup?.takeIf { query.isBlank() }?.let { setOf(it) } ?: com.earshot.app.ui.SettingsSearch.groups(query)
+    }
     val show = { group: String -> group in shown }
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -96,6 +102,20 @@ fun SettingsScreen(vm: AppViewModel) {
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
             val divider = @Composable { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp) }
+            focusGroup?.takeIf { query.isBlank() }?.let { group ->
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Showing $group only",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    androidx.compose.material3.TextButton(onClick = { focusGroup = null }) { Text("Show all settings") }
+                }
+            }
             if (shown.isEmpty()) {
                 Text(
                     "No settings match \"$query\".",
@@ -106,6 +126,7 @@ fun SettingsScreen(vm: AppViewModel) {
             }
             if (show("Sync")) {
                 AccountSection(vm)
+                AccountTools(vm, divider) // row 30: exports, change password, delete my account
                 divider()
             }
 
@@ -156,6 +177,25 @@ fun SettingsScreen(vm: AppViewModel) {
                     { if (it == Settings.SWIPE_MARK_PLAYED) "Mark played" else "Archive" },
                 ) { vm.setInboxSwipes(swipes.first, it) }
                 divider()
+                // Row 36 (D8, D13)
+                val advance by vm.autoAdvance.collectAsStateWithLifecycle()
+                SettingRow(
+                    title = "New Episodes: move on after Queue or Archive",
+                    subtitle = "In an episode's details opened from New Episodes, Queue or Archive opens the next one (\"3 of 12\").",
+                    onClick = { vm.setAutoAdvance(!advance) },
+                ) {
+                    Switch(checked = advance, onCheckedChange = vm::setAutoAdvance)
+                }
+                divider()
+                val why by vm.whyHereOn.collectAsStateWithLifecycle()
+                SettingRow(
+                    title = "New Episodes: why it's here",
+                    subtitle = "A quiet line under a new episode when the history is clear, such as \"You finished 9 of the last 10 from this show\".",
+                    onClick = { vm.setWhyHere(!why) },
+                ) {
+                    Switch(checked = why, onCheckedChange = vm::setWhyHere)
+                }
+                divider()
             }
 
             if (show("Playback")) {
@@ -178,6 +218,12 @@ fun SettingsScreen(vm: AppViewModel) {
                 ) {
                     Switch(checked = d.smartSpeed, onCheckedChange = { b -> vm.updatePlaybackDefaults { it.copy(smartSpeed = b) } })
                 }
+                divider()
+                // Row 28 (B11)
+                ChoiceRow(
+                    "Smart Speed strength", d.smartSpeedStrength.blurb + ". At 1.5x and faster, more of each pause is kept.",
+                    d.smartSpeedStrength, SmartSpeedStrength.entries, { it.label },
+                ) { v -> vm.updatePlaybackDefaults { it.copy(smartSpeedStrength = v) } }
                 divider()
                 SettingRow(
                     title = "Voice Boost",
@@ -217,6 +263,17 @@ fun SettingsScreen(vm: AppViewModel) {
                     Switch(checked = rewind, onCheckedChange = vm::updateResumeRewind)
                 }
                 divider()
+                // Row 26 (A9): earbuds and Bluetooth cars can start a closed Earshot.
+                val buttonCtx = androidx.compose.ui.platform.LocalContext.current
+                var buttonStart by remember { mutableStateOf(com.earshot.app.playback.MediaButtonStart.enabled(buttonCtx)) }
+                SettingRow(
+                    title = "Let a car or headset start Earshot when it is closed",
+                    subtitle = "Pressing play on earbuds or in a Bluetooth car resumes the top of your queue where you left off. Never starts with an empty queue.",
+                    onClick = { buttonStart = !buttonStart; com.earshot.app.playback.MediaButtonStart.setEnabled(buttonCtx, buttonStart) },
+                ) {
+                    Switch(checked = buttonStart, onCheckedChange = { buttonStart = it; com.earshot.app.playback.MediaButtonStart.setEnabled(buttonCtx, it) })
+                }
+                divider()
                 // Phase 24 (lab)
                 val labCtx = androidx.compose.ui.platform.LocalContext.current
                 val labVersion by com.earshot.app.playback.SpeakerLab.version.collectAsStateWithLifecycle()
@@ -227,6 +284,24 @@ fun SettingsScreen(vm: AppViewModel) {
                     onClick = { com.earshot.app.playback.SpeakerLab.setEnabled(labCtx, !labOn) },
                 ) {
                     Switch(checked = labOn, onCheckedChange = { com.earshot.app.playback.SpeakerLab.setEnabled(labCtx, it) })
+                }
+                divider()
+                // Row 35 (B4): synced with the web player; a podcast can have its own (this phone only).
+                ChoiceRow(
+                    "Counts as finished",
+                    "Leaving an episode with this little left marks it played, so closing credits and outro ads " +
+                        "don't stay in Continue listening. Phone, car and web.",
+                    d.finishThresholdMs, com.earshot.app.data.FinishRule.CHOICES_MS, com.earshot.app.data.FinishRule::label,
+                ) { ms -> vm.updateFinishThreshold(ms) }
+                divider()
+                // Row 35 (B5)
+                val guard by vm.mutedGuard.collectAsStateWithLifecycle()
+                SettingRow(
+                    title = "Pause when the volume is at zero",
+                    subtitle = "After 10 s of playing with the media volume at zero, pause and go back to where the sound stopped, and say why. Not in the car.",
+                    onClick = { vm.updateMutedGuard(!guard) },
+                ) {
+                    Switch(checked = guard, onCheckedChange = vm::updateMutedGuard)
                 }
                 divider()
                 SleepScheduleSetting(vm.sleepSchedule, vm::updateSleepSchedule)
@@ -262,6 +337,15 @@ fun SettingsScreen(vm: AppViewModel) {
             if (show("Automation")) {
                 val tidy by vm.tidyDefaults.collectAsStateWithLifecycle()
                 TidySettings(tidy, vm::updateTidyDefaults)
+                divider()
+                // Row 35 (D1)
+                SettingRow(
+                    title = "Activity",
+                    subtitle = "Everything Earshot did without a tap (rules, tidy-up, downloads, sync), with Undo for 30 days.",
+                    onClick = { vm.navigate(com.earshot.app.ui.Screen.Activity) },
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                }
                 divider()
             }
 
@@ -338,8 +422,16 @@ fun SettingsScreen(vm: AppViewModel) {
                 divider()
             }
 
+            if (show("Notes folder")) {
+                NotesFolderSettings(divider) // row 38 (H6)
+            }
+
             if (show("Car, backup and updates")) {
                 ShareSettings(vm, divider)
+            }
+
+            if (show("Labs")) {
+                LabsSettings(vm, divider) // row 39: owner only
             }
 
             if (show("About")) {
@@ -361,6 +453,19 @@ fun SettingsScreen(vm: AppViewModel) {
                     modifier = Modifier.padding(horizontal = 8.dp),
                 ) { Text("Report a problem") }
                 if (reporting) ReportProblemDialog(vm, onDismiss = { reporting = false })
+                // Row 30 (I1): the privacy page, on the web player (opens without signing in).
+                val context = androidx.compose.ui.platform.LocalContext.current
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(android.content.Intent.ACTION_VIEW, PRIVACY_URL.toUri())
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    },
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                ) { Text("What Earshot stores about you") }
             }
         }
     }

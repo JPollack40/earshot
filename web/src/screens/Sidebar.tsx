@@ -8,6 +8,9 @@ import { Art, type Nav } from "./common";
 import { Icon } from "./Icons";
 import { useIsOwner } from "./Owner";
 import type { Tab } from "./Library";
+import * as social from "../social";
+import { GlobalSearchField } from "./GlobalSearch";
+import { OPEN_APPEARANCE } from "../globalSearch";
 
 export const TABS: { tab: Tab; label: string; short: string; icon: string }[] = [
   { tab: "queue", label: "Queue", short: "Queue", icon: "queue" },
@@ -21,7 +24,8 @@ export function signOut() {
   void store
     .flush()
     .then(() => supabase.auth.signOut())
-    .then(store.resetStore);
+    .then(store.resetStore)
+    .then(social.resetSocial);
 }
 
 /** New-episode count per podcast (episodes still in New Episodes). */
@@ -46,11 +50,16 @@ export function Sidebar({ tab, nav, activeFeed, page }: { tab: Tab | null; nav: 
   const counts = newCounts(s);
   const bookmarkCount = notes.bookmarks(notes.useNotes()).length;
   const owner = useIsOwner(); // phase 21
+  const soc = social.useSocial(); // row 33b
   return (
     <aside className="sidebar">
       <div className="brand">
         <i aria-hidden="true" />
         Earshot
+      </div>
+      {/* Row 32: the one search field. */}
+      <div className="side-search">
+        <GlobalSearchField nav={nav} onPage={page === "find"} />
       </div>
       <nav className="side-nav" aria-label="Library">
         {TABS.map((t) => (
@@ -80,9 +89,18 @@ export function Sidebar({ tab, nav, activeFeed, page }: { tab: Tab | null; nav: 
           <span>Bookmarks</span>
           <span className="count">{bookmarkCount || ""}</span>
         </button>
+        <button className={`nav-item ${page === "history" ? "on" : ""}`} aria-current={page === "history" ? "page" : undefined} onClick={() => nav.open({ name: "history" })}>
+          <Icon name="history" />
+          <span>Recently played</span>
+        </button>
         <button className={`nav-item ${page === "stats" || page === "statsReview" ? "on" : ""}`} aria-current={page === "stats" ? "page" : undefined} onClick={() => nav.open({ name: "stats" })}>
           <Icon name="stats" />
           <span>Stats</span>
+        </button>
+        <button className={`nav-item ${page === "forYou" ? "on" : ""}`} aria-current={page === "forYou" ? "page" : undefined} onClick={() => nav.open({ name: "forYou" })}>
+          <Icon name="friends" />
+          <span>Friends and alerts</span>
+          <span className="count">{social.newCount(soc) || ""}</span>
         </button>
         {owner && (
           <button className={`nav-item ${page === "owner" ? "on" : ""}`} aria-current={page === "owner" ? "page" : undefined} onClick={() => nav.open({ name: "owner" })}>
@@ -124,6 +142,10 @@ export function Sidebar({ tab, nav, activeFeed, page }: { tab: Tab | null; nav: 
         <a className="side-small" href={ANDROID_APP_URL} target="_blank" rel="noreferrer" title="Download the Android app (latest release on GitHub)">
           ⬇ Get the Android app
         </a>
+        <button className="side-small" title="Password, export, privacy, delete account" onClick={() => nav.open({ name: "account" })}>
+          <Icon name="account" size={16} />
+          Account
+        </button>
         <button className="side-small" title="Sign out" onClick={signOut}>
           <Icon name="signOut" size={16} />
           Sign out
@@ -174,6 +196,17 @@ export function AppearanceMenu() {
       document.removeEventListener("keydown", close);
     };
   }, [open]);
+  // Row 32: a "Theme" result in the one search field opens this menu (the first one that's on screen).
+  useEffect(() => {
+    const onOpen = (ev: Event) => {
+      const d = (ev as CustomEvent<{ handled: boolean }>).detail;
+      if (!d || d.handled || !ref.current || ref.current.offsetParent === null) return;
+      d.handled = true;
+      setOpen(true);
+    };
+    window.addEventListener(OPEN_APPEARANCE, onOpen);
+    return () => window.removeEventListener(OPEN_APPEARANCE, onOpen);
+  }, []);
   const glow = a.theme === "glow";
   return (
     <div className="appearance" ref={ref}>
