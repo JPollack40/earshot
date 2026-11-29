@@ -14,3 +14,4 @@ When a rule changes, change it in both places and add a case here.
 | `keywords.json` | `Automation.normalize` / `words` | `playlists.ts normalize` / `words` |
 | `markRange.json` | `MarkRange.pick` | `markRange.ts pickRange` |
 | `playlists.json` | `SmartPlaylists.select` | `playlists.ts select` |
+| `globalSearch.json` | `GlobalSearch.rank` / `ranked` / `shown` / `addRecent` / `directoryEpisodes` | `globalSearch.ts` (same names) |

@@ -1,0 +1,71 @@
+{
+  "_about": "Row 32 (D3/D4): the one search field's rules. Phone: GlobalSearch (data/GlobalSearch.kt). Web: globalSearch.ts. Ranks: 100 exact title, 80 title starts with the query, 60 every word starts a title word, 40 every word somewhere in the title, 30 some words in the title and the rest elsewhere, 20 only in the other text, 0 no match.",
+  "rank": [
+    { "title": "Hard Fork", "other": "Kevin Roose and Casey Newton", "query": "hard fork", "rank": 100 },
+    { "title": "Hard Fork", "other": "", "query": "  HARD   fork ", "rank": 100 },
+    { "title": "The Ezra Klein Show", "other": "New York Times Opinion", "query": "the ezra", "rank": 80 },
+    { "title": "The Ezra Klein Show", "other": "New York Times Opinion", "query": "ezra", "rank": 60 },
+    { "title": "The Ezra Klein Show", "other": "New York Times Opinion", "query": "klein ezra", "rank": 60 },
+    { "title": "The Ezra Klein Show", "other": "", "query": "zra", "rank": 40 },
+    { "title": "The Ezra Klein Show", "other": "New York Times Opinion", "query": "ezra opinion", "rank": 30 },
+    { "title": "The Daily", "other": "Michael Barbaro and Sabrina Tavernise", "query": "barbaro", "rank": 20 },
+    { "title": "The Daily", "other": "Michael Barbaro", "query": "barbaro radiolab", "rank": 0 },
+    { "title": "Octomom: the whole story", "other": "", "query": "octomom", "rank": 80 },
+    { "title": "Where’s the octomom now?", "other": "", "query": "where's the", "rank": 80 },
+    { "title": "Radiolab", "other": "", "query": "\"radio lab\"", "rank": 0 },
+    { "title": "99% Invisible", "other": "Roman Mars", "query": "\"roman mars\"", "rank": 20 },
+    { "title": "99% Invisible", "other": "", "query": "99%", "rank": 80 },
+    { "title": "Anything", "other": "anything", "query": "   ", "rank": 0 }
+  ],
+  "ranked": [
+    {
+      "query": "ezra",
+      "items": [
+        { "id": "a", "title": "Daily Show", "other": "with Ezra" },
+        { "id": "b", "title": "The Ezra Klein Show", "other": "" },
+        { "id": "c", "title": "Hard Fork", "other": "" },
+        { "id": "d", "title": "Ezra", "other": "" },
+        { "id": "e", "title": "Ezra Klein interviews", "other": "" }
+      ],
+      "out": ["d", "e", "b", "a"]
+    },
+    {
+      "query": "speed",
+      "items": [
+        { "id": "smart", "title": "Smart Speed", "other": "silence" },
+        { "id": "speed", "title": "Speed", "other": "playback" },
+        { "id": "saved", "title": "Time saved", "other": "smart speed" },
+        { "id": "per", "title": "Remember settings per output", "other": "speed earbuds car" }
+      ],
+      "out": ["speed", "smart", "saved", "per"]
+    }
+  ],
+  "sections": [
+    { "count": 0, "expanded": false, "shown": 0, "label": null },
+    { "count": 3, "expanded": false, "shown": 3, "label": null },
+    { "count": 4, "expanded": false, "shown": 3, "label": "Show all 4" },
+    { "count": 27, "expanded": false, "shown": 3, "label": "Show all 27" },
+    { "count": 27, "expanded": true, "shown": 27, "label": null }
+  ],
+  "recent": [
+    { "before": [], "add": "ezra", "after": ["ezra"] },
+    { "before": ["ezra"], "add": "   ", "after": ["ezra"] },
+    { "before": ["octomom", "ezra"], "add": " Ezra  klein ", "after": ["Ezra klein", "octomom", "ezra"] },
+    { "before": ["octomom", "Ezra"], "add": "ezra", "after": ["ezra", "octomom"] },
+    { "before": ["1", "2", "3", "4", "5", "6", "7", "8"], "add": "9", "after": ["9", "1", "2", "3", "4", "5", "6", "7"] },
+    { "before": ["1", "2", "3", "4", "5", "6", "7", "8"], "add": "5", "after": ["5", "1", "2", "3", "4", "6", "7", "8"] }
+  ],
+  "directoryEpisodes": [
+    {
+      "followed": ["https://feeds.simplecast.com/54nAGcIl", "http://www.feeds.example.com/daily/"],
+      "results": [
+        { "feedUrl": "https://feeds.simplecast.com/54nAGcIl", "key": "g1" },
+        { "feedUrl": "https://other.example.org/feed.xml", "key": "g2" },
+        { "feedUrl": "https://feeds.example.com/daily", "key": "g3" },
+        { "feedUrl": "https://other.example.org/feed.xml", "key": "g2" },
+        { "feedUrl": "https://Other.example.org/feed.xml/", "key": "g4" }
+      ],
+      "keep": ["g2", "g4"]
+    }
+  ]
+}
