@@ -14,6 +14,7 @@ import com.earshot.app.data.db.Playlist
 import com.earshot.app.data.db.Podcast
 import com.earshot.app.data.TidyDefaults
 import com.earshot.app.playback.PlaybackService
+import com.earshot.app.playback.SmartSpeedStrength
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -344,6 +345,7 @@ class SyncEngine(private val app: EarshotApp) {
             .put("voiceBoost", d.voiceBoost)
             .put("skipBackMs", d.skipBackMs)
             .put("skipForwardMs", d.skipForwardMs)
+            .put("smartSpeedStrength", d.smartSpeedStrength.key) // row 28; the web keeps keys it does not use
             .put("inboxDays", t.inboxDays)
             .put("inboxKeep", t.inboxKeep)
             .put("adSkip", Settings.adSkip(app).value)
@@ -658,6 +660,7 @@ class SyncEngine(private val app: EarshotApp) {
                 voiceBoost = p.optBoolean("voiceBoost", cur.voiceBoost),
                 skipBackMs = p.optLong("skipBackMs", cur.skipBackMs),
                 skipForwardMs = p.optLong("skipForwardMs", cur.skipForwardMs),
+                smartSpeedStrength = if (p.has("smartSpeedStrength")) SmartSpeedStrength.of(p.optString("smartSpeedStrength")) else cur.smartSpeedStrength,
             ),
             changedAt,
         )

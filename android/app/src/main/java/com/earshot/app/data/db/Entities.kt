@@ -64,6 +64,11 @@ data class Podcast(
     @ColumnInfo(defaultValue = "0") val serial: Boolean = false,
     /** Phase 20 (v12), this phone only: when one of its episodes finishes, the next one in order joins the queue. */
     @ColumnInfo(defaultValue = "0") val drip: Boolean = false,
+    /** Row 28 (v13, B11), this phone only: Smart Speed strength ("gentle", "normal", "strong"); null = app default. */
+    val smartSpeedStrength: String? = null,
+    /** Row 28 (v13, K2): the feed's ETag and Last-Modified from the last full fetch, sent back to ask "anything new?". */
+    val feedEtag: String? = null,
+    val feedLastModified: String? = null,
 )
 
 @Entity(
@@ -124,6 +129,10 @@ data class Episode(
     @ColumnInfo(defaultValue = "0") val feedDurationMs: Long = 0,
     /** Chapters unticked to be skipped: JSON array of their start times in ms (synced). Null = none. */
     val skippedChapters: String? = null,
+    /** Row 28 (v13, A19/A6): the enclosure's stated size in bytes (0 = not given). */
+    @ColumnInfo(defaultValue = "0") val enclosureBytes: Long = 0,
+    /** Row 28 (v13, A19): when the show replaced this downloaded episode's audio and it was fetched again (ms; 0 = never). */
+    @ColumnInfo(defaultValue = "0") val audioUpdatedAt: Long = 0,
 )
 
 object DownloadState {
@@ -142,6 +151,15 @@ data class EpisodeWithPodcast(
 ) {
     val artworkUrl: String? get() = episode.imageUrl ?: podcastImageUrl
 }
+
+/** Row 28 (A19): an episode's audio address, stated size and download, as a refresh compares them. */
+data class EpisodeAudio(
+    val id: String,
+    val audioUrl: String,
+    val enclosureBytes: Long,
+    val downloadState: Int,
+    val localPath: String?,
+)
 
 data class PodcastWithCount(
     @Embedded val podcast: Podcast,
@@ -165,6 +183,11 @@ data class Transcript(
     val plain: String,
     @ColumnInfo(defaultValue = "0") val dirty: Boolean = false,
     @ColumnInfo(defaultValue = "0") val changedAt: Long = 0,
+    /**
+     * Row 28 (v13, A18), this phone only: the length of the audio the transcript was made from (Deepgram
+     * reports it), so a different copy (other inserted ads) can be noticed. 0 = unknown.
+     */
+    @ColumnInfo(defaultValue = "0") val audioDurationMs: Long = 0,
 )
 
 /**

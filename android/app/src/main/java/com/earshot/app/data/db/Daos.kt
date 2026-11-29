@@ -105,6 +105,18 @@ interface PodcastDao {
         skipForwardMs: Long?,
     )
 
+    /** Row 28 (K2): the feed's validators from its last full fetch (this phone only). */
+    @Query("UPDATE podcasts SET feedEtag = :etag, feedLastModified = :lastModified WHERE id = :id")
+    suspend fun setFeedValidators(id: Long, etag: String?, lastModified: String?)
+
+    /** Row 28 (K2): a refresh that found the feed unchanged (304) still counts as a refresh. */
+    @Query("UPDATE podcasts SET lastRefreshedAt = :at WHERE id = :id")
+    suspend fun setRefreshedAt(id: Long, at: Long)
+
+    /** Row 28 (B11): this phone only, so not marked dirty. */
+    @Query("UPDATE podcasts SET smartSpeedStrength = :strength WHERE id = :id")
+    suspend fun setSmartSpeedStrength(id: Long, strength: String?)
+
     @Query("DELETE FROM podcasts WHERE id = :id")
     suspend fun delete(id: Long)
 
@@ -317,6 +329,14 @@ interface EpisodeDao {
     @Query("SELECT id FROM episodes WHERE podcastId = :podcastId")
     suspend fun idsForPodcast(podcastId: Long): List<String>
 
+    /** Row 28 (A19): what a refresh compares to notice replaced audio. */
+    @Query("SELECT id, audioUrl, enclosureBytes, downloadState, localPath FROM episodes WHERE podcastId = :podcastId")
+    suspend fun audioForPodcast(podcastId: Long): List<EpisodeAudio>
+
+    /** Row 28 (A19): this phone only. */
+    @Query("UPDATE episodes SET audioUpdatedAt = :at WHERE id = :id")
+    suspend fun setAudioUpdatedAt(id: String, at: Long)
+
     @Query("SELECT * FROM episodes WHERE podcastId = :podcastId AND downloadState != 0")
     suspend fun downloadsForPodcast(podcastId: Long): List<Episode>
 
@@ -328,7 +348,8 @@ interface EpisodeDao {
         "UPDATE episodes SET title = :title, description = :description, pubDate = :pubDate, " +
             "audioUrl = :audioUrl, mimeType = :mimeType, durationMs = CASE WHEN :durationMs > 0 THEN :durationMs ELSE durationMs END, " +
             "imageUrl = :imageUrl, chaptersUrl = :chaptersUrl, transcriptUrl = :transcriptUrl, transcriptType = :transcriptType, " +
-            "season = :season, episodeNo = :episodeNo, personsJson = :personsJson, feedDurationMs = :durationMs " +
+            "season = :season, episodeNo = :episodeNo, personsJson = :personsJson, feedDurationMs = :durationMs, " +
+            "enclosureBytes = CASE WHEN :enclosureBytes > 0 THEN :enclosureBytes ELSE enclosureBytes END " +
             "WHERE id = :id",
     )
     suspend fun updateMeta(
@@ -346,6 +367,7 @@ interface EpisodeDao {
         season: Int?,
         episodeNo: Double?,
         personsJson: String?,
+        enclosureBytes: Long,
     )
 
     @Query("UPDATE episodes SET skippedChapters = :skipped, $TOUCH WHERE id = :id")

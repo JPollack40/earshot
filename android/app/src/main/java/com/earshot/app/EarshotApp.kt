@@ -18,6 +18,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class EarshotApp : Application() {
@@ -51,7 +53,8 @@ class EarshotApp : Application() {
         // (last good copy) before anything reads them.
         com.earshot.app.data.CrashReports.install(this)
         com.earshot.app.data.RemoteConfig.load(this)
-        db = AppDatabase.build(this)
+        // Row 25 (A1): keeps a copy before an upgrade, and finishes (or undoes) a restore.
+        db = com.earshot.app.data.LibrarySafety.open(this)
         repository = Repository(this, db)
         // Generated chapters (phase 11) are used when the feed and the audio file have none.
         chapters.fallback = { ep -> ai.chapters(ep.id) }
@@ -68,6 +71,13 @@ class EarshotApp : Application() {
         transcripts.fetchMissingInBackground("app start")
         checkSerialShowsOnce()
         com.earshot.app.push.Push.init(this)
+        // Row 26 (A9): earbuds may start a closed Earshot only when the queue has something to resume.
+        appScope.launch {
+            repository.episodes.observeQueue()
+                .map { it.isNotEmpty() }
+                .distinctUntilChanged()
+                .collect { com.earshot.app.playback.MediaButtonStart.noteQueue(this@EarshotApp, it) }
+        }
         refreshRemoteConfig(force = true)
         appScope.launch {
             try {

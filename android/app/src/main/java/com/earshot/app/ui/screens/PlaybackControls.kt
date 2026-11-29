@@ -58,6 +58,7 @@ import com.earshot.app.data.PlaybackDefaults
 import com.earshot.app.data.PlaybackPrefs
 import com.earshot.app.data.Settings
 import com.earshot.app.data.db.Podcast
+import com.earshot.app.playback.SmartSpeedStrength
 import com.earshot.app.playback.skipLengthName
 import com.earshot.app.playback.skipLengthShort
 import com.earshot.app.ui.FINE_SPEED_MAX
@@ -337,6 +338,14 @@ fun PodcastPlaybackDialog(
                     "Smart Speed", "Shortens silences", podcast.smartSpeed, listOf(null, true, false),
                     label = { it?.let(::onOff) ?: "Default (${onOff(defaults.smartSpeed)})" },
                     onPick = { v -> onChange { it.copy(smartSpeed = v) } },
+                )
+                divider()
+                // Row 28 (B11): this phone only.
+                ChoiceRow(
+                    "Smart Speed strength", "How much of each pause goes",
+                    SmartSpeedStrength.ofOrNull(podcast.smartSpeedStrength), listOf(null) + SmartSpeedStrength.entries,
+                    label = { it?.label ?: "Default (${defaults.smartSpeedStrength.label})" },
+                    onPick = { v -> onChange { it.copy(smartSpeedStrength = v?.key) } },
                 )
                 divider()
                 ChoiceRow(

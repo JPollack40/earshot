@@ -4,6 +4,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
@@ -71,6 +72,19 @@ class SkipLengthPlayer(player: Player) : ForwardingPlayer(player) {
     override fun seekToDefaultPosition(mediaItemIndex: Int) {
         val jump = onJump
         if (jump != null && mediaItemIndex != currentMediaItemIndex) jump(mediaItemIndex) else super.seekToDefaultPosition(mediaItemIndex)
+    }
+
+    /**
+     * Row 26 (A4): turns the player's technical error ("Source error") into one calm sentence with
+     * the next step. The media session reads the error from here for the platform session, so the
+     * lock screen and Android Auto's error screen show this sentence. Returns null to keep the original.
+     */
+    var friendlyError: ((PlaybackException) -> String?)? = null
+
+    override fun getPlayerError(): PlaybackException? {
+        val error = super.getPlayerError() ?: return null
+        val text = friendlyError?.invoke(error) ?: return error
+        return PlaybackException(text, error.cause, error.errorCode)
     }
 
     override fun getSeekBackIncrement(): Long = backMs

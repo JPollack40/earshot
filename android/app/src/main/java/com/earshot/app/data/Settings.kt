@@ -3,6 +3,7 @@ package com.earshot.app.data
 import androidx.core.content.edit
 import android.content.Context
 import com.earshot.app.data.db.Podcast
+import com.earshot.app.playback.SmartSpeedStrength
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,6 +15,8 @@ data class PlaybackDefaults(
     val voiceBoost: Boolean = false,
     val skipBackMs: Long = 15_000,
     val skipForwardMs: Long = 30_000,
+    /** Row 28 (B11): how hard Smart Speed shortens pauses. */
+    val smartSpeedStrength: SmartSpeedStrength = SmartSpeedStrength.DEFAULT,
 )
 
 /** The settings that actually apply to an episode: its podcast's overrides, else the defaults. */
@@ -23,6 +26,7 @@ data class PlaybackPrefs(
     val voiceBoost: Boolean,
     val skipBackMs: Long,
     val skipForwardMs: Long,
+    val smartSpeedStrength: SmartSpeedStrength = SmartSpeedStrength.DEFAULT,
 ) {
     companion object {
         fun resolve(defaults: PlaybackDefaults, podcast: Podcast?) = PlaybackPrefs(
@@ -31,6 +35,7 @@ data class PlaybackPrefs(
             voiceBoost = podcast?.voiceBoost ?: defaults.voiceBoost,
             skipBackMs = podcast?.skipBackMs ?: defaults.skipBackMs,
             skipForwardMs = podcast?.skipForwardMs ?: defaults.skipForwardMs,
+            smartSpeedStrength = SmartSpeedStrength.ofOrNull(podcast?.smartSpeedStrength) ?: defaults.smartSpeedStrength,
         )
     }
 }
@@ -77,6 +82,7 @@ object Settings {
                     voiceBoost = p.getBoolean("voice_boost", false),
                     skipBackMs = p.getLong("skip_back_ms", 15_000),
                     skipForwardMs = p.getLong("skip_forward_ms", 30_000),
+                    smartSpeedStrength = SmartSpeedStrength.of(p.getString("smart_speed_strength", null)),
                 ),
             ).also { playback = it }
         }
@@ -95,6 +101,7 @@ object Settings {
             .putBoolean("voice_boost", d.voiceBoost)
             .putLong("skip_back_ms", d.skipBackMs)
             .putLong("skip_forward_ms", d.skipForwardMs)
+            .putString("smart_speed_strength", d.smartSpeedStrength.key)
             .putLong("playback_changed_at", changedAt)
             .putBoolean("playback_dirty", dirty)
             .apply()
@@ -156,6 +163,18 @@ object Settings {
     private fun adSkipState(context: Context): MutableStateFlow<String> = synchronized(this) {
         adSkipFlow ?: MutableStateFlow(prefs(context).getString("ad_skip", "button") ?: "button").also { adSkipFlow = it }
     }
+
+    // ---- Row 28 (A6): video episodes she chose to download anyway, after seeing the size ----
+
+    fun allowVideoDownload(context: Context, episodeId: String) {
+        val cur = prefs(context).getStringSet("video_downloads_ok", emptySet()).orEmpty()
+        // Kept small: the newest 50 are plenty (an id is only needed while its download runs or retries).
+        val next = (cur.toList().takeLast(49) + episodeId).toSet()
+        prefs(context).edit { putStringSet("video_downloads_ok", next) }
+    }
+
+    fun videoDownloadAllowed(context: Context, episodeId: String): Boolean =
+        prefs(context).getStringSet("video_downloads_ok", emptySet()).orEmpty().contains(episodeId)
 
     fun setAdSkip(context: Context, mode: String) {
         adSkipState(context).value = mode

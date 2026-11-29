@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.earshot.app.data.Settings
 import com.earshot.app.data.StorageCap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.earshot.app.playback.SmartSpeedStrength
 import com.earshot.app.playback.skipLengthName
 import com.earshot.app.ui.AppViewModel
 import com.earshot.app.ui.formatSaved
@@ -179,6 +180,12 @@ fun SettingsScreen(vm: AppViewModel) {
                     Switch(checked = d.smartSpeed, onCheckedChange = { b -> vm.updatePlaybackDefaults { it.copy(smartSpeed = b) } })
                 }
                 divider()
+                // Row 28 (B11)
+                ChoiceRow(
+                    "Smart Speed strength", d.smartSpeedStrength.blurb + ". At 1.5x and faster, more of each pause is kept.",
+                    d.smartSpeedStrength, SmartSpeedStrength.entries, { it.label },
+                ) { v -> vm.updatePlaybackDefaults { it.copy(smartSpeedStrength = v) } }
+                divider()
                 SettingRow(
                     title = "Voice Boost",
                     subtitle = "Evens out loudness and lifts quiet voices.",
@@ -215,6 +222,17 @@ fun SettingsScreen(vm: AppViewModel) {
                     onClick = { vm.updateResumeRewind(!rewind) },
                 ) {
                     Switch(checked = rewind, onCheckedChange = vm::updateResumeRewind)
+                }
+                divider()
+                // Row 26 (A9): earbuds and Bluetooth cars can start a closed Earshot.
+                val buttonCtx = androidx.compose.ui.platform.LocalContext.current
+                var buttonStart by remember { mutableStateOf(com.earshot.app.playback.MediaButtonStart.enabled(buttonCtx)) }
+                SettingRow(
+                    title = "Let a car or headset start Earshot when it is closed",
+                    subtitle = "Pressing play on earbuds or in a Bluetooth car resumes the top of your queue where you left off. Never starts with an empty queue.",
+                    onClick = { buttonStart = !buttonStart; com.earshot.app.playback.MediaButtonStart.setEnabled(buttonCtx, buttonStart) },
+                ) {
+                    Switch(checked = buttonStart, onCheckedChange = { buttonStart = it; com.earshot.app.playback.MediaButtonStart.setEnabled(buttonCtx, it) })
                 }
                 divider()
                 // Phase 24 (lab)
