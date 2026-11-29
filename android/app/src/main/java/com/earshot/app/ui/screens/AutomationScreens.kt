@@ -97,6 +97,11 @@ fun PodcastRulesDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 )
+                // Row 36 (D11): the ready-made rule for reruns (the Rerun label itself never hides anything).
+                androidx.compose.material3.TextButton(
+                    onClick = { exclude = com.earshot.app.data.Triage.withRerunWords(exclude) },
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                ) { Text("Add rerun words (rebroadcast, encore, rerun…)") }
                 ChoiceRow("At least", "Shorter ones are skipped", min, minutes, { it?.let { m -> "$m min" } ?: "Any length" }) { min = it }
                 divider()
                 ChoiceRow("At most", "Longer ones are skipped", max, minutes, { it?.let { m -> "$m min" } ?: "Any length" }) { max = it }

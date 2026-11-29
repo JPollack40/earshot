@@ -34,6 +34,8 @@ fun EpisodeList(
     snippets: Map<String, String> = emptyMap(),
     /** The podcast's whole episode list, for "Mark older/newer played" (podcast pages only). */
     markRange: List<EpisodeWithPodcast>? = null,
+    /** Row 36: part labels and the like, by episode id. */
+    notes: Map<String, com.earshot.app.ui.EpisodeNotes> = emptyMap(),
 ) {
     val now by vm.nowPlaying.collectAsStateWithLifecycle()
     var openId by remember { mutableStateOf<String?>(null) }
@@ -52,12 +54,13 @@ fun EpisodeList(
                 onDownload = { vm.download(item) },
                 snippet = snippets[item.episode.id],
                 onOpenPodcast = if (showPodcast) ({ vm.openPodcastPage(item.episode.podcastId) }) else null,
+                chips = notes[item.episode.id]?.chips.orEmpty(),
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
         }
     }
 
-    EpisodeSheetFor(vm, openId?.let { id -> episodes.firstOrNull { it.episode.id == id } }, markRange) { openId = null }
+    EpisodeSheetFor(vm, openId?.let { id -> episodes.firstOrNull { it.episode.id == id } }, markRange, notes = openId?.let { notes[it] }) { openId = null }
 }
 
 /** The episode detail sheet with every action wired to the view model. Shows nothing when [item] is null. */
@@ -66,6 +69,9 @@ fun EpisodeSheetFor(
     vm: AppViewModel,
     item: EpisodeWithPodcast?,
     markRange: List<EpisodeWithPodcast>? = null,
+    /** Row 36: part / rerun details (D11, D12) and the "3 of 12" stepper (D8). */
+    notes: com.earshot.app.ui.EpisodeNotes? = null,
+    stepper: SheetStepper? = null,
     onDismiss: () -> Unit,
 ) {
     if (item == null) return
@@ -94,7 +100,7 @@ fun EpisodeSheetFor(
         onRemoveFromQueue = { vm.removeFromQueue(item) },
         onMoveToTop = { vm.moveToTop(item) },
         onMoveToBottom = { vm.moveToBottom(item) },
-        onTimestamp = { ms -> vm.playAt(item.episode.id, ms) },
+        onTimestamp = { ms -> vm.playAt(item.episode.id, ms, com.earshot.app.data.history.JumpCause.NOTES) },
         onArchive = { vm.archive(item) },
         hasTranscript = item.episode.id in transcriptIds,
         transcribing = transcribing[item.episode.id].let { it is TranscribeState.Waiting || it is TranscribeState.Running },
@@ -104,6 +110,10 @@ fun EpisodeSheetFor(
         onOpenPodcast = { vm.openPodcastPage(item.episode.podcastId) },
         onMarkOlder = older?.takeIf { it.ids.isNotEmpty() }?.let { { confirm = MarkRange.Direction.OLDER } },
         onMarkNewer = newer?.takeIf { it.ids.isNotEmpty() }?.let { { confirm = MarkRange.Direction.NEWER } },
+        onToggleStar = { vm.setStarred(item, !item.episode.starred) },
+        notes = notes,
+        onQueueEarlierParts = notes?.part?.earlierUnplayed?.takeIf { it.isNotEmpty() }?.let { ids -> { vm.queueEarlierPartsFirst(item, ids) } },
+        stepper = stepper,
         onSend = { sending = true },
         onFollowPerson = { name -> vm.forYou.follow(name) },
     )

@@ -13,6 +13,8 @@ export interface PlaylistFilters {
   podcasts: string[]; // feed urls; empty = every subscribed podcast
   status: PlaylistStatus;
   downloaded: boolean; // phone only
+  /** Row 36 (D10): only starred episodes. */
+  starred: boolean;
   minMinutes: number | null;
   maxMinutes: number | null;
   withinDays: number | null;
@@ -35,6 +37,7 @@ export const DEFAULT_FILTERS: PlaylistFilters = {
   podcasts: [],
   status: "unplayed",
   downloaded: false,
+  starred: false,
   minMinutes: null,
   maxMinutes: null,
   withinDays: null,
@@ -110,6 +113,7 @@ export function select(f: PlaylistFilters, episodes: Iterable<EpisodeRow>, podca
               ? e.played
               : true;
     if (!ok) continue;
+    if (f.starred && !e.starred) continue;
     // Unknown length (0) only passes when there's no length filter.
     if (f.minMinutes && e.duration_ms < f.minMinutes * 60_000) continue;
     if (f.maxMinutes && !(e.duration_ms > 0 && e.duration_ms <= f.maxMinutes * 60_000)) continue;
@@ -139,6 +143,7 @@ export function summary(f: PlaylistFilters, titleOf: (feedUrl: string) => string
   parts.push(f.podcasts.length === 0 ? "All podcasts" : f.podcasts.length === 1 ? (titleOf(f.podcasts[0]) ?? "1 podcast") : `${f.podcasts.length} podcasts`);
   if (f.status !== "any") parts.push(STATUS_LABELS[f.status].replace(/ \(.*\)$/, "").toLowerCase());
   if (f.downloaded) parts.push("downloaded (phone)");
+  if (f.starred) parts.push("starred");
   if (f.minMinutes && f.maxMinutes) parts.push(`${f.minMinutes}–${f.maxMinutes} min`);
   else if (f.minMinutes) parts.push(`over ${f.minMinutes} min`);
   else if (f.maxMinutes) parts.push(`under ${f.maxMinutes} min`);

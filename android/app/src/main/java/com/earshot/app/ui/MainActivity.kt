@@ -53,6 +53,7 @@ import com.earshot.app.ui.screens.PodcastScreen
 import com.earshot.app.ui.screens.PlaylistScreen
 import com.earshot.app.ui.screens.StatsReviewScreen
 import com.earshot.app.ui.screens.StatsScreen
+import com.earshot.app.ui.screens.RecentlyPlayedScreen
 import com.earshot.app.data.Settings
 import com.earshot.app.ui.screens.GlowMiniPlayer
 import com.earshot.app.ui.screens.GlowNavBar
@@ -271,10 +272,12 @@ fun EarshotRoot(vm: AppViewModel) {
                     is Screen.PlaylistDetail -> PlaylistScreen(vm, screen.playlistId)
                     Screen.CarSetup -> com.earshot.app.ui.screens.CarSetupScreen(vm)
                     Screen.Stats -> StatsScreen(vm)
+                    Screen.RecentlyPlayed -> RecentlyPlayedScreen(vm)
                     is Screen.StatsReview -> StatsReviewScreen(vm, screen.kind, screen.from)
                     Screen.BrowseList -> com.earshot.app.ui.screens.BrowseListScreen(vm)
                     Screen.BrowseCategories -> com.earshot.app.ui.screens.BrowseCategoriesScreen(vm)
                     Screen.BrowseSettings -> com.earshot.app.ui.screens.BrowseSettingsScreen(vm)
+                    Screen.Activity -> com.earshot.app.ui.screens.ActivityScreen(vm)
                     Screen.ForYou -> com.earshot.app.ui.screens.ForYouScreen(vm) // row 33b
                 }
             }

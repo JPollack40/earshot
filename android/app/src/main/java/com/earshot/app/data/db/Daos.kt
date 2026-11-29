@@ -21,6 +21,9 @@ private const val TOUCH = "dirty = 1, changedAt = $NOW_MS"
 private const val KEPT = "(queuePosition IS NOT NULL OR (played = 0 AND positionMs > 30000))"
 private const val KEPT_Q = "(q.queuePosition IS NOT NULL OR (q.played = 0 AND q.positionMs > 30000))"
 
+/** Row 36 (D16): pinned shows in her own order ([Podcast.sortOrder]), then by title. */
+private const val PIN_ORDER = "CASE WHEN pinned = 1 THEN sortOrder ELSE 0 END"
+
 private const val EPISODE_JOIN =
     "SELECT e.*, p.title AS podcastTitle, p.imageUrl AS podcastImageUrl, p.adTrim AS podcastAdTrim " +
         "FROM episodes e INNER JOIN podcasts p ON p.id = e.podcastId"
@@ -29,11 +32,11 @@ private const val EPISODE_JOIN =
 interface PodcastDao {
     @Query(
         "SELECT p.*, (SELECT COUNT(*) FROM episodes e WHERE e.podcastId = p.id AND e.played = 0) AS unplayedCount " +
-            "FROM podcasts p WHERE p.subscribed = 1 ORDER BY p.pinned DESC, p.title COLLATE NOCASE",
+            "FROM podcasts p WHERE p.subscribed = 1 ORDER BY p.pinned DESC, CASE WHEN p.pinned = 1 THEN p.sortOrder ELSE 0 END, p.title COLLATE NOCASE",
     )
     fun observeAllWithCounts(): Flow<List<PodcastWithCount>>
 
-    @Query("SELECT * FROM podcasts WHERE subscribed = 1 ORDER BY pinned DESC, title COLLATE NOCASE")
+    @Query("SELECT * FROM podcasts WHERE subscribed = 1 ORDER BY pinned DESC, $PIN_ORDER, title COLLATE NOCASE")
     suspend fun getAll(): List<Podcast>
 
     /** Unfollowed shows that still have episodes kept (queued or partly played), for voice search. */
@@ -117,6 +120,10 @@ interface PodcastDao {
     @Query("UPDATE podcasts SET smartSpeedStrength = :strength WHERE id = :id")
     suspend fun setSmartSpeedStrength(id: Long, strength: String?)
 
+    /** Row 35 (B4): this show's "counts as finished" threshold; this phone only, so not marked dirty. */
+    @Query("UPDATE podcasts SET finishThresholdMs = :ms WHERE id = :id")
+    suspend fun setFinishThreshold(id: Long, ms: Long?)
+
     @Query("DELETE FROM podcasts WHERE id = :id")
     suspend fun delete(id: Long)
 
@@ -131,8 +138,23 @@ interface PodcastDao {
     )
     suspend fun setSubscribed(id: Long, subscribed: Boolean)
 
-    @Query("UPDATE podcasts SET pinned = :pinned, $TOUCH WHERE id = :id")
+    /** A newly pinned show goes after the other pinned ones (row 36, D16). */
+    @Query(
+        "UPDATE podcasts SET sortOrder = CASE WHEN :pinned AND pinned = 0 THEN " +
+            "(SELECT COALESCE(MAX(q.sortOrder), -1) + 1 FROM podcasts q WHERE q.pinned = 1 AND q.id != :id) " +
+            "WHEN :pinned THEN sortOrder ELSE 0 END, pinned = :pinned, $TOUCH WHERE id = :id",
+    )
     suspend fun setPinned(id: Long, pinned: Boolean)
+
+    /** Row 36 (D16): a dragged show's place among the pinned ones. Marked for sync only when it changes. */
+    @Query(
+        "UPDATE podcasts SET dirty = CASE WHEN sortOrder != :order THEN 1 ELSE dirty END, " +
+            "changedAt = CASE WHEN sortOrder != :order THEN $NOW_MS ELSE changedAt END, sortOrder = :order WHERE id = :id",
+    )
+    suspend fun setPinOrder(id: Long, order: Int)
+
+    @Query("UPDATE podcasts SET sortOrder = :order WHERE id = :id")
+    suspend fun applyRemotePinOrder(id: Long, order: Int)
 
     /** Automation rules (phase 7); null = not set. */
     @Query(
@@ -208,7 +230,7 @@ interface PodcastDao {
     /** Subscribed podcasts whose title matches [pattern] (a LIKE pattern, escaped with a backslash), for Android Auto search. */
     @Query(
         "SELECT * FROM podcasts WHERE subscribed = 1 AND title LIKE :pattern ESCAPE '\\' " +
-            "ORDER BY pinned DESC, title COLLATE NOCASE",
+            "ORDER BY pinned DESC, $PIN_ORDER, title COLLATE NOCASE",
     )
     suspend fun search(pattern: String): List<Podcast>
 }
@@ -264,23 +286,40 @@ interface EpisodeDao {
     @Query("UPDATE episodes SET inInbox = 0, $TOUCH WHERE inInbox = 1")
     suspend fun archiveInbox(): Int
 
-    /** New Episodes entries, for the tidy-up rules. */
-    @Query("SELECT id, podcastId, pubDate FROM episodes WHERE inInbox = 1")
+    /** New Episodes entries, for the tidy-up rules (which leave starred ones alone, row 36, D10). */
+    @Query("SELECT id, podcastId, pubDate, starred FROM episodes WHERE inInbox = 1")
     suspend fun inboxEntries(): List<com.earshot.app.data.Automation.InboxEntry>
+
+    // ---- Row 36 ----
+
+    /** Every episode of the shows that have something in New Episodes (parts, reruns, "why it's here"). */
+    @Query(
+        "SELECT id, podcastId, title, pubDate, durationMs, feedDurationMs, positionMs, played, lastPlayedAt, inInbox, " +
+            "(queuePosition IS NOT NULL) AS queued, changedAt, starred FROM episodes " +
+            "WHERE podcastId IN (SELECT DISTINCT podcastId FROM episodes WHERE inInbox = 1)",
+    )
+    fun observeInboxShowRows(): Flow<List<TriageRow>>
+
+    /** D10: star or unstar (synced). */
+    @Query("UPDATE episodes SET starred = :starred, $TOUCH WHERE id = :id")
+    suspend fun setStarred(id: String, starred: Boolean)
+
+    @Query("UPDATE episodes SET starred = :starred WHERE id = :id")
+    suspend fun applyRemoteStarred(id: String, starred: Boolean)
 
     // ---- Smart playlists ----
 
     /** What playlist filters look at, for every episode of a subscribed podcast. Re-emits on any change. */
     @Query(
         "SELECT e.id AS id, p.feedUrl AS feedUrl, e.title AS title, e.pubDate AS pubDate, e.durationMs AS durationMs, " +
-            "e.positionMs AS positionMs, e.played AS played, e.downloadState AS downloadState " +
+            "e.positionMs AS positionMs, e.played AS played, e.downloadState AS downloadState, e.starred AS starred " +
             "FROM episodes e INNER JOIN podcasts p ON p.id = e.podcastId WHERE p.subscribed = 1",
     )
     fun observePlaylistRows(): Flow<List<PlaylistRow>>
 
     @Query(
         "SELECT e.id AS id, p.feedUrl AS feedUrl, e.title AS title, e.pubDate AS pubDate, e.durationMs AS durationMs, " +
-            "e.positionMs AS positionMs, e.played AS played, e.downloadState AS downloadState " +
+            "e.positionMs AS positionMs, e.played AS played, e.downloadState AS downloadState, e.starred AS starred " +
             "FROM episodes e INNER JOIN podcasts p ON p.id = e.podcastId WHERE p.subscribed = 1",
     )
     suspend fun getPlaylistRows(): List<PlaylistRow>
@@ -579,6 +618,25 @@ data class PlaylistRow(
     val positionMs: Long,
     val played: Boolean,
     val downloadState: Int,
+    /** Row 36 (D10). */
+    val starred: Boolean = false,
+)
+
+/** Row 36: what the triage rules ([com.earshot.app.data.TriageEp]) look at, for the shows in New Episodes. */
+data class TriageRow(
+    val id: String,
+    val podcastId: Long,
+    val title: String,
+    val pubDate: Long,
+    val durationMs: Long,
+    val feedDurationMs: Long,
+    val positionMs: Long,
+    val played: Boolean,
+    val lastPlayedAt: Long,
+    val inInbox: Boolean,
+    val queued: Boolean,
+    val changedAt: Long,
+    val starred: Boolean,
 )
 
 @Dao
@@ -648,6 +706,35 @@ interface ListenDao {
      */
     @Query("UPDATE listens SET dirty = 1, changedAt = :now WHERE changedAt = 0")
     suspend fun finishOrphans(now: Long): Int
+
+    /** Row 34 (B1): one episode's stretches, newest first, for the player's History chip. */
+    @Query("SELECT * FROM listens WHERE episodeId = :episodeId ORDER BY endedAt DESC LIMIT 200")
+    fun observeForEpisode(episodeId: String): Flow<List<Listen>>
+
+    /** Row 34 (D2): length and played state of every episode in the history, for "how far". */
+    @Query("SELECT id, durationMs, played FROM episodes WHERE id IN (SELECT DISTINCT episodeId FROM listens)")
+    suspend fun historyEpisodes(): List<HistoryEpisodeInfo>
+}
+
+/** Row 34 (B2): the phone's jump record. */
+@Dao
+interface JumpDao {
+    @Insert
+    suspend fun insert(j: Jump)
+
+    /** One episode's jumps, newest first. */
+    @Query("SELECT * FROM jumps WHERE episodeId = :episodeId ORDER BY at DESC LIMIT 200")
+    fun observeForEpisode(episodeId: String): Flow<List<Jump>>
+
+    @Query("DELETE FROM jumps WHERE at < :cutoff")
+    suspend fun deleteOlderThan(cutoff: Long): Int
+
+    /** Keeps only the newest [keep] rows. */
+    @Query("DELETE FROM jumps WHERE id NOT IN (SELECT id FROM jumps ORDER BY at DESC, id DESC LIMIT :keep)")
+    suspend fun trimTo(keep: Int): Int
+
+    @Query("SELECT COUNT(*) FROM jumps")
+    suspend fun count(): Int
 }
 
 @Dao
@@ -664,3 +751,31 @@ interface EpisodeAiDao {
 
 /** An episode's id and length (Stats page). */
 data class EpisodeLength(val id: String, val durationMs: Long)
+
+data class HistoryEpisodeInfo(val id: String, val durationMs: Long, val played: Boolean)
+
+/** Row 33 (v14): per-show Names and terms and word fixes. */
+@Dao
+interface PodcastTermsDao {
+    @Query("SELECT * FROM podcast_terms WHERE feedUrl = :feedUrl")
+    suspend fun get(feedUrl: String): PodcastTerms?
+
+    @Query("SELECT * FROM podcast_terms WHERE feedUrl = :feedUrl")
+    fun observe(feedUrl: String): Flow<PodcastTerms?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(t: PodcastTerms)
+
+    @Query("SELECT * FROM podcast_terms WHERE dirty = 1 LIMIT :limit")
+    suspend fun dirty(limit: Int): List<PodcastTerms>
+
+    @Query("SELECT COUNT(*) FROM podcast_terms WHERE dirty = 1")
+    fun observeDirtyCount(): Flow<Int>
+
+    @Query("UPDATE podcast_terms SET dirty = 0 WHERE feedUrl = :feedUrl AND changedAt = :changedAt")
+    suspend fun markClean(feedUrl: String, changedAt: Long)
+
+    /** The saved transcripts of one show (lower-cased text), to count a word fix across the show. */
+    @Query("SELECT t.plain FROM transcripts t JOIN episodes e ON e.id = t.episodeId WHERE e.podcastId = :podcastId")
+    suspend fun transcriptTexts(podcastId: Long): List<String>
+}

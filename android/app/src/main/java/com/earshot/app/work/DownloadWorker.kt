@@ -48,6 +48,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }?.let { kind ->
             android.util.Log.i("Earshot", "Not downloading \"${episode.title}\": $kind isn't supported")
             dao.setDownload(id, DownloadState.FAILED, 0, null)
+            app.repository.logActivity(
+                com.earshot.app.data.ActivityLog.Kind.DOWNLOAD_FAILED,
+                "Couldn't download \u201C${episode.title.take(80)}\u201D: it is ${if (kind == com.earshot.app.playback.MediaSupport.Kind.VIDEO) "a video" else "a stream that can't be saved"} (it still streams)",
+                ids = listOf(id),
+            )
             return Result.failure()
         }
 
@@ -76,6 +81,14 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 Result.retry()
             } else {
                 dao.setDownload(id, DownloadState.FAILED, 0, null)
+                // Row 35 (D1): an automatic download (or one tapped earlier) that gave up after three tries.
+                app.repository.logActivity(
+                    com.earshot.app.data.ActivityLog.Kind.DOWNLOAD_FAILED,
+                    "The download of \u201C${episode.title.take(80)}\u201D failed after 3 tries" +
+                        (e.message?.takeIf { it.isNotBlank() }?.let { ": ${it.take(120)}" } ?: ""),
+                    ids = listOf(id),
+                    undo = com.earshot.app.data.ActivityLog.Undo.Download(listOf(id)),
+                )
                 Result.failure()
             }
         }

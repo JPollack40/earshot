@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
@@ -157,6 +158,25 @@ fun SettingsScreen(vm: AppViewModel) {
                     { if (it == Settings.SWIPE_MARK_PLAYED) "Mark played" else "Archive" },
                 ) { vm.setInboxSwipes(swipes.first, it) }
                 divider()
+                // Row 36 (D8, D13)
+                val advance by vm.autoAdvance.collectAsStateWithLifecycle()
+                SettingRow(
+                    title = "New Episodes: move on after Queue or Archive",
+                    subtitle = "In an episode's details opened from New Episodes, Queue or Archive opens the next one (\"3 of 12\").",
+                    onClick = { vm.setAutoAdvance(!advance) },
+                ) {
+                    Switch(checked = advance, onCheckedChange = vm::setAutoAdvance)
+                }
+                divider()
+                val why by vm.whyHereOn.collectAsStateWithLifecycle()
+                SettingRow(
+                    title = "New Episodes: why it's here",
+                    subtitle = "A quiet line under a new episode when the history is clear, such as \"You finished 9 of the last 10 from this show\".",
+                    onClick = { vm.setWhyHere(!why) },
+                ) {
+                    Switch(checked = why, onCheckedChange = vm::setWhyHere)
+                }
+                divider()
             }
 
             if (show("Playback")) {
@@ -247,6 +267,24 @@ fun SettingsScreen(vm: AppViewModel) {
                     Switch(checked = labOn, onCheckedChange = { com.earshot.app.playback.SpeakerLab.setEnabled(labCtx, it) })
                 }
                 divider()
+                // Row 35 (B4): synced with the web player; a podcast can have its own (this phone only).
+                ChoiceRow(
+                    "Counts as finished",
+                    "Leaving an episode with this little left marks it played, so closing credits and outro ads " +
+                        "don't stay in Continue listening. Phone, car and web.",
+                    d.finishThresholdMs, com.earshot.app.data.FinishRule.CHOICES_MS, com.earshot.app.data.FinishRule::label,
+                ) { ms -> vm.updateFinishThreshold(ms) }
+                divider()
+                // Row 35 (B5)
+                val guard by vm.mutedGuard.collectAsStateWithLifecycle()
+                SettingRow(
+                    title = "Pause when the volume is at zero",
+                    subtitle = "After 10 s of playing with the media volume at zero, pause and go back to where the sound stopped, and say why. Not in the car.",
+                    onClick = { vm.updateMutedGuard(!guard) },
+                ) {
+                    Switch(checked = guard, onCheckedChange = vm::updateMutedGuard)
+                }
+                divider()
                 SleepScheduleSetting(vm.sleepSchedule, vm::updateSleepSchedule)
                 divider()
                 // Phase 19 (B5): carry on from a playlist when the queue runs out.
@@ -280,6 +318,15 @@ fun SettingsScreen(vm: AppViewModel) {
             if (show("Automation")) {
                 val tidy by vm.tidyDefaults.collectAsStateWithLifecycle()
                 TidySettings(tidy, vm::updateTidyDefaults)
+                divider()
+                // Row 35 (D1)
+                SettingRow(
+                    title = "Activity",
+                    subtitle = "Everything Earshot did without a tap (rules, tidy-up, downloads, sync), with Undo for 30 days.",
+                    onClick = { vm.navigate(com.earshot.app.ui.Screen.Activity) },
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                }
                 divider()
             }
 

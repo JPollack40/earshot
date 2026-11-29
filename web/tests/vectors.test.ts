@@ -5,7 +5,10 @@ import { describe, expect, test } from "vitest";
 import type { EpisodeRow, PodcastRow } from "../src/types";
 import { feedKey } from "../src/util";
 import { pickRange } from "../src/markRange";
+import * as spelling from "../src/spelling";
+import { countsAsFinished, effectiveThreshold } from "../src/finish";
 import { filtersOf, normalize, select, words, type PlaylistRow } from "../src/playlists";
+import { groupByDay, howFar, openByDefault, trail, type HistoryListen } from "../src/history";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const vectors = (name: string): any => JSON.parse(readFileSync(new URL(`../../shared/test-vectors/${name}`, import.meta.url), "utf8"));
@@ -47,11 +50,57 @@ describe("shared test vectors", () => {
     const v = vectors("playlists.json");
     const podcasts = new Map<string, PodcastRow>();
     for (const url of v.subscribed as string[]) podcasts.set(url, { feed_url: url, subscribed: true } as PodcastRow);
-    const all: EpisodeRow[] = v.episodes.map((o: { id: string; feed: string; title: string; pub: number; durationMs: number; positionMs: number; played?: boolean }) =>
-      episode({ id: o.id, feed_url: o.feed, title: o.title, pub_date: o.pub, duration_ms: o.durationMs, position_ms: o.positionMs, played: !!o.played }));
+    const all: EpisodeRow[] = v.episodes.map((o: { id: string; feed: string; title: string; pub: number; durationMs: number; positionMs: number; played?: boolean; starred?: boolean }) =>
+      episode({ id: o.id, feed_url: o.feed, title: o.title, pub_date: o.pub, duration_ms: o.durationMs, position_ms: o.positionMs, played: !!o.played, starred: !!o.starred }));
     for (const c of v.cases) {
       const f = filtersOf({ filters: c.filters } as PlaylistRow);
       expect(select(f, all, podcasts, v.now).map((e) => e.id), c.name).toEqual(c.ids);
     }
+  });
+
+  // Row 34 (D2 and B1).
+  test("recently played", () => {
+    const v = vectors("recentlyPlayed.json");
+    const utcDay = (ms: number) => Math.floor(ms / 86_400_000) * 86_400_000;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const listens: HistoryListen[] = v.listens.map((o: any) => ({
+      episode_id: o.episode, episode_title: o.title, podcast_title: o.podcast, feed_url: o.feed, started_at: o.started, ended_at: o.ended,
+      listened_ms: o.listened, from_ms: o.from, to_ms: o.to, device: o.device,
+    }));
+    for (const c of v.cases) {
+      const got = groupByDay(listens, c.query, utcDay).map((d) => ({
+        day: d.dayStart,
+        episodes: d.episodes.map((e) => ({ id: e.episodeId, last: e.lastAt, position: e.lastPositionMs, furthest: e.furthestMs, listened: e.listenedMs, devices: e.devices })),
+      }));
+      expect(got, `query "${c.query}"`).toEqual(c.days);
+    }
+    for (const c of v.howFar) expect(howFar(c.position, c.duration, c.played)).toBe(c.out);
+    for (const c of v.open) expect(openByDefault(c.index, c.day, c.yesterday)).toBe(c.out);
+  });
+
+  test("trail", () => {
+    const v = vectors("trail.json");
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const listens = v.listens.map((o: any) => ({ started_at: o.started, ended_at: o.ended, from_ms: o.from, to_ms: o.to, device: o.device }));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const jumps = v.jumps.map((o: any) => ({ at: o.at, from_ms: o.from, to_ms: o.to, cause: o.cause }));
+    for (const c of v.cases) {
+      expect(trail(listens, jumps, c.current, c.limit).map((p) => [p.kind, p.positionMs]), c.name).toEqual(c.out);
+    }
+  });
+
+  test("spelling", () => {
+    const v = vectors("spelling.json");
+    for (const c of v.cleanWord) expect(spelling.cleanWord(c.in), c.in).toBe(c.out);
+    for (const c of v.count) expect(spelling.count(c.text, c.from), `${c.from} in ${c.text}`).toBe(c.n);
+    for (const c of v.apply) expect(spelling.apply(c.text, c.fixes), c.name).toEqual(c.pieces);
+    for (const c of v.suggest) expect(spelling.suggest(c.title, c.author, c.people), c.title).toEqual(c.out);
+    for (const c of v.keyterms) expect(spelling.keyterms(c.terms, c.fixes, c.people)).toEqual(c.out);
+  });
+
+  test("finishThreshold", () => {
+    const v = vectors("finishThreshold.json");
+    for (const c of v.cases) expect(countsAsFinished(c.positionMs, c.durationMs, c.thresholdMs), c.name).toBe(c.finished);
+    for (const c of v.effective) expect(effectiveThreshold(c.app, c.show)).toBe(c.out);
   });
 });

@@ -216,7 +216,7 @@ private fun BookmarkRow(vm: AppViewModel, b: Bookmark, onOpen: (LoadedTranscript
                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send to a friend", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        IconButton(onClick = { vm.playAt(b.episodeId, b.startMs) }) {
+        IconButton(onClick = { vm.playAt(b.episodeId, b.startMs, com.earshot.app.data.history.JumpCause.BOOKMARK) }) {
             Icon(Icons.Filled.PlayArrow, contentDescription = "Play from ${formatClock(b.startMs)}", tint = MaterialTheme.colorScheme.primary)
         }
     }
@@ -271,7 +271,7 @@ fun BookmarkDialog(vm: AppViewModel, bookmark: Bookmark, transcript: LoadedTrans
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = { vm.playAt(bookmark.episodeId, start); onDismiss() }) {
+                    FilledTonalButton(onClick = { vm.playAt(bookmark.episodeId, start, com.earshot.app.data.history.JumpCause.BOOKMARK); onDismiss() }) {
                         Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Play from ${formatClock(start)}")

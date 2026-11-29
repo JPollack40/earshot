@@ -70,7 +70,7 @@ fun AiDialog(vm: AppViewModel, item: EpisodeWithPodcast, onDismiss: () -> Unit) 
     // Own transcript: a feed transcript can leave out the ads, so offer one made by Deepgram.
     val transcript by remember(id) { vm.transcript(id) }.collectAsStateWithLifecycle(null)
     val transcribing by vm.transcribing.collectAsStateWithLifecycle()
-    val jump: (Long) -> Unit = { ms -> vm.player.seekTo(ms) }
+    val jump: (Long) -> Unit = { ms -> vm.player.seekTo(ms, com.earshot.app.data.history.JumpCause.AI) }
     // Row 28 (A18): the copy being played vs. the audio the transcript was made from.
     val now by vm.player.state.collectAsStateWithLifecycle()
     val timingsOff = transcript?.let { t ->

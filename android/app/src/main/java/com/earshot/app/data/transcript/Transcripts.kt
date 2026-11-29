@@ -237,6 +237,8 @@ class Transcripts(private val app: EarshotApp) {
         var parts = 1 // Deepgram does the whole episode in one call; the function says if there are more
         // Row 28 (A18): the length of the audio Deepgram heard ("endMs" of its answer).
         var audioMs = saved?.takeIf { part > 0 }?.optLong("audioMs", 0L) ?: 0L
+        // Row 33 (E1): the show's Names and terms go to Deepgram as key terms, so names come out spelt right.
+        val keyterms = runCatching { app.podcastTerms.keytermsFor(episode) }.getOrDefault(emptyList())
         onPart(part, parts)
         while (true) {
             val res = supabase.function(
@@ -245,7 +247,8 @@ class Transcripts(private val app: EarshotApp) {
                     .put("audioUrl", episode.audioUrl)
                     .put("mimeType", episode.mimeType ?: JSONObject.NULL)
                     .put("durationMs", episode.durationMs)
-                    .put("part", part),
+                    .put("part", part)
+                    .put("keyterms", JSONArray(keyterms)),
                 readTimeoutMs = 240_000,
             )
             val got = res.optJSONArray("segments") ?: JSONArray()

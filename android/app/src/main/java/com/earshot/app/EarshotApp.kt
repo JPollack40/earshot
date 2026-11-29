@@ -47,6 +47,9 @@ class EarshotApp : Application() {
     /** Transcripts and bookmarks (phase 6). */
     val transcripts: Transcripts by lazy { Transcripts(this) }
 
+    /** Row 33: each show's Names and terms and word fixes. */
+    val podcastTerms: com.earshot.app.data.transcript.PodcastTermsStore by lazy { com.earshot.app.data.transcript.PodcastTermsStore(this) }
+
     override fun onCreate() {
         super.onCreate()
         // Phase 16: crash reports first, so a crash anywhere below is caught; then Serena's switches
@@ -63,6 +66,7 @@ class EarshotApp : Application() {
             createNotificationChannel(NotificationChannel(CHANNEL_DOWNLOADS, "Downloads", NotificationManager.IMPORTANCE_LOW))
             createNotificationChannel(NotificationChannel(CHANNEL_TRANSCRIPTS, "Transcribing", NotificationManager.IMPORTANCE_LOW))
             createNotificationChannel(NotificationChannel(CHANNEL_DRIVE, "After a drive", NotificationManager.IMPORTANCE_LOW)) // phase 20
+            createNotificationChannel(NotificationChannel(CHANNEL_PLAYBACK, "Playback notices", NotificationManager.IMPORTANCE_LOW)) // row 35 (B5)
         }
         RefreshWorker.schedule(this)
         CleanupWorker.schedule(this)
@@ -139,5 +143,6 @@ class EarshotApp : Application() {
         const val CHANNEL_DOWNLOADS = "downloads"
         const val CHANNEL_TRANSCRIPTS = "transcripts"
         const val CHANNEL_DRIVE = "drive"
+        const val CHANNEL_PLAYBACK = "playback_notices"
     }
 }

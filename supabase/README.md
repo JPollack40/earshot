@@ -24,7 +24,7 @@ Edge Functions > the function > Code, paste the file, Deploy updates. Secrets li
 |---|---|---|
 | `podcast-search` | Podcast Index search for the Add screen | `PODCASTINDEX_KEY`, `PODCASTINDEX_SECRET` |
 | `feed-proxy` | Fetches feeds and chapters for the web player (browsers can't read most feeds directly) | none |
-| `transcribe` | Transcribes an episode on demand with Deepgram Nova-3 | `DEEPGRAM_API_KEY` |
+| `transcribe` | Transcribes an episode on demand with Deepgram Nova-3 (row 33: the show's Names and terms go as `keyterm`s; `mip_opt_out=true`) | `DEEPGRAM_API_KEY` |
 | `ai` | Gemini from the transcript: summary, chapters, ads, Ask about this episode, bookmark titles | `GEMINI_API_KEY`, optional `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` |
 | `browse` | The Browse page, categories and "You might like" | Podcast Index and Gemini keys |
 | `new-episodes` | Runs every 15 minutes (pg_cron): new episodes for every subscribed feed, push notifications, leftover bookmark titles; row 33b: followed people's new episodes (Podcast Index by person) and the pushes for topic alerts, followed people and missed sends | Podcast Index and Gemini keys, `FCM_SERVICE_ACCOUNT`, `NEW_EPISODES_SECRET` |
