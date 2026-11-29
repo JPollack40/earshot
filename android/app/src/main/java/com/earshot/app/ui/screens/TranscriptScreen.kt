@@ -58,6 +58,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.earshot.app.data.db.Bookmark
 import com.earshot.app.data.transcript.TranscribeState
 import com.earshot.app.data.transcript.SpeakerNames
+import com.earshot.app.data.transcript.Spelling
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.withStyle
 import com.earshot.app.data.transcript.TranscriptFormat
 import com.earshot.app.data.transcript.Transcripts
 import com.earshot.app.ui.AppViewModel
@@ -91,6 +96,16 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
         transcript?.let { SpeakerNames.guess(SpeakerNames.speakers(it.segments), people) }.orEmpty()
     }
     var renaming by remember { mutableStateOf<String?>(null) }
+    // Row 33 (E2): the show's word fixes, shown in place of the transcript's words.
+    val podcastId = item?.episode?.podcastId
+    val podcastRow by remember(podcastId) { if (podcastId != null) vm.podcast(podcastId) else kotlinx.coroutines.flow.flowOf(null) }
+        .collectAsStateWithLifecycle(null)
+    val feedUrl = podcastRow?.feedUrl ?: bookmarks.firstOrNull()?.feedUrl.orEmpty()
+    val termsRow by remember(feedUrl) { if (feedUrl.isBlank()) kotlinx.coroutines.flow.flowOf(null) else vm.podcastTermsRow(feedUrl) }
+        .collectAsStateWithLifecycle(null)
+    val fixes = remember(termsRow?.fixesJson) { Spelling.fixesFromJson(termsRow?.fixesJson) }
+    var correcting by remember { mutableStateOf<String?>(null) }
+    var fixedWord by remember { mutableStateOf<Pair<String, String>?>(null) } // original to shown
 
     val isLoaded = now.episodeId == episodeId
     val title = item?.episode?.title ?: bookmarks.firstOrNull()?.episodeTitle ?: "Transcript"
@@ -207,7 +222,8 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
                 item(key = "source") {
                     Text(
                         Transcripts.sourceLabel(t.source) +
-                            (if (!t.timed) " · no timings, so lines can't be played or followed" else " · tap a line to play from there"),
+                            (if (!t.timed) " · no timings, so lines can't be played or followed" else " · tap a line to play from there") +
+                            (if (podcastId != null) " · long-press a word to correct it" else ""),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -250,7 +266,7 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
                                     else -> MaterialTheme.colorScheme.surface
                                 },
                             )
-                            .then(if (t.timed) Modifier.clickable { follow = true; vm.playAt(episodeId, seg.startMs) } else Modifier)
+                            .then(if (t.timed) Modifier.clickable { follow = true; vm.playAt(episodeId, seg.startMs, com.earshot.app.data.history.JumpCause.TRANSCRIPT) } else Modifier)
                             .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
@@ -273,10 +289,15 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
                                     modifier = Modifier.clickable(onClickLabel = "Rename speaker") { renaming = seg.speaker },
                                 )
                             }
-                            Text(
-                                seg.text,
-                                style = MaterialTheme.typography.bodyMedium,
+                            // Row 33 (E2): long-press a word for "Correct to…"; fixed words are underlined,
+                            // with what the transcript said listed underneath.
+                            FixedText(
+                                text = seg.text,
+                                fixes = fixes,
                                 color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.87f),
+                                onTap = if (t.timed) ({ follow = true; vm.playAt(episodeId, seg.startMs, com.earshot.app.data.history.JumpCause.TRANSCRIPT) }) else null,
+                                onLongPressWord = if (podcastId != null) ({ w -> correcting = w }) else null,
+                                onLongPressFixed = { original, shown -> fixedWord = original to shown },
                             )
                         }
                         if (marks.isNotEmpty()) {
@@ -320,7 +341,102 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
     editing?.let { b ->
         BookmarkDialog(vm, b, transcript, onDismiss = { editing = null })
     }
+    val pid = podcastId
+    correcting?.let { w ->
+        if (pid != null) {
+            val text = remember(transcript) { transcript?.segments?.joinToString("\n") { it.text }.orEmpty() }
+            CorrectWordDialog(vm, pid, podcastTitle, w, text, onDismiss = { correcting = null })
+        }
+    }
+    fixedWord?.let { (original, shown) ->
+        FixedWordDialog(
+            original = original,
+            shown = shown,
+            podcastTitle = podcastTitle,
+            onRemove = { if (pid != null) vm.removeWordFix(pid, original) },
+            onDismiss = { fixedWord = null },
+        )
+    }
 }
+
+/**
+ * Row 33 (E2): a transcript line with the show's word fixes applied. A fixed word is underlined in the
+ * accent colour and what the transcript said is listed under the line. Long-press a word to correct it
+ * (or, on a fixed word, to see the original); a tap plays from the line, as before.
+ */
+@Composable
+private fun FixedText(
+    text: String,
+    fixes: List<Spelling.Fix>,
+    color: androidx.compose.ui.graphics.Color,
+    onTap: (() -> Unit)?,
+    onLongPressWord: ((String) -> Unit)?,
+    onLongPressFixed: (original: String, shown: String) -> Unit,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val pieces = remember(text, fixes) { Spelling.apply(text, fixes) }
+    val shown = remember(pieces, accent) {
+        androidx.compose.ui.text.buildAnnotatedString {
+            for (p in pieces) {
+                if (p.original == null) {
+                    append(p.text)
+                } else {
+                    val start = length
+                    withStyle(androidx.compose.ui.text.SpanStyle(color = accent, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)) {
+                        append(p.text)
+                    }
+                    addStringAnnotation(FIXED_TAG, p.original, start, length)
+                }
+            }
+        }
+    }
+    var layout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val currentTap by androidx.compose.runtime.rememberUpdatedState(onTap)
+    val currentWord by androidx.compose.runtime.rememberUpdatedState(onLongPressWord)
+    val currentFixed by androidx.compose.runtime.rememberUpdatedState(onLongPressFixed)
+    Column {
+        Text(
+            shown,
+            style = MaterialTheme.typography.bodyMedium,
+            color = color,
+            onTextLayout = { layout = it },
+            modifier = Modifier.pointerInput(shown) {
+                detectTapGestures(
+                    onTap = { currentTap?.invoke() },
+                    onLongPress = { pos ->
+                        val l = layout ?: return@detectTapGestures
+                        if (shown.isEmpty()) return@detectTapGestures
+                        val offset = l.getOffsetForPosition(pos).coerceIn(0, shown.length - 1)
+                        val fixed = shown.getStringAnnotations(FIXED_TAG, offset, offset + 1).firstOrNull()
+                        if (fixed != null) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            currentFixed(fixed.item, shown.text.substring(fixed.start, fixed.end))
+                            return@detectTapGestures
+                        }
+                        val onWord = currentWord ?: return@detectTapGestures
+                        val range = l.getWordBoundary(offset)
+                        val word = Spelling.cleanWord(shown.text.substring(range.start, range.end))
+                        if (word.isNotEmpty()) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onWord(word)
+                        }
+                    },
+                )
+            },
+        )
+        val originals = remember(pieces) { pieces.mapNotNull { p -> p.original?.let { it to p.text } }.distinct() }
+        if (originals.isNotEmpty()) {
+            Text(
+                originals.joinToString(" · ") { (o, n) -> "\u201c$o\u201d \u2192 $n" },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private const val FIXED_TAG = "fixed"
 
 @Composable
 private fun NoTranscript(

@@ -261,6 +261,23 @@ data class Listen(
 )
 
 /**
+ * Row 34 (B2): the jump record. Every seek of the playing episode on this phone: when, from, to and
+ * why ([com.earshot.app.data.history.JumpCause]); [device] is "car" while Android Auto is connected,
+ * else "phone". Kept on the phone only (never synced: it is a fine-grained attention record), and
+ * trimmed to [com.earshot.app.data.history.JumpKeep.DAYS] days. v15.
+ */
+@Entity(tableName = "jumps", indices = [Index("episodeId"), Index("at")])
+data class Jump(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val episodeId: String,
+    val at: Long,
+    val fromMs: Long,
+    val toMs: Long,
+    val cause: String,
+    val device: String,
+)
+
+/**
  * A result made from an episode's transcript by the "ai" edge function (v9, phase 11), one per
  * episode and [kind]: "chapters", "summary" or "ads". [dataJson] is the stored shape (times in ms):
  *   chapters: {"chapters":[{"start":ms,"title":"..."}]}
@@ -276,4 +293,20 @@ data class EpisodeAi(
     val model: String = "",
     @ColumnInfo(defaultValue = "0") val createdAt: Long = 0,
     @ColumnInfo(defaultValue = "0") val changedAt: Long = 0,
+)
+
+/**
+ * Row 33 (v14, E1 and E2), synced (podcast_terms, supabase/migrations/021_podcast_terms.sql): a show's
+ * "Names and terms" list, sent to Deepgram as key terms, and its word fixes, applied when a transcript
+ * is shown. Keyed by feed address so it can arrive before the podcast does. [termsJson] null = never
+ * edited: the list suggested from the show's title, author and people is used (see Spelling.suggest).
+ * [fixesJson]: [{"from":"Ruse","to":"Roose"}].
+ */
+@Entity(tableName = "podcast_terms")
+data class PodcastTerms(
+    @PrimaryKey val feedUrl: String,
+    val termsJson: String? = null,
+    val fixesJson: String,
+    @ColumnInfo(defaultValue = "1") val dirty: Boolean = true,
+    @ColumnInfo(defaultValue = "0") val changedAt: Long = System.currentTimeMillis(),
 )

@@ -8,7 +8,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(entities = [Podcast::class, Episode::class, Transcript::class, Bookmark::class, Playlist::class, Listen::class,
-    EpisodeAi::class, ActivityEntry::class],
+    EpisodeAi::class, PodcastTerms::class, Jump::class, ActivityEntry::class],
     // Row 25 (A3): the layout of each version is exported to android/app/schemas/ (see app/build.gradle.kts).
     version = AppDatabase.VERSION, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
@@ -19,6 +19,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun playlists(): PlaylistDao
     abstract fun listens(): ListenDao
     abstract fun episodeAi(): EpisodeAiDao
+    abstract fun podcastTerms(): PodcastTermsDao
+    abstract fun jumps(): JumpDao
     abstract fun activity(): ActivityDao
 
     companion object {
@@ -198,9 +200,39 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /**
+         * v14 (row 33, E1 and E2): a new table for each show's Names and terms and word fixes. Nothing
+         * existing changes.
+         */
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `podcast_terms` (`feedUrl` TEXT NOT NULL, `termsJson` TEXT, " +
+                        "`fixesJson` TEXT NOT NULL, `dirty` INTEGER NOT NULL DEFAULT 1, " +
+                        "`changedAt` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`feedUrl`))",
+                )
+            }
+        }
+
+        /**
+         * v15 (row 34, B2): the jump record, a new table `jumps` on the phone only. Nothing existing
+         * changes.
+         */
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `jumps` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`episodeId` TEXT NOT NULL, `at` INTEGER NOT NULL, `fromMs` INTEGER NOT NULL, " +
+                        "`toMs` INTEGER NOT NULL, `cause` TEXT NOT NULL, `device` TEXT NOT NULL)",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_jumps_episodeId` ON `jumps` (`episodeId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_jumps_at` ON `jumps` (`at`)")
+            }
+        }
+
+        /**
          * v16 (row 35): the activity log of automatic actions (D1, this phone only) and each show's own
          * "counts as finished" threshold (B4; null = the app-wide setting). A new table and one nullable
-         * column; nothing existing changes. (v14 and v15 are rows 33 and 34.)
+         * column; nothing existing changes.
          */
         val MIGRATION_15_16 = object : Migration(15, 16) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -218,8 +250,7 @@ abstract class AppDatabase : RoomDatabase() {
         val ALL_MIGRATIONS: Array<Migration> get() = arrayOf(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
             MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
-            // Rows 33 and 34 add MIGRATION_13_14 and MIGRATION_14_15 here (merged before the VM build).
-            MIGRATION_15_16,
+            MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16,
         )
 
         /** Episodes published within this window are uploaded even without listening state. */

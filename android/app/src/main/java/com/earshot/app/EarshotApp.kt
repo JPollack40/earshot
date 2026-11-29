@@ -47,6 +47,9 @@ class EarshotApp : Application() {
     /** Transcripts and bookmarks (phase 6). */
     val transcripts: Transcripts by lazy { Transcripts(this) }
 
+    /** Row 33: each show's Names and terms and word fixes. */
+    val podcastTerms: com.earshot.app.data.transcript.PodcastTermsStore by lazy { com.earshot.app.data.transcript.PodcastTermsStore(this) }
+
     override fun onCreate() {
         super.onCreate()
         // Phase 16: crash reports first, so a crash anywhere below is caught; then Serena's switches

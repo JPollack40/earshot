@@ -9,6 +9,7 @@ import { setAppearance, useAppearance, useArtColor } from "../appearance";
 import { Art, PlayerError, PodcastLink, type Nav } from "./common";
 import { Icon } from "./Icons";
 import { BookmarkButton, TranscriptButton } from "./Notes";
+import { HistoryButton } from "./History";
 import { AiPanel } from "./AiPanel";
 import { FINISH_CHOICES_MS, finishLabel } from "../finish";
 
@@ -232,6 +233,7 @@ export function PlayerBar({ prefs, podcast, nav }: { prefs: PlaybackDefaults; po
             <SkipAdButton adSkip={prefs.adSkip ?? "button"} />
             <BookmarkButton />
             <TranscriptButton nav={nav} />
+            <HistoryButton />
             <AudioChips prefs={prefs} podcast={podcast} />
             <SleepSelect className={`chip ${p.sleepAtEnd || p.sleepEndsAt ? "on" : ""}`} label="Sleep" />
             <button className={`chip ${look.nowPanel ? "on" : ""}`} aria-pressed={look.nowPanel} title="Show or hide the Now Playing panel" onClick={() => setAppearance({ nowPanel: !look.nowPanel })}>
@@ -301,6 +303,7 @@ export function PlayerBar({ prefs, podcast, nav }: { prefs: PlaybackDefaults; po
         <SkipAdButton adSkip={prefs.adSkip ?? "button"} />
         <BookmarkButton />
         <TranscriptButton nav={nav} />
+        <HistoryButton />
         <button className="icon" title="More" onClick={() => setMore(!more)}>
           ⋯
         </button>

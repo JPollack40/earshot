@@ -1,7 +1,7 @@
 // Listening history (phase 7), kept for a future Stats page: same table and rules as the phone
 // (android/.../playback/ListeningLog.kt). Each stretch of listening (play to pause, a change of
 // episode, or 30 minutes) becomes one row in `listens` with device "web". Stretches under 5 s are
-// dropped. Rows only go up; nothing here reads them back yet.
+// dropped. Rows only go up from here; Stats (stats.ts) and Recently played (history.ts) read them back.
 
 import * as player from "./player";
 import * as store from "./store";
