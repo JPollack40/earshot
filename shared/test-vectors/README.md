@@ -14,3 +14,5 @@ When a rule changes, change it in both places and add a case here.
 | `keywords.json` | `Automation.normalize` / `words` | `playlists.ts normalize` / `words` |
 | `markRange.json` | `MarkRange.pick` | `markRange.ts pickRange` |
 | `playlists.json` | `SmartPlaylists.select` | `playlists.ts select` |
+| `recentlyPlayed.json` | `RecentlyPlayed.group` / `howFar` / `openByDefault` (in `data/history/WhereWasITest.kt`) | `history.ts groupByDay` / `howFar` / `openByDefault` |
+| `trail.json` | `EpisodeTrail.points` (in `data/history/WhereWasITest.kt`) | `history.ts trail` |
