@@ -280,6 +280,39 @@ fun EarshotRoot(vm: AppViewModel) {
         )
     }
 
+    // Row 25 (A17): an episode that ended while the sleep timer was running isn't marked finished by itself.
+    val heldAfterSleep by vm.heldAfterSleep.collectAsStateWithLifecycle()
+    heldAfterSleep.firstOrNull { it.id !in vm.heldAskLater }?.takeIf { vm.whatsNew == null }?.let { held ->
+        val name = held.title.ifBlank { "An episode" }
+        val show = held.podcastTitle.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { vm.heldLater(held.id) },
+            title = { androidx.compose.material3.Text("Did you hear the end?") },
+            text = {
+                androidx.compose.material3.Text(
+                    "\"$name\"$show played to the end while the sleep timer was running, so it wasn't marked " +
+                        "played or archived yet.",
+                    style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { vm.heldHeard(held.id) }) {
+                    androidx.compose.material3.Text("Yes, finished")
+                }
+            },
+            dismissButton = {
+                androidx.compose.foundation.layout.Row {
+                    androidx.compose.material3.TextButton(onClick = { vm.heldLater(held.id) }) {
+                        androidx.compose.material3.Text("Later")
+                    }
+                    androidx.compose.material3.TextButton(onClick = { vm.heldNotHeard(held) }) {
+                        androidx.compose.material3.Text("No, queue it")
+                    }
+                }
+            },
+        )
+    }
+
     // Phase 13: this version's release notes, once after an update (or from Settings > About).
     vm.whatsNew?.let { notes ->
         val uri = androidx.compose.ui.platform.LocalUriHandler.current

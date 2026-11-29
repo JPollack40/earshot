@@ -732,8 +732,10 @@ class Repository(private val context: Context, private val db: AppDatabase) {
     suspend fun continueFromPlaylist(finishedId: String): EpisodeWithPodcast? {
         val pid = Settings.queueEndPlaylistId(context) ?: return null
         val p = playlists.get(pid)?.takeIf { !it.deleted } ?: return null
+        val held = com.earshot.app.playback.SleepHold.held(context).value.map { it.id }.toSet()
         val next = playlistEpisodes(PlaylistJson.parse(p.filtersJson))
-            .firstOrNull { it.episode.id != finishedId && !it.episode.played } ?: return null
+            // Row 25 (A17): episodes waiting for "Did you hear the end?" aren't picked again meanwhile.
+            .firstOrNull { it.episode.id != finishedId && !it.episode.played && it.episode.id !in held } ?: return null
         queueLast(next.episode.id)
         Log.i(TAG, "Queue ended: carrying on from \"${p.name}\" with \"${next.episode.title}\"")
         return episodes.getQueue().firstOrNull { it.episode.id == next.episode.id } ?: next

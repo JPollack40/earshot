@@ -53,7 +53,8 @@ class EarshotApp : Application() {
         // (last good copy) before anything reads them.
         com.earshot.app.data.CrashReports.install(this)
         com.earshot.app.data.RemoteConfig.load(this)
-        db = AppDatabase.build(this)
+        // Row 25 (A1): keeps a copy before an upgrade, and finishes (or undoes) a restore.
+        db = com.earshot.app.data.LibrarySafety.open(this)
         repository = Repository(this, db)
         // Generated chapters (phase 11) are used when the feed and the audio file have none.
         chapters.fallback = { ep -> ai.chapters(ep.id) }

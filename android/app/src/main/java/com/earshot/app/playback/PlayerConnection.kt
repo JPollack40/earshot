@@ -179,6 +179,7 @@ class PlayerConnection(private val app: EarshotApp) {
             // The service checks this flag before starting the next queued episode.
             if (playbackState == Player.STATE_ENDED && _sleep.value == SleepTimer.EndOfEpisode) {
                 _sleep.value = SleepTimer.Off
+                SleepHold.saveTimer(app, null)
             }
         }
     }
@@ -296,24 +297,71 @@ class PlayerConnection(private val app: EarshotApp) {
         it.seekTo(positionMs)
     }
 
-    fun setSleepTimer(minutes: Int?) {
+    /**
+     * Sets (or with null, clears) a sleep timer of [minutes]. [fromEpisodeId] / [fromPositionMs] say
+     * what was playing and where, so an episode that ends under the timer can go back there (row 25).
+     * Row 25 (A17): the end time is saved, so the timer comes back if Android restarts the app.
+     */
+    fun setSleepTimer(minutes: Int?, fromEpisodeId: String? = _state.value.episodeId, fromPositionMs: Long = _state.value.positionMs) {
         sleepJob?.cancel()
         if (minutes == null) {
             _sleep.value = SleepTimer.Off
+            SleepHold.saveTimer(app, null)
             return
         }
-        val endsAt = System.currentTimeMillis() + minutes * 60_000L
+        val now = System.currentTimeMillis()
+        val endsAt = now + minutes * 60_000L
+        SleepHold.saveTimer(app, SavedSleepTimer(SavedSleepTimer.KIND_AT, endsAt, now, fromEpisodeId, fromPositionMs))
+        runTimerUntil(endsAt)
+    }
+
+    private fun runTimerUntil(endsAt: Long) {
+        sleepJob?.cancel()
         _sleep.value = SleepTimer.At(endsAt)
         sleepJob = app.appScope.launch {
-            delay(minutes * 60_000L)
+            delay((endsAt - System.currentTimeMillis()).coerceAtLeast(0))
             withController { it.pause() } // phase 17: also when only the car or the service is connected
             _sleep.value = SleepTimer.Off
+            SleepHold.saveTimer(app, null)
         }
     }
 
-    fun sleepAtEndOfEpisode() {
+    fun sleepAtEndOfEpisode(fromEpisodeId: String? = _state.value.episodeId, fromPositionMs: Long = _state.value.positionMs) {
         sleepJob?.cancel()
         _sleep.value = SleepTimer.EndOfEpisode
+        SleepHold.saveTimer(
+            app,
+            SavedSleepTimer(SavedSleepTimer.KIND_END_OF_EPISODE, 0, System.currentTimeMillis(), fromEpisodeId, fromPositionMs),
+        )
+    }
+
+    private var sleepRestored = false
+
+    /**
+     * Row 25 (A17): brings back a sleep timer saved before Android stopped the app, with the time it
+     * had left. Runs once per process (from here and from the playback service's start).
+     */
+    @Synchronized
+    fun restoreSleepTimer() {
+        if (sleepRestored) return
+        sleepRestored = true
+        if (_sleep.value != SleepTimer.Off) return
+        val saved = SleepHold.savedTimer(app)
+        when (val t = SavedSleepTimer.restore(saved, System.currentTimeMillis())) {
+            is SleepTimer.At -> {
+                android.util.Log.i("PlayerConnection", "Sleep timer restored: ${(t.endsAtMs - System.currentTimeMillis()) / 1000} s left")
+                runTimerUntil(t.endsAtMs)
+            }
+            SleepTimer.EndOfEpisode -> {
+                android.util.Log.i("PlayerConnection", "Sleep timer restored: end of episode")
+                _sleep.value = SleepTimer.EndOfEpisode
+            }
+            SleepTimer.Off -> if (saved != null) SleepHold.saveTimer(app, null)
+        }
+    }
+
+    init {
+        restoreSleepTimer()
     }
 
     private companion object {
