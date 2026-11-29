@@ -104,7 +104,8 @@ object LibrarySafety {
         val dir = safetyDir(context).apply { mkdirs() }
         val dest = File(dir, upgradeCopyName(version, System.currentTimeMillis()))
         // Nothing else has the database open yet (Application.onCreate runs before any service).
-        SQLiteDatabase.openDatabase(live.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+        // Read-write, as the restore check always opened it: VACUUM INTO writes a new file.
+        SQLiteDatabase.openDatabase(live.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
             val sqlite = db.rawQuery("select sqlite_version()", null).use { if (it.moveToFirst()) it.getString(0) else null }
             if (supportsVacuumInto(sqlite)) {
                 deleteWithSideFiles(dest)

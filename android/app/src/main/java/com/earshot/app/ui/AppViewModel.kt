@@ -587,6 +587,40 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---- Row 25 (A17): episodes that ended while a sleep timer was running ----
+
+    /** Waiting for "Did you hear the end?": not marked played or archived until she answers. */
+    val heldAfterSleep = com.earshot.app.playback.SleepHold.held(app)
+
+    /** Held episodes she chose to answer later; asked again next time the app opens. */
+    var heldAskLater by mutableStateOf(emptySet<String>())
+        private set
+
+    /** She heard it: finished as usual (marked played, out of New Episodes, download tidy-up). */
+    fun heldHeard(id: String) {
+        viewModelScope.launch {
+            repo.setPlayed(id, true)
+            com.earshot.app.playback.SleepHold.release(app, id)
+            app.cleanupDownloads("finished after sleep timer")
+            app.sync.request("finished after sleep timer")
+        }
+    }
+
+    /** She didn't: back to the front of the queue, where the sleep timer was set (or the start). */
+    fun heldNotHeard(held: com.earshot.app.playback.HeldEpisode) {
+        viewModelScope.launch {
+            repo.episodes.savePosition(held.id, held.resumeMs, System.currentTimeMillis())
+            repo.queueFirst(held.id)
+            com.earshot.app.playback.SleepHold.release(app, held.id)
+            app.sync.request("not finished after sleep timer")
+            say("Back at the front of the queue")
+        }
+    }
+
+    fun heldLater(id: String) {
+        heldAskLater = heldAskLater + id
+    }
+
     fun cancelRestore() {
         restoreCandidate = null
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.earshot.app.data.Backup.discardInspected(app) }
