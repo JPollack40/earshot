@@ -30,6 +30,7 @@ Edge Functions > the function > Code, paste the file, Deploy updates. Secrets li
 | `new-episodes` | Runs every 15 minutes (pg_cron): new episodes for every subscribed feed, push notifications, leftover bookmark titles; row 33b: followed people's new episodes (Podcast Index by person) and the pushes for topic alerts, followed people and missed sends | Podcast Index and Gemini keys, `FCM_SERVICE_ACCOUNT`, `NEW_EPISODES_SECRET` |
 | `handoff-push` | Phase 20: tells your phones another device took playback | `FCM_SERVICE_ACCOUNT` |
 | `friend-push` | Row 33b: pushes a send to the friend's phone right away (only the sender can ask, once per send) | `FCM_SERVICE_ACCOUNT` |
+| `delete-account` | Row 30: "Delete my account" (self-service from phone and web, and per friend from the owner console; typed DELETE; owner accounts refused). Needs `020_account_delete.sql`. Verify JWT off | none (service key provided by Supabase) |
 
 ### Phase 16: switches and keys
 

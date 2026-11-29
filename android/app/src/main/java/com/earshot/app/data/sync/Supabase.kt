@@ -84,6 +84,24 @@ class Supabase(context: Context) {
         _session.value = null
     }
 
+    /**
+     * Row 30 (I3): checks [current] by signing in with it again (so someone holding an unlocked phone
+     * can't change it), then saves [next]. The phone stays signed in; other devices stay signed in too.
+     */
+    suspend fun changePassword(current: String, next: String) = withContext(Dispatchers.IO) {
+        val email = _session.value?.email ?: throw SupabaseException(401, "Not signed in")
+        val body = JSONObject().put("email", email).put("password", current)
+        val res = try {
+            request("POST", "/auth/v1/token?grant_type=password", body.toString(), auth = false)
+        } catch (e: SupabaseException) {
+            if (e.status == 400) throw SupabaseException(400, "Your current password isn't right.")
+            throw e
+        }
+        saveTokens(JSONObject(res), email)
+        authed("PUT", "/auth/v1/user", JSONObject().put("password", next).toString(), null)
+        Unit
+    }
+
     private fun saveTokens(o: JSONObject, email: String? = null) {
         val user = o.optJSONObject("user")
         val expiresIn = o.optLong("expires_in", 3600)

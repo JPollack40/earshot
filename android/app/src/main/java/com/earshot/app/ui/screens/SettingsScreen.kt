@@ -108,6 +108,7 @@ fun SettingsScreen(vm: AppViewModel) {
             }
             if (show("Sync")) {
                 AccountSection(vm)
+                AccountTools(vm, divider) // row 30: exports, change password, delete my account
                 divider()
             }
 
@@ -430,6 +431,19 @@ fun SettingsScreen(vm: AppViewModel) {
                     modifier = Modifier.padding(horizontal = 8.dp),
                 ) { Text("Report a problem") }
                 if (reporting) ReportProblemDialog(vm, onDismiss = { reporting = false })
+                // Row 30 (I1): the privacy page, on the web player (opens without signing in).
+                val context = androidx.compose.ui.platform.LocalContext.current
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(android.content.Intent.ACTION_VIEW, PRIVACY_URL.toUri())
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    },
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                ) { Text("What Earshot stores about you") }
             }
         }
     }

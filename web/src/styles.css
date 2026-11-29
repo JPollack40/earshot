@@ -283,3 +283,14 @@ mark { background: none; color: var(--accent); font-weight: 700; }
 .fy-hit { display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 2px; }
 .fy-link { display: flex; gap: 12px; align-items: flex-start; margin: 10px 14px; }
 .strong { font-weight: 600; }
+
+/* Row 30: Account page, privacy page, owner console's per-person actions */
+.owner-field input[type="password"], .owner-field input[type="text"] { max-width: 340px; }
+.owner-manage { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 150px; }
+.owner-manage p { margin: 4px 0; }
+.privacy-body { max-width: 720px; padding: 4px 16px 40px; line-height: 1.55; }
+.privacy-body h2 { font-size: 17px; margin: 22px 0 6px; }
+.privacy-body ul { padding-left: 20px; }
+.privacy-body li { margin: 6px 0; }
+.privacy-body code { font-size: 0.9em; }
+.privacy .bar h1 { font-size: 18px; }

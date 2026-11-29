@@ -21,3 +21,4 @@ When a rule changes, change it in both places and add a case here.
 | `triage.json` (row 36) | `Triage` (`TriageVectorsTest.kt`) | `triage.ts` (`tests/triage.test.ts`) |
 | `pullCursor.json` | `sync/PullCursor` | `syncCursor.ts` (also used by `supabase/tests/sync_overlap.test.mjs`) |
 | `quoteMatch.json` | none: the `ai` function checks quotes on the server | `supabase/tests/quote_match.test.mjs` runs `supabase/functions/ai/index.ts` `quoteFound` |
+| `exports.json` | `Exports.opml` / `Exports.listensCsv` | `exports.ts buildOpml` / `buildListensCsv` |

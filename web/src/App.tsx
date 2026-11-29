@@ -25,6 +25,8 @@ import { WhatsNew } from "./screens/WhatsNew";
 import { ConfigBanner } from "./screens/ConfigBanner";
 import { HandoffBanner } from "./screens/HandoffBanner";
 import { OwnerPage } from "./screens/Owner";
+import { AccountPage } from "./screens/Account";
+import { PrivacyPage } from "./screens/Privacy";
 import { startHandoff } from "./handoff";
 import { actionFor, stepSpeed } from "./shortcuts";
 import { ShortcutsSheet } from "./screens/ShortcutsSheet";
@@ -52,7 +54,9 @@ export type Route =
   | { name: "browseCategories" }
   | { name: "browseSettings" }
   | { name: "owner" }
-  | { name: "forYou"; shareId?: string };
+  | { name: "forYou"; shareId?: string }
+  | { name: "account" }
+  | { name: "privacy" };
 
 export function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
@@ -69,6 +73,13 @@ export function App() {
   });
   const s = store.useStore();
   const p = player.usePlayer();
+  // Row 30 (I1): the privacy page opens at #privacy, signed in or not (linked from the phone and sign-in).
+  const [privacyLink, setPrivacyLink] = useState(() => window.location.hash === "#privacy");
+  useEffect(() => {
+    const onHash = () => setPrivacyLink(window.location.hash === "#privacy");
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
 
   useEffect(() => {
     void supabase.auth.getSession().then(({ data }) => setSession(data.session));
@@ -174,6 +185,16 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  if (privacyLink) {
+    return (
+      <PrivacyPage
+        onBack={() => {
+          history.replaceState(null, "", window.location.pathname + window.location.search);
+          setPrivacyLink(false);
+        }}
+      />
+    );
+  }
   if (session === undefined) return <div className="center muted">Loading…</div>;
   if (!session)
     return (
@@ -217,6 +238,8 @@ export function App() {
       {route.name === "browseSettings" && <BrowseSettingsPage nav={nav} />}
       {route.name === "owner" && <OwnerPage nav={nav} />}
       {route.name === "forYou" && <ForYouPage key={route.shareId ?? ""} nav={nav} shareId={route.shareId} />}
+      {route.name === "account" && <AccountPage nav={nav} />}
+      {route.name === "privacy" && <PrivacyPage onBack={nav.back} />}
       <WhatsNew />
       {shortcutsOpen && <ShortcutsSheet onClose={() => setShortcutsOpen(false)} />}
     </>

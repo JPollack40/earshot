@@ -148,4 +148,33 @@ class SharedVectorsTest {
             }
         }
     }
+
+    // Row 30 (H13): the OPML and CSV exports.
+    @Test
+    fun exports() {
+        val v = vectors("exports.json")
+        for (c in v.getJSONArray("opml").objects()) {
+            val feeds = c.getJSONArray("feeds").objects().map { com.earshot.app.data.feed.OpmlFeed(it.getString("title"), it.getString("url")) }
+            assertEquals(c.getString("name"), c.getString("expected"), com.earshot.app.data.export.Exports.opml(feeds, c.getLong("createdMs")))
+        }
+        for (c in v.getJSONArray("csv").objects()) {
+            val listens = c.getJSONArray("listens").objects().map { o ->
+                com.earshot.app.data.db.Listen(
+                    id = o.getString("id"),
+                    episodeId = o.getString("episode_id"),
+                    feedUrl = o.getString("feed_url"),
+                    podcastTitle = o.getString("podcast_title"),
+                    episodeTitle = o.getString("episode_title"),
+                    startedAt = o.getLong("started_at"),
+                    endedAt = o.getLong("ended_at"),
+                    listenedMs = o.getLong("listened_ms"),
+                    fromMs = o.optLong("from_ms", 0),
+                    toMs = o.getLong("to_ms"),
+                    speed = o.getDouble("speed").toFloat(),
+                    device = o.getString("device"),
+                )
+            }
+            assertEquals(c.getString("name"), c.getString("expected"), com.earshot.app.data.export.Exports.listensCsv(listens))
+        }
+    }
 }

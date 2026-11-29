@@ -136,6 +136,10 @@ export function Sidebar({ tab, nav, activeFeed, page }: { tab: Tab | null; nav: 
         <a className="side-small" href={ANDROID_APP_URL} target="_blank" rel="noreferrer" title="Download the Android app (latest release on GitHub)">
           ⬇ Get the Android app
         </a>
+        <button className="side-small" title="Password, export, privacy, delete account" onClick={() => nav.open({ name: "account" })}>
+          <Icon name="account" size={16} />
+          Account
+        </button>
         <button className="side-small" title="Sign out" onClick={signOut}>
           <Icon name="signOut" size={16} />
           Sign out

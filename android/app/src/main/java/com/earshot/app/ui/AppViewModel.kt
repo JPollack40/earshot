@@ -54,6 +54,9 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
 import com.earshot.app.data.LibraryCheckup.Kind as K
 
 sealed interface Screen {
@@ -1377,6 +1380,114 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 app.sync.supabase.signOut()
                 signingOut = false
             }
+        }
+    }
+
+    // ---- Row 30: change password (I3), delete account (I2), exports (H13) ----
+    var accountBusy by mutableStateOf(false)
+        private set
+    var accountError by mutableStateOf<String?>(null)
+        private set
+
+    fun clearAccountError() {
+        accountError = null
+    }
+
+    /** Checks the current password, then saves the new one. [onDone] runs only when it worked. */
+    fun changePassword(current: String, next: String, again: String, onDone: () -> Unit) {
+        if (accountBusy) return
+        com.earshot.app.data.sync.AccountRules.passwordProblem(current, next, again)?.let {
+            accountError = it
+            return
+        }
+        viewModelScope.launch {
+            accountBusy = true
+            accountError = null
+            try {
+                app.sync.supabase.changePassword(current, next)
+                say("Password changed. Use the new one on the web too.")
+                onDone()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                accountError = e.message ?: "Couldn't change the password"
+            } finally {
+                accountBusy = false
+            }
+        }
+    }
+
+    /**
+     * Deletes the account and everything in it on the server (delete-account function), then signs out
+     * here. The phone keeps its library unless [clearPhone], which empties it and restarts Earshot.
+     */
+    fun deleteAccount(typed: String, clearPhone: Boolean, onDone: () -> Unit) {
+        if (accountBusy || !com.earshot.app.data.sync.AccountRules.deleteConfirmed(typed)) return
+        viewModelScope.launch {
+            accountBusy = true
+            accountError = null
+            try {
+                val res = app.sync.supabase.function("delete-account", org.json.JSONObject().put("confirm", typed))
+                if (!res.optBoolean("ok")) throw java.io.IOException(res.optString("error").ifBlank { "The server didn't confirm the delete" })
+                app.sync.supabase.signOut()
+                onDone()
+                if (clearPhone) {
+                    com.earshot.app.data.ClearPhone.clearAndRestart(app)
+                } else {
+                    say("Account deleted. This phone kept its library; you're signed out.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                accountError = when ((e as? com.earshot.app.data.sync.SupabaseException)?.status) {
+                    404 -> "The delete-account function isn't set up on the server yet."
+                    else -> e.message ?: "Couldn't delete the account"
+                }
+            } finally {
+                accountBusy = false
+            }
+        }
+    }
+
+    /** Subscriptions (this phone's library, without the phone-only Articles show) as OPML. */
+    fun exportOpml(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val feeds = repo.podcasts.getAll()
+                    .filter { !com.earshot.app.data.articles.Articles.isLocalFeed(it.feedUrl) }
+                    .map { com.earshot.app.data.feed.OpmlFeed(it.title, it.feedUrl) }
+                val text = com.earshot.app.data.export.Exports.opml(feeds, System.currentTimeMillis())
+                writeText(uri, text, bom = false)
+                say("Saved ${feeds.size} subscriptions")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say("Export failed: ${e.message}")
+            }
+        }
+    }
+
+    /** Listening history (phone, car and web, as synced to this phone) as CSV. */
+    fun exportListensCsv(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val listens = app.db.listens().observeAll().first()
+                writeText(uri, com.earshot.app.data.export.Exports.listensCsv(listens), bom = true)
+                say("Saved ${listens.size} listening stretches")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say("Export failed: ${e.message}")
+            }
+        }
+    }
+
+    /** UTF-8 text to a file the person chose; CSV gets a byte-order mark so Excel reads accents right. */
+    private suspend fun writeText(uri: Uri, text: String, bom: Boolean) = withContext(Dispatchers.IO) {
+        val out = app.contentResolver.openOutputStream(uri, "wt") ?: throw java.io.IOException("Couldn't open the file")
+        out.use {
+            if (bom) it.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
+            it.write(text.toByteArray(Charsets.UTF_8))
         }
     }
 
