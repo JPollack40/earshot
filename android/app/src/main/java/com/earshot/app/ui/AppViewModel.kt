@@ -589,20 +589,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cancelRestore() {
         restoreCandidate = null
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.earshot.app.data.Backup.discardInspected(app) }
     }
 
-    /** Replaces everything on this phone with the chosen backup and restarts the app. */
+    /**
+     * Replaces everything on this phone with the chosen (already proven) backup and restarts the app.
+     * Row 25 (A1): runs off the main thread; the current library is kept until the restored one opens.
+     */
     fun confirmRestore() {
         restoreCandidate = null
-        try {
-            com.earshot.app.data.Backup.restoreAndRestart(app)
-        } catch (e: Exception) {
-            say("Restore failed: ${e.message}")
+        backupBusy = true
+        viewModelScope.launch {
+            try {
+                com.earshot.app.data.Backup.restoreAndRestart(app)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say("Restore failed: ${e.message}")
+            } finally {
+                backupBusy = false
+            }
         }
     }
 
     init {
         player.connect()
+        // Row 25 (A1): a restored backup that didn't open was undone at start.
+        if (com.earshot.app.data.LibrarySafety.takeRestoreRolledBack(app)) {
+            say("The restore didn't finish, so your previous library was kept")
+        }
         // Phase 13: the Latest tab became a smart playlist (made once per phone).
         viewModelScope.launch {
             val prefs = app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
