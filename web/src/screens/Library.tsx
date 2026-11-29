@@ -9,7 +9,8 @@ import { Glyph, Icon } from "./Icons";
 import { ANDROID_APP_URL, AppearanceMenu, Hero, newCounts, signOut } from "./Sidebar";
 import { PlaylistsTab, TidyPanel, tidyLabel } from "./Playlists";
 
-export type Tab = "queue" | "new" | "latest" | "playlists" | "podcasts";
+import type { Tab } from "../router";
+export type { Tab };
 
 export function Library({ nav, tab }: { nav: Nav; tab: Tab }) {
   const s = store.useStore();

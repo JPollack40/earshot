@@ -17,7 +17,7 @@ import {
 } from "../transcript";
 import type { EpisodeRow } from "../types";
 import { formatClock, searchTerms } from "../util";
-import { Art, ArtLink, PodcastLink, type Nav } from "./common";
+import { Art, ArtLink, PodcastLink, Sheet, type Nav } from "./common";
 import { Glyph } from "./Icons";
 
 // Phase 6 pages: an episode's transcript, all bookmarks, and search across transcripts.
@@ -386,8 +386,7 @@ export function BookmarkDialog({ bookmark, transcript, onClose }: { bookmark: Bo
     onClose();
   };
   return (
-    <div className="scrim" onClick={onClose}>
-      <div className="sheet" role="dialog" aria-label="Bookmark" onClick={(ev) => ev.stopPropagation()}>
+    <Sheet label="Bookmark" onClose={onClose}>
         <div className="sheet-title">{bookmark.title || `Bookmark at ${formatClock(bookmark.position_ms)}`}</div>
         <div className="meta">
           {bookmark.episode_title}
@@ -449,8 +448,7 @@ export function BookmarkDialog({ bookmark, transcript, onClose }: { bookmark: Bo
             <button onClick={() => setConfirmDelete(true)}>Delete</button>
           )}
         </div>
-      </div>
-    </div>
+    </Sheet>
   );
 }
 

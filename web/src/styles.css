@@ -221,3 +221,10 @@ mark { background: none; color: var(--accent); font-weight: 700; }
 .shortcuts td { padding: 4px 12px 4px 0; vertical-align: top; }
 .shortcuts kbd { display: inline-block; min-width: 22px; text-align: center; padding: 1px 6px; margin-right: 4px; border-radius: 5px; border: 1px solid var(--line); background: var(--surface2); font: inherit; font-size: 12px; }
 .shortcuts > button { margin-left: 14px; }
+
+/* Row 31 (G7): dialogs and the error screen. */
+.sheet:focus { outline: none; }
+.screen-error { margin: 16px 14px; padding: 16px 0; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.screen-error > p { padding: 0 14px; margin: 6px 0 10px; font-size: 14px; }
+.screen-error .actions { padding: 0 14px; }
+.screen-error-details { margin: 0 14px; padding: 10px; max-height: 40vh; overflow: auto; background: var(--surface2); border-radius: 8px; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
