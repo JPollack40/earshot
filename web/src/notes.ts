@@ -4,6 +4,7 @@ import { callFunction, supabase } from "./supabase";
 import { normalize, parseTranscript, type Segment } from "./transcript";
 import type { EpisodeRow } from "./types";
 import { searchTerms } from "./util";
+import { keytermsFor } from "./terms";
 
 // Transcripts and bookmarks (phase 6), synced with the same Supabase tables as the phone
 // (supabase/migrations/002_transcripts_bookmarks.sql). Bookmarks are all kept here; for transcripts
@@ -410,11 +411,14 @@ export async function transcribeWithGemini(e: EpisodeRow) {
     // No saved parts.
   }
   let parts = 1;
+  // Row 33 (E1): the show's Names and terms go to Deepgram as key terms, so names come out spelt right.
+  const { findPodcast } = await import("./store");
+  const keyterms = keytermsFor(e.feed_url, findPodcast(e.feed_url));
   setTranscribing(e.id, { kind: "running", part, parts });
   try {
     for (;;) {
       const { data, error } = await supabase.functions.invoke("transcribe", {
-        body: { audioUrl: e.audio_url, mimeType: e.mime_type, durationMs: e.duration_ms, part },
+        body: { audioUrl: e.audio_url, mimeType: e.mime_type, durationMs: e.duration_ms, part, keyterms },
       });
       if (error) {
         let msg = error.message;
