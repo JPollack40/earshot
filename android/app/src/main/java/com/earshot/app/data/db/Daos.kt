@@ -117,6 +117,10 @@ interface PodcastDao {
     @Query("UPDATE podcasts SET smartSpeedStrength = :strength WHERE id = :id")
     suspend fun setSmartSpeedStrength(id: Long, strength: String?)
 
+    /** Row 35 (B4): this show's "counts as finished" threshold; this phone only, so not marked dirty. */
+    @Query("UPDATE podcasts SET finishThresholdMs = :ms WHERE id = :id")
+    suspend fun setFinishThreshold(id: Long, ms: Long?)
+
     @Query("DELETE FROM podcasts WHERE id = :id")
     suspend fun delete(id: Long)
 

@@ -66,6 +66,7 @@ class EarshotApp : Application() {
             createNotificationChannel(NotificationChannel(CHANNEL_DOWNLOADS, "Downloads", NotificationManager.IMPORTANCE_LOW))
             createNotificationChannel(NotificationChannel(CHANNEL_TRANSCRIPTS, "Transcribing", NotificationManager.IMPORTANCE_LOW))
             createNotificationChannel(NotificationChannel(CHANNEL_DRIVE, "After a drive", NotificationManager.IMPORTANCE_LOW)) // phase 20
+            createNotificationChannel(NotificationChannel(CHANNEL_PLAYBACK, "Playback notices", NotificationManager.IMPORTANCE_LOW)) // row 35 (B5)
         }
         RefreshWorker.schedule(this)
         CleanupWorker.schedule(this)
@@ -142,5 +143,6 @@ class EarshotApp : Application() {
         const val CHANNEL_DOWNLOADS = "downloads"
         const val CHANNEL_TRANSCRIPTS = "transcripts"
         const val CHANNEL_DRIVE = "drive"
+        const val CHANNEL_PLAYBACK = "playback_notices"
     }
 }

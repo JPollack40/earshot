@@ -113,4 +113,19 @@ class SharedVectorsTest {
                 Spelling.keyterms(c.getJSONArray("terms").strings(), fixes(c.getJSONArray("fixes")), c.getJSONArray("people").strings()))
         }
     }
+
+    @Test
+    fun finishThreshold() {
+        val v = vectors("finishThreshold.json")
+        for (c in v.getJSONArray("cases").objects()) {
+            assertEquals(
+                c.getString("name"), c.getBoolean("finished"),
+                FinishRule.countsAsFinished(c.getLong("positionMs"), c.getLong("durationMs"), c.getLong("thresholdMs")),
+            )
+        }
+        for (c in v.getJSONArray("effective").objects()) {
+            val show = if (c.isNull("show")) null else c.getLong("show")
+            assertEquals(c.toString(), c.getLong("out"), FinishRule.effectiveMs(c.getLong("app"), show))
+        }
+    }
 }

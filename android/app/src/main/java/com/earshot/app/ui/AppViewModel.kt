@@ -81,6 +81,8 @@ sealed interface Screen {
     data object BrowseSettings : Screen
     /** A week, month or year in review, for the calendar period starting at [from]. */
     data class StatsReview(val kind: com.earshot.app.data.stats.ReviewKind, val from: Long) : Screen
+    /** Row 35 (D1): everything Earshot did without a tap, with Undo (Settings > Automation > Activity). */
+    data object Activity : Screen
 }
 
 /** Library tabs. Phase 7: Playlists added; the app opens on Podcasts. Phase 13: Browse replaced Latest. */
@@ -206,6 +208,34 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Phase 13: back up a little when resuming after a pause or interruption (synced). */
     val resumeRewind: StateFlow<Boolean> = Settings.resumeRewind(app)
+
+    // ---- Row 35: the activity log (D1), "Counts as finished" (B4), the muted-playback guard (B5) ----
+
+    val activity: StateFlow<List<com.earshot.app.data.db.ActivityEntry>> =
+        repo.observeActivity().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun undoActivity(entry: com.earshot.app.data.db.ActivityEntry) {
+        viewModelScope.launch {
+            val ok = repo.undoActivity(entry.id) { app.sync.sync("undo") }
+            if (ok) {
+                app.sync.request("activity undo")
+                val kind = com.earshot.app.data.ActivityLog.Kind.of(entry.kind)
+                val download = kind == com.earshot.app.data.ActivityLog.Kind.DOWNLOAD_DELETED || kind == com.earshot.app.data.ActivityLog.Kind.DOWNLOAD_FAILED
+                say(if (download) "Downloading again" else "Undone")
+            } else {
+                say("Can't undo that any more (the episode may have left the library, or downloads are at the storage limit)")
+            }
+        }
+    }
+
+    fun updateFinishThreshold(ms: Long) {
+        Settings.updatePlaybackDefaults(app) { it.copy(finishThresholdMs = ms) }
+        app.sync.request("settings")
+    }
+
+    val mutedGuard: StateFlow<Boolean> = Settings.mutedGuard(app)
+
+    fun updateMutedGuard(on: Boolean) = Settings.setMutedGuard(app, on)
 
     fun updateResumeRewind(on: Boolean) {
         Settings.setResumeRewind(app, on)

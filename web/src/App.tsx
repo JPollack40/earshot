@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
+import { countsAsFinished, effectiveThreshold } from "./finish";
 import { supabase } from "./supabase";
 import * as store from "./store";
 import * as player from "./player";
@@ -86,6 +87,13 @@ export function App() {
       store.setPlayed(e, true); // also takes it out of the queue
       const next = store.queue()[0];
       if (next) player.load(next, !stop);
+    };
+    // Row 35 (B4): leaving an episode with less than the "Counts as finished" time left marks it played.
+    player.hooks.onLeave = (e, positionMs, durationMs) => {
+      const st = store.getState();
+      const cur = st.episodes.get(e.id) ?? e;
+      if (cur.played) return;
+      if (countsAsFinished(positionMs, durationMs, effectiveThreshold(st.defaults.finishThresholdMs ?? 0, null))) store.setPlayed(cur, true);
     };
   }, []);
 

@@ -1046,6 +1046,7 @@ class PlaybackService : MediaLibraryService() {
                 val moved = PlaybackErrors.movedOnMessage(next.episode.title)
                 Toast.makeText(applicationContext, moved, Toast.LENGTH_LONG).show()
                 app.player.reportIssue(PlaybackIssue(moved, canRetry = false))
+                repo.logActivity(com.earshot.app.data.ActivityLog.Kind.CAR_MOVED_ON, moved, ids = listOf(next.episode.id))
                 errorRetries = 0
                 repo.queueFirst(next.episode.id)
                 load(next, EpisodeMedia.startPosition(next), play = true)
@@ -1055,6 +1056,49 @@ class PlaybackService : MediaLibraryService() {
         }
         showPlaybackError(text, kind)
         reportPlaybackError(error, kind, id)
+    }
+
+    // ---- Row 35 (B5): the muted-playback guard ----
+
+    private val mutedGuard = MutedGuard()
+    private var volumeJob: Job? = null
+
+    /** While playing (not in the car, setting on), checks the media volume once a second. */
+    private fun watchVolume(isPlaying: Boolean) {
+        volumeJob?.cancel()
+        volumeJob = null
+        mutedGuard.reset()
+        if (!isPlaying || !Settings.mutedGuard(app).value) return
+        volumeJob = scope.launch {
+            while (true) {
+                delay(1_000)
+                if (!player.isPlaying || inCar()) {
+                    mutedGuard.reset()
+                    continue
+                }
+                val muted = runCatching {
+                    audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0 || audioManager.isStreamMute(AudioManager.STREAM_MUSIC)
+                }.getOrDefault(false)
+                val id = player.currentMediaItem?.mediaId
+                val back = mutedGuard.sample(SystemClock.elapsedRealtime(), muted, id, player.currentPosition) ?: continue
+                mutedPause(id ?: continue, back)
+                break
+            }
+        }
+    }
+
+    /** Pauses, goes back to where the sound stopped and says why (notification, banner, activity log). */
+    private suspend fun mutedPause(id: String, backMs: Long) {
+        volumeJob = null // pausing below stops the watch; this coroutine must not cancel itself
+        val title = player.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty()
+        Log.i(TAG, "Muted guard: volume at zero, pausing \"$title\" and going back to $backMs ms")
+        player.pause()
+        seekFor(JumpCause.RESUME, backMs) // row 34 jump record: Earshot's own rewind
+        pausedAt = 0L // the rewind after a pause would move it again
+        val text = MutedGuard.message(title, backMs)
+        app.player.reportIssue(PlaybackIssue(text, canRetry = false))
+        MutedNotice.notify(applicationContext, text)
+        repo.logActivity(com.earshot.app.data.ActivityLog.Kind.MUTED_PAUSED, text, ids = listOf(id))
     }
 
     private fun isDownloaded(e: EpisodeWithPodcast): Boolean =
@@ -1088,6 +1132,7 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying && playingSince == 0L) playingSince = SystemClock.elapsedRealtime()
+            watchVolume(isPlaying) // row 35 (B5)
             if (!isPlaying) {
                 listening.finish()
                 scope.launch { savePosition() }
@@ -1232,7 +1277,7 @@ class PlaybackService : MediaLibraryService() {
         val prevEnded = player.playbackState == Player.STATE_ENDED
         scope.launch {
             if (prevId != null && prevId != target && !prevEnded) {
-                repo.episodes.savePosition(prevId, prevPos, System.currentTimeMillis())
+                repo.leaveEpisode(prevId, prevPos) // row 35 (B4): may count it as finished
             }
             val ep = repo.episodes.getWithPodcast(target) ?: return@launch
             repo.queueFirst(target)
@@ -1341,7 +1386,7 @@ class PlaybackService : MediaLibraryService() {
                         ?: throw IllegalArgumentException("Unknown episode ${requested.mediaId}")
                 }
                 if (prevId != null && prevId != ep.episode.id && !prevEnded) {
-                    repo.episodes.savePosition(prevId, prevPos, System.currentTimeMillis())
+                    repo.leaveEpisode(prevId, prevPos) // row 35 (B4): may count it as finished
                 }
                 repo.queueFirst(ep.episode.id)
                 val start = if (startPositionMs != C.TIME_UNSET && startPositionMs > 0) startPositionMs else resumeStart(ep)

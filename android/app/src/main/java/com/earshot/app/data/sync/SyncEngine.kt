@@ -372,6 +372,7 @@ class SyncEngine(private val app: EarshotApp) {
             .put("inboxKeep", t.inboxKeep)
             .put("adSkip", Settings.adSkip(app).value)
             .put("resumeRewind", Settings.resumeRewind(app).value)
+            .put("finishThresholdMs", d.finishThresholdMs) // row 35 (B4): the web player uses it too
         supabase.upsert("settings", "user_id", JSONArray().put(JSONObject().put("playback", playback).put("changed_at", changedAt)))
         Settings.markPlaybackClean(app, Settings.playbackChangedAt(app))
         return 1
@@ -386,14 +387,18 @@ class SyncEngine(private val app: EarshotApp) {
         val newlyQueued = mutableSetOf<String>()
         var anyPlayed = false
         var anyEpisode = false
+        // Row 35 (D1): episodes whose played state another device changed, with how they were here.
+        val playedChanges = mutableListOf<Pair<Episode, Boolean>>()
         n += pullTable("episodes", "rev_episodes") { o ->
             val r = applyEpisode(o)
             if (r != null) {
                 anyEpisode = true
                 if (r.queued) newlyQueued += o.getString("id")
                 if (r.played) anyPlayed = true
+                r.before?.let { playedChanges.add(it to o.optBoolean("played")) }
             }
         }
+        if (playedChanges.isNotEmpty()) logPlayedChanges(playedChanges)
         if (anyEpisode) repo.tidyQueueAfterSync(newlyQueued)
         if (anyPlayed) app.cleanupDownloads("sync")
         n += pullTable("settings", "rev_settings") { if (applySettings(it)) rulesChanged = true }
@@ -525,7 +530,30 @@ class SyncEngine(private val app: EarshotApp) {
         )
     }
 
-    private class Applied(val queued: Boolean, val played: Boolean)
+    /** [before] is the episode as it was here, when the played state changed. */
+    private class Applied(val queued: Boolean, val played: Boolean, val before: Episode? = null)
+
+    /**
+     * Row 35 (D1): one activity line per direction ("Sync marked 3 episodes played"), with Undo putting
+     * each back as it was on this phone (played state, position, New Episodes, place in the queue).
+     */
+    private suspend fun logPlayedChanges(changes: List<Pair<Episode, Boolean>>) {
+        for ((nowPlayed, group) in changes.groupBy { it.second }) {
+            val eps = group.map { it.first }
+            val verb = if (nowPlayed) "Sync marked played" else "Sync marked unplayed"
+            repo.logActivity(
+                com.earshot.app.data.ActivityLog.Kind.SYNC_PLAYED,
+                com.earshot.app.data.ActivityLog.episodesText(verb, eps.map { it.title }, null) + " (changed on another device)",
+                detail = com.earshot.app.data.ActivityLog.detailFor(eps.map { it.title }),
+                ids = eps.map { it.id },
+                undo = com.earshot.app.data.ActivityLog.Undo.Restore(
+                    eps.map {
+                        com.earshot.app.data.ActivityLog.Snap(it.id, it.played, it.positionMs, it.inInbox, it.queuePosition?.toInt())
+                    },
+                ),
+            )
+        }
+    }
 
     private suspend fun applyEpisode(o: JSONObject): Applied? {
         val id = o.getString("id")
@@ -583,7 +611,11 @@ class SyncEngine(private val app: EarshotApp) {
             changedAt = changedAt,
         )
         if (o.has("skipped_chapters")) episodeDao.applyRemoteSkippedChapters(id, skippedChaptersOf(o))
-        return Applied(queued = queuePosition != null && local.queuePosition == null, played = played && !local.played)
+        return Applied(
+            queued = queuePosition != null && local.queuePosition == null,
+            played = played && !local.played,
+            before = local.takeIf { it.played != played },
+        )
     }
 
     /** A podcast this phone doesn't have, for an episode queued elsewhere (kept hidden, like a preview). */
@@ -684,6 +716,7 @@ class SyncEngine(private val app: EarshotApp) {
                 skipBackMs = p.optLong("skipBackMs", cur.skipBackMs),
                 skipForwardMs = p.optLong("skipForwardMs", cur.skipForwardMs),
                 smartSpeedStrength = if (p.has("smartSpeedStrength")) SmartSpeedStrength.of(p.optString("smartSpeedStrength")) else cur.smartSpeedStrength,
+                finishThresholdMs = p.optLong("finishThresholdMs", cur.finishThresholdMs).coerceAtLeast(0),
             ),
             changedAt,
         )

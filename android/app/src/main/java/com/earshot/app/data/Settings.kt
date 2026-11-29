@@ -17,6 +17,8 @@ data class PlaybackDefaults(
     val skipForwardMs: Long = 30_000,
     /** Row 28 (B11): how hard Smart Speed shortens pauses. */
     val smartSpeedStrength: SmartSpeedStrength = SmartSpeedStrength.DEFAULT,
+    /** Row 35 (B4): "Counts as finished" with this little left (ms; 0 = at the end only). See [FinishRule]. */
+    val finishThresholdMs: Long = FinishRule.DEFAULT_MS,
 )
 
 /** The settings that actually apply to an episode: its podcast's overrides, else the defaults. */
@@ -83,6 +85,7 @@ object Settings {
                     skipBackMs = p.getLong("skip_back_ms", 15_000),
                     skipForwardMs = p.getLong("skip_forward_ms", 30_000),
                     smartSpeedStrength = SmartSpeedStrength.of(p.getString("smart_speed_strength", null)),
+                    finishThresholdMs = p.getLong("finish_threshold_ms", FinishRule.DEFAULT_MS),
                 ),
             ).also { playback = it }
         }
@@ -102,6 +105,7 @@ object Settings {
             .putLong("skip_back_ms", d.skipBackMs)
             .putLong("skip_forward_ms", d.skipForwardMs)
             .putString("smart_speed_strength", d.smartSpeedStrength.key)
+            .putLong("finish_threshold_ms", d.finishThresholdMs)
             .putLong("playback_changed_at", changedAt)
             .putBoolean("playback_dirty", dirty)
             .apply()
@@ -226,6 +230,21 @@ object Settings {
     fun applyRemoteResumeRewind(context: Context, on: Boolean) {
         resumeRewindState(context).value = on
         prefs(context).edit { putBoolean("resume_rewind", on) }
+    }
+
+    // ---- Row 35 (B5): pause when the media volume is at zero (this phone only) ----
+
+    private var mutedGuardFlow: MutableStateFlow<Boolean>? = null
+
+    fun mutedGuard(context: Context): StateFlow<Boolean> = mutedGuardState(context).asStateFlow()
+
+    private fun mutedGuardState(context: Context): MutableStateFlow<Boolean> = synchronized(this) {
+        mutedGuardFlow ?: MutableStateFlow(prefs(context).getBoolean("muted_guard", true)).also { mutedGuardFlow = it }
+    }
+
+    fun setMutedGuard(context: Context, on: Boolean) {
+        mutedGuardState(context).value = on
+        prefs(context).edit { putBoolean("muted_guard", on) }
     }
 
     // ---- Time saved ----

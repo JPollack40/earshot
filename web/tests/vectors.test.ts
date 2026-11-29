@@ -6,6 +6,7 @@ import type { EpisodeRow, PodcastRow } from "../src/types";
 import { feedKey } from "../src/util";
 import { pickRange } from "../src/markRange";
 import * as spelling from "../src/spelling";
+import { countsAsFinished, effectiveThreshold } from "../src/finish";
 import { filtersOf, normalize, select, words, type PlaylistRow } from "../src/playlists";
 import { groupByDay, howFar, openByDefault, trail, type HistoryListen } from "../src/history";
 
@@ -95,5 +96,11 @@ describe("shared test vectors", () => {
     for (const c of v.apply) expect(spelling.apply(c.text, c.fixes), c.name).toEqual(c.pieces);
     for (const c of v.suggest) expect(spelling.suggest(c.title, c.author, c.people), c.title).toEqual(c.out);
     for (const c of v.keyterms) expect(spelling.keyterms(c.terms, c.fixes, c.people)).toEqual(c.out);
+  });
+
+  test("finishThreshold", () => {
+    const v = vectors("finishThreshold.json");
+    for (const c of v.cases) expect(countsAsFinished(c.positionMs, c.durationMs, c.thresholdMs), c.name).toBe(c.finished);
+    for (const c of v.effective) expect(effectiveThreshold(c.app, c.show)).toBe(c.out);
   });
 });

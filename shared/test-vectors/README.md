@@ -17,3 +17,4 @@ When a rule changes, change it in both places and add a case here.
 | `spelling.json` | `transcript/Spelling` (row 33) | `spelling.ts` |
 | `recentlyPlayed.json` | `RecentlyPlayed.group` / `howFar` / `openByDefault` (in `data/history/WhereWasITest.kt`) | `history.ts groupByDay` / `howFar` / `openByDefault` |
 | `trail.json` | `EpisodeTrail.points` (in `data/history/WhereWasITest.kt`) | `history.ts trail` |
+| `finishThreshold.json` | `FinishRule.countsAsFinished` / `effectiveMs` | `finish.ts countsAsFinished` / `effectiveThreshold` |
