@@ -55,7 +55,8 @@ class ArticleWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         return try {
             if (app.db.episodes().get(id) != null) {
                 app.repository.queueLast(id) // already made: just queue it again
-                notifyDone("Already in Articles", "Added to the end of your queue.")
+                app.db.episodes().setInInbox(id, true) // and back in New Episodes
+                notifyDone("Already in Articles", "Added to the end of your queue and to New Episodes.")
                 return Result.success()
             }
             val html = Http.getText(url)
@@ -65,7 +66,7 @@ class ArticleWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 return Result.failure()
             }
             make(app, id, url, article)
-            notifyDone("Article ready", "\"${article.title}\" is at the end of your queue.")
+            notifyDone("Article ready", "\"${article.title}\" is at the end of your queue and in New Episodes.")
             prune(app)
             Result.success()
         } catch (e: CancellationException) {
@@ -122,6 +123,7 @@ class ArticleWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             )
             app.transcripts.save(id, SOURCE, segments, timed = true)
             app.repository.queueLast(id)
+            app.db.episodes().setInInbox(id, true) // Serena: articles go in the queue AND New Episodes (phone only, never synced)
         } catch (e: Exception) {
             out.delete()
             throw e

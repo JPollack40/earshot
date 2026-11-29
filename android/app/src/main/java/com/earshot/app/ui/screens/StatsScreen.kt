@@ -47,6 +47,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -134,11 +135,32 @@ fun StatsScreen(vm: AppViewModel) {
 private fun LibraryCheckupSection(vm: AppViewModel) {
     LaunchedEffect(Unit) { vm.refreshCheckup() }
     val list = vm.checkup ?: return
-    Section("Library check-up") {
-        if (list.isEmpty()) {
-            Hint("All tidy: nothing to suggest.")
-            return@Section
+    if (list.isEmpty()) {
+        Section("Library check-up") { Hint("All tidy: nothing to suggest.") }
+        return
+    }
+    // Collapsed by default so a long list doesn't take over the page; the header shows the count.
+    var open by rememberSaveable { mutableStateOf(false) }
+    val count = if (list.size == 1) "1 suggestion" else "${list.size} suggestions"
+    Section(null) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClickLabel = if (open) "Hide suggestions" else "Show suggestions") { open = !open }
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Library check-up", style = MaterialTheme.typography.titleSmall)
+                Text(count, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                modifier = Modifier.rotate(if (open) 90f else 0f),
+            )
         }
+        if (!open) return@Section
         Hint("Suggestions only. Nothing changes until you tap one.")
         list.forEach { f ->
             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {

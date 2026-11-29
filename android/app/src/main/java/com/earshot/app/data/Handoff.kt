@@ -36,6 +36,9 @@ object Handoff {
         val updatedAt: Long,
     )
 
+    /** A push from the server says another device just took playback: check now (PlaybackService listens). */
+    val nudges = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
     /** False once the server says the handoff function isn't there (013 not run): stops trying until the app restarts. */
     @Volatile private var available = true
 
