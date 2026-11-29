@@ -395,6 +395,9 @@ const PARTS_KEY = (id: string) => `earshot.transcribe.${id}`;
 export async function transcribeWithGemini(e: EpisodeRow) {
   if (state.transcribing.get(e.id)?.kind === "running") return;
   cancelled.delete(e.id);
+  // "Make my own transcript": this replaces one that's already saved (usually the feed's, which can
+  // leave out the ads). Ads, chapters and summaries made from the old one are made again afterwards.
+  const replacing = state.transcripts.has(e.id);
   let segments: Segment[] = [];
   let part = 0;
   try {
@@ -447,6 +450,11 @@ export async function transcribeWithGemini(e: EpisodeRow) {
       // Nothing to clean up.
     }
     setTranscribing(e.id, null);
+    if (replacing) {
+      const [ai, store] = await Promise.all([import("./ai"), import("./store")]);
+      const podcastTitle = store.getState().podcasts.get(e.feed_url)?.title ?? "";
+      void ai.remakeAfterNewTranscript(e, podcastTitle);
+    }
   } catch (err) {
     if (!cancelled.has(e.id)) setTranscribing(e.id, { kind: "failed", error: err instanceof Error ? err.message : String(err) });
   }

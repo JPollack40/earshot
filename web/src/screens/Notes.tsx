@@ -267,7 +267,7 @@ export function TranscriptPage({ episodeId, focusMs, nav }: { episodeId: string;
           items={[
             { label: "Export bookmarks (.md)", onClick: run(() => exportEpisodeBookmarks(episodeId)) },
             { label: "Export transcript (.md)", onClick: run(() => exportTranscript(episodeId)), hidden: !t },
-            { label: t && t.source !== "feed" ? "Transcribe again with Deepgram" : "Transcribe with Deepgram", onClick: () => e && void notes.transcribeWithGemini(e), hidden: !canTranscribe },
+            { label: !t ? "Transcribe with Deepgram" : t.source === "feed" ? "Make my own transcript (Deepgram)" : "Transcribe again with Deepgram", onClick: () => e && void notes.transcribeWithGemini(e), hidden: !canTranscribe },
             { label: "Play from the start", onClick: () => setMessage(playFrom(episodeId, 0)), hidden: !e },
           ]}
         />
@@ -287,7 +287,7 @@ export function TranscriptPage({ episodeId, focusMs, nav }: { episodeId: string;
         <div className="notice">
           <span className="g-spin" aria-hidden="true" />
           <span className="grow">
-            Transcribing with Deepgram{transcribing.parts > 1 ? `: part ${Math.min(transcribing.part + 1, transcribing.parts)} of ${transcribing.parts}` : "…"}. Keep this page open; it usually takes about a minute.
+            {t ? "Making your own transcript with Deepgram" : "Transcribing with Deepgram"}{transcribing.parts > 1 ? `: part ${Math.min(transcribing.part + 1, transcribing.parts)} of ${transcribing.parts}` : "…"}. Keep this page open; it usually takes about a minute.
           </span>
           <button className="text" onClick={() => notes.cancelTranscription(episodeId)}>
             Cancel

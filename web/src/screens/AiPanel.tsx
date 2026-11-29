@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AD_SKIP_LABELS, AD_TO_END, askEpisode, generate, useAiState, useEpisodeAi, type AiKind, type EpisodeAnswer } from "../ai";
 import type { Chapter } from "../feed";
+import * as notes from "../notes";
 import * as player from "../player";
 import * as store from "../store";
 import type { EpisodeRow, PlaybackDefaults } from "../types";
@@ -18,6 +19,10 @@ export function AiPanel({ episode, podcastTitle, prefs, chapters }: { episode: E
   const err = (k: AiKind) => s.errors.get(key(k));
   const make = (k: AiKind) => void generate(episode, podcastTitle, k);
   const hasOwn = chapters.length > 0 && !chapters.some((c) => c.generated);
+  // Own transcript: a feed transcript can leave out the ads, so offer one made by Deepgram.
+  const n = notes.useNotes();
+  const feedTranscript = n.transcripts.get(episode.id)?.source === "feed";
+  const transcribing = n.transcribing.get(episode.id);
   // Phase 13: Ask about this episode (kept while this episode is shown).
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<(EpisodeAnswer & { episodeId: string }) | null>(null);
@@ -114,6 +119,18 @@ export function AiPanel({ episode, podcastTitle, prefs, chapters }: { episode: E
         </button>
       ))}
       <Button kind="ads" label="Find ads" again={!!ai.ads} />
+      {feedTranscript && (
+        <>
+          <div className="muted small">
+            This transcript came from the podcast's feed, which can leave out the ads. Make your own from the audio with Deepgram (about
+            40 cents an hour of audio from your credit); the ads are found again when it's done. Keep the page open while it runs.
+          </div>
+          <button className="chip" disabled={transcribing?.kind === "running"} onClick={() => void notes.transcribeWithGemini(episode)}>
+            {transcribing?.kind === "running" ? "Making your transcript…" : "Make my own transcript"}
+          </button>
+          {transcribing?.kind === "failed" && <div className="error small">{transcribing.error}</div>}
+        </>
+      )}
       <label className="small">
         Found ads (all episodes){" "}
         <select value={prefs.adSkip ?? "button"} onChange={(ev) => store.updateDefaults({ adSkip: ev.target.value })}>

@@ -354,30 +354,38 @@ export function OwnerPage({ nav }: { nav: Nav }) {
   );
 }
 
-/** Phase 21: which of your shows are auto-prepared (podcasts.auto_prepare, 016). Off unless ticked here. */
+/**
+ * Phase 21: which of your shows are auto-prepared (podcasts.auto_prepare, 016). Off unless ticked here.
+ * Own-transcript feature (017): a ticked show can also ignore the feed's transcript (podcasts.own_transcript),
+ * so its new episodes get a Deepgram transcript that keeps the ads in (Behind the Bastards' feed one doesn't).
+ */
+type PrepShow = { feed_url: string; title: string; auto_prepare: boolean; own_transcript?: boolean };
+
 function AutoPrepareShows() {
-  const [shows, setShows] = useState<{ feed_url: string; title: string; auto_prepare: boolean }[] | null>(null);
+  const [shows, setShows] = useState<PrepShow[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [ownMissing, setOwnMissing] = useState(false);
 
   useEffect(() => {
-    void supabase
-      .from("podcasts")
-      .select("feed_url,title,auto_prepare")
-      .eq("subscribed", true)
-      .order("title")
-      .then(({ data, error }) => {
-        if (error) setErr(error.message.includes("auto_prepare") ? "Run 016_auto_prepare_shows.sql first." : error.message);
-        else setShows((data ?? []) as { feed_url: string; title: string; auto_prepare: boolean }[]);
-      });
+    const load = (cols: string) => supabase.from("podcasts").select(cols).eq("subscribed", true).order("title");
+    void (async () => {
+      let { data, error } = await load("feed_url,title,auto_prepare,own_transcript");
+      if (error && error.message.includes("own_transcript")) {
+        setOwnMissing(true); // 017 not run yet
+        ({ data, error } = await load("feed_url,title,auto_prepare"));
+      }
+      if (error) setErr(error.message.includes("auto_prepare") ? "Run 016_auto_prepare_shows.sql first." : error.message);
+      else setShows((data ?? []) as unknown as PrepShow[]);
+    })();
   }, []);
 
-  const set = async (feedUrl: string, on: boolean) => {
+  const set = async (feedUrl: string, patch: Partial<Pick<PrepShow, "auto_prepare" | "own_transcript">>) => {
     setBusy(feedUrl);
-    const { error } = await supabase.from("podcasts").update({ auto_prepare: on }).eq("feed_url", feedUrl);
+    const { error } = await supabase.from("podcasts").update(patch).eq("feed_url", feedUrl);
     setBusy(null);
     if (error) setErr(error.message);
-    else setShows((s) => s?.map((x) => (x.feed_url === feedUrl ? { ...x, auto_prepare: on } : x)) ?? null);
+    else setShows((s) => s?.map((x) => (x.feed_url === feedUrl ? { ...x, ...patch } : x)) ?? null);
   };
 
   const on = shows?.filter((s) => s.auto_prepare).length ?? 0;
@@ -386,20 +394,40 @@ function AutoPrepareShows() {
       <h2>Auto-prepared shows</h2>
       <p className="muted">
         New episodes of the ticked shows get a transcript, ads and chapters when they arrive, within the monthly budget above. Every
-        show is off until you tick it.
+        show is off until you tick it. A show whose own transcript leaves out the ads can use Deepgram instead (about 40 cents an hour).
       </p>
+      {ownMissing && <p className="muted">Run 017_own_transcripts.sql to choose shows that ignore the feed's transcript.</p>}
       {err && <p className="error">{err}</p>}
       {!shows && !err && <p className="muted">Loading…</p>}
       {shows && (
         <details>
           <summary>
-            {on === 0 ? "None on" : shows.filter((s) => s.auto_prepare).map((s) => s.title || s.feed_url).join(", ")} ({on} of {shows.length}) · choose
+            {on === 0
+              ? "None on"
+              : shows
+                  .filter((s) => s.auto_prepare)
+                  .map((s) => `${s.title || s.feed_url}${s.own_transcript ? " (own transcript)" : ""}`)
+                  .join(", ")}{" "}
+            ({on} of {shows.length}) · choose
           </summary>
           {shows.map((s) => (
-            <label key={s.feed_url} className="owner-row">
-              <input type="checkbox" checked={s.auto_prepare} disabled={busy === s.feed_url} onChange={(e) => void set(s.feed_url, e.target.checked)} />
-              {s.title || s.feed_url}
-            </label>
+            <div key={s.feed_url}>
+              <label className="owner-row">
+                <input type="checkbox" checked={s.auto_prepare} disabled={busy === s.feed_url} onChange={(e) => void set(s.feed_url, { auto_prepare: e.target.checked })} />
+                {s.title || s.feed_url}
+              </label>
+              {s.auto_prepare && !ownMissing && (
+                <label className="owner-row owner-sub">
+                  <input
+                    type="checkbox"
+                    checked={!!s.own_transcript}
+                    disabled={busy === s.feed_url}
+                    onChange={(e) => void set(s.feed_url, { own_transcript: e.target.checked })}
+                  />
+                  Ignore the feed's transcript (make our own with Deepgram)
+                </label>
+              )}
+            </div>
           ))}
         </details>
       )}

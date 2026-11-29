@@ -40,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -148,6 +149,14 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
                             if (transcript == null && item != null && state == null) {
                                 DropdownMenuItem(text = { Text("Transcribe") }, onClick = { menu = false; vm.transcribeWithGemini(episodeId) })
                             }
+                            // Own transcript: the feed's can leave out the ads (Behind the Bastards), so make one
+                            // with Deepgram from the real audio. It replaces the feed one; ads are found again.
+                            if (transcript != null && item != null && (state == null || state is TranscribeState.Failed)) {
+                                DropdownMenuItem(
+                                    text = { Text(if (transcript.source == Transcripts.SOURCE_DEEPGRAM) "Transcribe again with Deepgram" else "Make my own transcript (Deepgram)") },
+                                    onClick = { menu = false; vm.transcribeWithGemini(episodeId) },
+                                )
+                            }
                             // Phase 24 (lab): only when switched on in Settings.
                             if (transcript != null && com.earshot.app.playback.SpeakerLab.enabled(context)) {
                                 DropdownMenuItem(text = { Text("Speaker levels (lab)") }, onClick = { menu = false; speakerLab = true })
@@ -203,6 +212,28 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
+                }
+                // Own transcript: progress while Deepgram replaces the transcript shown here.
+                if (state != null) {
+                    item(key = "own") {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                when (state) {
+                                    is TranscribeState.Failed -> "Making your own transcript failed: ${state.message}"
+                                    is TranscribeState.Running -> "Making your own transcript with Deepgram…"
+                                    TranscribeState.Waiting -> "Your own transcript is waiting to start…"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (state is TranscribeState.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (state is TranscribeState.Failed) {
+                                TextButton(onClick = { vm.transcribeWithGemini(episodeId) }) { Text("Try again") }
+                            } else {
+                                TextButton(onClick = { vm.cancelTranscription(episodeId) }) { Text("Cancel") }
+                            }
+                        }
+                    }
                 }
                 itemsIndexed(segments, key = { i, _ -> i }) { i, seg ->
                     val active = i == current

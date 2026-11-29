@@ -157,6 +157,29 @@ class EpisodeAiStore(private val app: EarshotApp) {
         return data.optString("name").ifBlank { "Playlist" } to f.copy(podcasts = f.podcasts.filter { it in known })
     }
 
+    /**
+     * Own transcript: after a Deepgram transcript replaces an older one (usually the feed's, which can
+     * leave out the ads and has timings from before the ads were inserted), finds the ads again, and
+     * makes the chapters and summary again when they had been made from the old transcript. Each kind
+     * that fails is logged and the rest carry on.
+     */
+    suspend fun remakeAfterNewTranscript(episode: Episode, podcastTitle: String) {
+        val kinds = buildList {
+            add(AiKinds.ADS)
+            if (dao.get(episode.id, AiKinds.CHAPTERS) != null) add(AiKinds.CHAPTERS)
+            if (dao.get(episode.id, AiKinds.SUMMARY) != null) add(AiKinds.SUMMARY)
+        }
+        for (kind in kinds) {
+            try {
+                generate(episode, podcastTitle, kind)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't make $kind again for ${episode.title}: ${e.message}")
+            }
+        }
+    }
+
     /** A row from sync (public.episode_ai). Newer rows win. */
     suspend fun applyRemote(o: JSONObject) {
         val episodeId = o.getString("episode_id")
