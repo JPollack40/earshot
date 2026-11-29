@@ -27,7 +27,9 @@
 // A new episode of a show switched on for auto-prepare (podcasts.auto_prepare, 016; the owners' only, unless switched to everyone) without a feed transcript
 // is transcribed with Deepgram within the monthly hours budget, then the ai function (called with
 // NEW_EPISODES_SECRET) finds its ads and, without feed chapters, its chapters, so it arrives with Skip ad
-// ready. Feed transcripts are left to the phone, which reads them for free. Uses DEEPGRAM_API_KEY.
+// ready. Feed transcripts are left to the phone, which reads them for free, unless the show is also set to
+// ignore the feed's transcript (podcasts.own_transcript, 017: Behind the Bastards' leaves out the ads); then
+// Deepgram transcribes it anyway and replaces the feed copy. Uses DEEPGRAM_API_KEY.
 //
 // Returns { feeds, lookedUp, checked, found, added, notified, credit, prepared, titled, errors }.
 
@@ -404,10 +406,17 @@ async function autoPrepare(added: Added[], deadline: number, errors: string[]): 
   // Shows switched on (016). Before 016 is run nothing is prepared.
   let chosen: Set<string>;
   let chosenTitles: Set<string>; // a quick first filter, so only likely episodes are looked up
+  let ownFeeds: Set<string>; // 017: shows whose feed transcript is ignored (Deepgram instead)
   try {
-    const rows = await db("podcasts?select=user_id,feed_url,title&auto_prepare=is.true") as { user_id: string; feed_url: string; title: string }[];
+    let rows: { user_id: string; feed_url: string; title: string; own_transcript?: boolean }[];
+    try {
+      rows = await db("podcasts?select=user_id,feed_url,title,own_transcript&auto_prepare=is.true") as typeof rows;
+    } catch (_) {
+      rows = await db("podcasts?select=user_id,feed_url,title&auto_prepare=is.true") as typeof rows; // 017 not run yet
+    }
     chosen = new Set(rows.map((p) => `${p.user_id}|${p.feed_url}`));
     chosenTitles = new Set(rows.map((p) => `${p.user_id}|${p.title}`));
+    ownFeeds = new Set(rows.filter((p) => p.own_transcript).map((p) => `${p.user_id}|${p.feed_url}`));
   } catch (_) {
     return 0;
   }
@@ -426,13 +435,16 @@ async function autoPrepare(added: Added[], deadline: number, errors: string[]): 
   for (let [episodeId, who] of byEpisode) {
     if (Date.now() > deadline - 60_000) break; // not enough time left for Deepgram
     const ep = (await db(`episodes?select=id,user_id,feed_url,audio_url,duration_ms,chapters_url,transcript_url,title&id=eq.${encodeURIComponent(episodeId)}&user_id=eq.${who[0].user_id}`) as EpisodeInfo[])[0];
-    if (!ep || ep.transcript_url) continue; // the phone reads feed transcripts itself, for free
+    if (!ep) continue;
     // The episode id comes from the feed, so it's the same show for everyone here.
     who = who.filter((a) => chosen.has(`${a.user_id}|${ep.feed_url}`));
+    // 017: someone who chose "ignore the feed's transcript" for this show wants Deepgram even with a feed one.
+    const own = who.some((a) => ownFeeds.has(`${a.user_id}|${ep.feed_url}`));
+    if (ep.transcript_url && !own) continue; // the phone reads feed transcripts itself, for free
     if (who.length === 0) continue;
-    const shared = await db(`episode_transcripts?select=episode_id&episode_id=eq.${encodeURIComponent(episodeId)}`) as unknown[];
+    const shared = await db(`episode_transcripts?select=source&episode_id=eq.${encodeURIComponent(episodeId)}`) as { source: string }[];
     let segments: Segment[] | null = null;
-    if (shared.length === 0) {
+    if (shared.length === 0 || (own && shared[0].source !== "deepgram")) {
       const lengthMs = Number(ep.duration_ms) || 3600_000; // unknown length: count an hour
       if (usedMs + lengthMs > budgetMs) {
         console.log(`Auto-prepare: monthly budget reached (${Math.round(usedMs / 60_000)} min used), skipping "${ep.title}"`);
@@ -457,13 +469,19 @@ async function autoPrepare(added: Added[], deadline: number, errors: string[]): 
       count++;
       await db("usage_watch?id=eq.1", { method: "PATCH", body: JSON.stringify({ prepared_month: month, prepared_ms: usedMs, prepared_count: count, updated_at: new Date().toISOString() }) });
       if (segments.length === 0) continue;
+    } else if (own) {
+      // Already transcribed with Deepgram (someone pressed Make my own transcript): give each person that copy,
+      // so the ads below are found from it and not from a feed copy they may have.
+      const rows = await db(`episode_transcripts?select=segments&episode_id=eq.${encodeURIComponent(episodeId)}`) as { segments: Segment[] }[];
+      if (Array.isArray(rows[0]?.segments) && rows[0].segments.length) segments = rows[0].segments;
     }
-    // Each person gets their own transcript row (their phone syncs it); an existing one is kept.
+    // Each person gets their own transcript row (their phone syncs it); an existing one is kept, except that
+    // with "ignore the feed's transcript" (017) a feed copy someone already has is replaced.
     const now = Date.now();
     if (segments) {
       await db("transcripts?on_conflict=user_id,episode_id", {
         method: "POST",
-        headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
+        headers: { Prefer: `resolution=${own ? "merge" : "ignore"}-duplicates,return=minimal` },
         body: JSON.stringify(who.map((a) => ({ user_id: a.user_id, episode_id: episodeId, source: "deepgram", timed: true, segments, changed_at: now }))),
       });
     }

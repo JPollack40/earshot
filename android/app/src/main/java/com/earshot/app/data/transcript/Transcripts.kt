@@ -211,6 +211,8 @@ class Transcripts(private val app: EarshotApp) {
         com.earshot.app.data.RemoteConfig.require { it.transcribeOn } // phase 16 kill switch
         val supabase = app.sync.supabase
         if (!app.sync.canSync) throw IllegalStateException("Sign in (Settings > Sync) to transcribe episodes")
+        // Own transcript: replacing one already saved (usually the feed's) means its ads are found again after.
+        val replacing = dao.get(episode.id) != null
         val file = partsFile(episode.id)
         val saved = withContext(Dispatchers.IO) { if (file.exists()) runCatching { JSONObject(file.readText()) }.getOrNull() else null }
         val segments = JSONArray()
@@ -252,6 +254,11 @@ class Transcripts(private val app: EarshotApp) {
         withContext(Dispatchers.IO) { file.delete() }
         Log.i(TAG, "Deepgram transcript saved for ${episode.title}: ${list.size} segments in $part parts")
         app.sync.request("transcript")
+        if (replacing) {
+            setState(episode.id, null) // the transcript is done; the AI panel shows the ads being found
+            val podcastTitle = episodeDao.getWithPodcast(episode.id)?.podcastTitle.orEmpty()
+            app.ai.remakeAfterNewTranscript(episode, podcastTitle)
+        }
     }
 
     // ------------------------------------------------------------ search

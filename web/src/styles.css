@@ -208,6 +208,7 @@ mark { background: none; color: var(--accent); font-weight: 700; }
 .owner-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .owner-table th, .owner-table td { text-align: left; vertical-align: top; padding: 6px 8px 6px 0; border-top: 1px solid var(--line); }
 .owner-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; }
+.owner-sub { margin-left: 28px; font-size: 0.9em; color: var(--muted); }
 .owner-field { display: flex; flex-direction: column; gap: 2px; margin: 8px 0; }
 .owner-field input, .owner-row input { padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: inherit; }
 .owner-num { width: 70px; }

@@ -154,6 +154,20 @@ export async function generate(e: { id: string; title: string }, podcastTitle: s
   }
 }
 
+/**
+ * Own-transcript feature: after a Deepgram transcript replaces an older one (usually the feed's, which
+ * can leave out the ads and has timings from before ads were inserted), makes the ads again, and the
+ * chapters and summary too when they had been made from the old transcript.
+ */
+export async function remakeAfterNewTranscript(e: { id: string; title: string }, podcastTitle: string) {
+  const { data, error } = await supabase.from("episode_ai").select("kind").eq("episode_id", e.id);
+  const had = new Set(error ? [] : ((data ?? []) as { kind: string }[]).map((r) => r.kind));
+  const kinds: AiKind[] = ["ads"];
+  if (had.has("chapters")) kinds.push("chapters");
+  if (had.has("summary")) kinds.push("summary");
+  for (const kind of kinds) await generate(e, podcastTitle, kind);
+}
+
 /** Same rule as the phone's AdSkip.current: an ad "plays" from its start to 1.5 s before its end. */
 export function currentAd(ads: AdSpan[] | undefined, pos: number): AdSpan | null {
   return ads?.find((a) => pos >= a.startMs && pos < a.endMs - 1500) ?? null;
