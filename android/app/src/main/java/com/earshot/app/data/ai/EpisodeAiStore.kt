@@ -106,6 +106,80 @@ class EpisodeAiStore(private val app: EarshotApp) {
         return EpisodeAnswer(question, data.optString("answer").trim(), quotes, res.optString("model"))
     }
 
+    /**
+     * Phase 19 (A2): "Catch me up": a recap of the episode up to [upToMs] (no spoilers), or of only the
+     * [lastMinutes] before it. Not saved: it depends on where you are.
+     */
+    suspend fun recap(episode: Episode, podcastTitle: String, upToMs: Long, lastMinutes: Int = 0): EpisodeSummary {
+        com.earshot.app.data.RemoteConfig.require { it.aiOn }
+        if (!app.sync.canSync) throw IllegalStateException("Sign in (Settings > Sync) to use AI features")
+        val t = app.db.transcripts().get(episode.id)
+            ?: throw IllegalStateException("Get a transcript first (Transcript, then Transcribe)")
+        if (!t.timed) throw IllegalStateException("This transcript has no timings. Transcribe the episode instead.")
+        if (t.dirty) app.sync.sync("ai")
+        val res = app.sync.supabase.function(
+            "ai",
+            JSONObject()
+                .put("episodeId", episode.id)
+                .put("kind", "recap")
+                .put("upToMs", upToMs)
+                .put("lastMinutes", lastMinutes)
+                .put("title", episode.title)
+                .put("podcast", podcastTitle),
+            readTimeoutMs = 180_000,
+        )
+        val data = res.optJSONObject("data") ?: throw IllegalStateException(res.optString("error").ifBlank { "No recap" })
+        val a = data.optJSONArray("points") ?: JSONArray()
+        val points = (0 until a.length()).mapNotNull { i ->
+            val q = a.optJSONObject(i) ?: return@mapNotNull null
+            SummaryPoint(q.optLong("at"), q.optString("text").trim()).takeIf { it.text.isNotEmpty() }
+        }
+        return EpisodeSummary(data.optString("summary").trim(), points, res.optString("model"))
+    }
+
+    /**
+     * Phase 18: "Describe a playlist in words": a name and smart-playlist filters from a sentence, for the
+     * playlist editor to show before saving. [podcasts] are (feed address, title) of the library.
+     */
+    suspend fun describePlaylist(description: String, podcasts: List<Pair<String, String>>): Pair<String, com.earshot.app.data.PlaylistFilters> {
+        com.earshot.app.data.RemoteConfig.require { it.aiOn }
+        if (!app.sync.canSync) throw IllegalStateException("Sign in (Settings > Sync) to use AI features")
+        val list = JSONArray()
+        podcasts.forEach { (feed, title) -> list.put(JSONObject().put("feed", feed).put("title", title)) }
+        val res = app.sync.supabase.function(
+            "ai",
+            JSONObject().put("kind", "playlist").put("description", description).put("podcasts", list),
+            readTimeoutMs = 90_000,
+        )
+        val data = res.optJSONObject("data") ?: throw IllegalStateException(res.optString("error").ifBlank { "No playlist" })
+        val known = podcasts.map { it.first }.toSet()
+        val f = com.earshot.app.data.PlaylistJson.parse(data.optJSONObject("filters") ?: JSONObject())
+        return data.optString("name").ifBlank { "Playlist" } to f.copy(podcasts = f.podcasts.filter { it in known })
+    }
+
+    /**
+     * Own transcript: after a Deepgram transcript replaces an older one (usually the feed's, which can
+     * leave out the ads and has timings from before the ads were inserted), finds the ads again, and
+     * makes the chapters and summary again when they had been made from the old transcript. Each kind
+     * that fails is logged and the rest carry on.
+     */
+    suspend fun remakeAfterNewTranscript(episode: Episode, podcastTitle: String) {
+        val kinds = buildList {
+            add(AiKinds.ADS)
+            if (dao.get(episode.id, AiKinds.CHAPTERS) != null) add(AiKinds.CHAPTERS)
+            if (dao.get(episode.id, AiKinds.SUMMARY) != null) add(AiKinds.SUMMARY)
+        }
+        for (kind in kinds) {
+            try {
+                generate(episode, podcastTitle, kind)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't make $kind again for ${episode.title}: ${e.message}")
+            }
+        }
+    }
+
     /** A row from sync (public.episode_ai). Newer rows win. */
     suspend fun applyRemote(o: JSONObject) {
         val episodeId = o.getString("episode_id")

@@ -320,6 +320,14 @@ export async function loadTranscript(episodeId: string): Promise<LoadedTranscrip
   }
   if (!data) return null;
   const t = data as LoadedTranscript;
+  // Phase 18-pre: after 012 the text lives in the shared copy; this row is only the pointer.
+  if (!Array.isArray(t.segments) || t.segments.length === 0) {
+    const shared = await supabase.from("episode_transcripts").select("segments, timed").eq("episode_id", episodeId).maybeSingle();
+    if (!shared.error && shared.data && Array.isArray(shared.data.segments)) {
+      t.segments = shared.data.segments as Segment[];
+      t.timed = shared.data.timed as boolean;
+    }
+  }
   loaded.set(episodeId, t);
   if (!state.transcripts.has(episodeId)) {
     state.transcripts.set(episodeId, { episode_id: t.episode_id, source: t.source, timed: t.timed, changed_at: t.changed_at });
@@ -387,6 +395,9 @@ const PARTS_KEY = (id: string) => `earshot.transcribe.${id}`;
 export async function transcribeWithGemini(e: EpisodeRow) {
   if (state.transcribing.get(e.id)?.kind === "running") return;
   cancelled.delete(e.id);
+  // "Make my own transcript": this replaces one that's already saved (usually the feed's, which can
+  // leave out the ads). Ads, chapters and summaries made from the old one are made again afterwards.
+  const replacing = state.transcripts.has(e.id);
   let segments: Segment[] = [];
   let part = 0;
   try {
@@ -439,6 +450,11 @@ export async function transcribeWithGemini(e: EpisodeRow) {
       // Nothing to clean up.
     }
     setTranscribing(e.id, null);
+    if (replacing) {
+      const [ai, store] = await Promise.all([import("./ai"), import("./store")]);
+      const podcastTitle = store.getState().podcasts.get(e.feed_url)?.title ?? "";
+      void ai.remakeAfterNewTranscript(e, podcastTitle);
+    }
   } catch (err) {
     if (!cancelled.has(e.id)) setTranscribing(e.id, { kind: "failed", error: err instanceof Error ? err.message : String(err) });
   }

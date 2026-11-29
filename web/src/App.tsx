@@ -21,6 +21,12 @@ import type { BrowseCard } from "./browse";
 import { BrowseCategoriesPage, BrowseListPage, BrowsePage, BrowseSettingsPage } from "./screens/Browse";
 import { WhatsNew } from "./screens/WhatsNew";
 import { ConfigBanner } from "./screens/ConfigBanner";
+import { HandoffBanner } from "./screens/HandoffBanner";
+import { OwnerPage } from "./screens/Owner";
+import { startHandoff } from "./handoff";
+import { actionFor, stepSpeed } from "./shortcuts";
+import { ShortcutsSheet } from "./screens/ShortcutsSheet";
+import { audioChanger } from "./screens/PlayerBar";
 
 // Phase 15: the Stats pages load only when opened (their charts and maths aren't needed at start).
 const StatsPage = lazy(() => import("./screens/Stats").then((m) => ({ default: m.StatsPage })));
@@ -39,7 +45,8 @@ export type Route =
   | { name: "browse" }
   | { name: "browseList"; title: string; category?: string; items?: BrowseCard[] }
   | { name: "browseCategories" }
-  | { name: "browseSettings" };
+  | { name: "browseSettings" }
+  | { name: "owner" };
 
 export function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
@@ -61,9 +68,11 @@ export function App() {
     if (!userId) return;
     store.startPolling();
     const stopLog = startListenLog();
+    const stopHandoff = startHandoff(userId); // phase 20 (C5)
     return () => {
       store.stopPolling();
       stopLog();
+      stopHandoff();
     };
   }, [userId]);
 
@@ -97,14 +106,46 @@ export function App() {
     }
   }, [s.loaded]);
 
-  // Space bar plays and pauses (unless typing).
+  // Phase 22: keyboard shortcuts (Space plays and pauses as before); "?" lists them.
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
-      const t = ev.target as HTMLElement;
-      if (ev.code === "Space" && !["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(t.tagName)) {
-        ev.preventDefault();
-        player.toggle();
+      const action = actionFor(ev);
+      if (!action) return;
+      const st = store.getState();
+      const cur = player.current();
+      const pod = cur ? st.podcasts.get(cur.feed_url) : undefined;
+      const prefsNow = resolvePlayback(st.defaults, pod);
+      switch (action) {
+        case "toggle":
+          player.toggle();
+          break;
+        case "back":
+          player.skipBy(-prefsNow.skipBackMs);
+          break;
+        case "forward":
+          player.skipBy(prefsNow.skipForwardMs);
+          break;
+        case "slower":
+        case "faster":
+          audioChanger(prefsNow, pod).changeAudio({ speed: stepSpeed(prefsNow.speed, action === "faster") });
+          break;
+        case "next": {
+          const next = store.queue().find((e) => e.id !== cur?.id);
+          if (next) player.load(next, true);
+          break;
+        }
+        case "search":
+          setStack((st2) => [...st2, { name: "search" }]);
+          break;
+        case "help":
+          setShortcutsOpen(true);
+          break;
+        case "close":
+          setShortcutsOpen(false);
+          return; // let other Escape handlers run too
       }
+      ev.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -128,6 +169,7 @@ export function App() {
   const page = (
     <>
       <ConfigBanner />
+      <HandoffBanner />
       {route.name === "library" && <Library nav={nav} tab={tab} />}
       {route.name === "podcast" && <PodcastPage key={route.feedUrl} feedUrl={route.feedUrl} nav={nav} />}
       {route.name === "add" && <AddPage nav={nav} />}
@@ -143,7 +185,9 @@ export function App() {
       {route.name === "browseList" && <BrowseListPage key={`${route.title}-${route.category ?? ""}`} nav={nav} title={route.title} category={route.category} items={route.items} />}
       {route.name === "browseCategories" && <BrowseCategoriesPage nav={nav} />}
       {route.name === "browseSettings" && <BrowseSettingsPage nav={nav} />}
+      {route.name === "owner" && <OwnerPage nav={nav} />}
       <WhatsNew />
+      {shortcutsOpen && <ShortcutsSheet onClose={() => setShortcutsOpen(false)} />}
     </>
   );
 

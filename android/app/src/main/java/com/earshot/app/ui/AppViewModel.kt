@@ -15,7 +15,10 @@ import com.earshot.app.EarshotApp
 import com.earshot.app.data.ImportStatus
 import com.earshot.app.data.PlaybackDefaults
 import com.earshot.app.data.PlaybackPrefs
+import com.earshot.app.data.Handoff
 import com.earshot.app.data.Settings
+import com.earshot.app.playback.OutputProfiles
+import com.earshot.app.data.SleepSchedule
 import com.earshot.app.data.TimeSaved
 import com.earshot.app.data.TidyDefaults
 import com.earshot.app.data.PlaylistFilters
@@ -51,6 +54,7 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.earshot.app.data.LibraryCheckup.Kind as K
 
 sealed interface Screen {
     data object Library : Screen
@@ -236,6 +240,59 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---- Phase 18: Describe a playlist in words ----
+    var describing by mutableStateOf(false)
+        private set
+    var describeError by mutableStateOf<String?>(null)
+        private set
+
+    fun describePlaylist(text: String, library: List<com.earshot.app.data.db.PodcastWithCount>, onResult: (String, com.earshot.app.data.PlaylistFilters) -> Unit) {
+        if (describing || text.isBlank()) return
+        describing = true
+        describeError = null
+        viewModelScope.launch {
+            try {
+                val (name, f) = app.ai.describePlaylist(text.trim(), library.map { it.podcast.feedUrl to it.podcast.title })
+                onResult(name, f)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                describeError = e.message ?: "That didn't work"
+            } finally {
+                describing = false
+            }
+        }
+    }
+
+    // ---- Phase 19 (A2): Catch me up ----
+    /** The recap, its episode and whether it's "last 5 minutes" (lastMinutes > 0). */
+    var recap by mutableStateOf<Triple<String, Int, com.earshot.app.data.ai.EpisodeSummary>?>(null)
+        private set
+    var recapping by mutableStateOf(false)
+        private set
+    var recapError by mutableStateOf<String?>(null)
+        private set
+
+    fun catchMeUp(item: EpisodeWithPodcast, lastMinutes: Int = 0) {
+        if (recapping) return
+        val upTo = nowPlaying.value.takeIf { it.episodeId == item.episode.id }?.positionMs ?: item.episode.positionMs
+        recapping = true
+        recapError = null
+        viewModelScope.launch {
+            try {
+                recap = Triple(item.episode.id, lastMinutes, app.ai.recap(item.episode, item.podcastTitle, upTo, lastMinutes))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                recapError = e.message ?: "That didn't work"
+            } finally {
+                recapping = false
+            }
+        }
+    }
+
+    fun recapFor(episodeId: String) = recap?.takeIf { it.first == episodeId }
+
     /** The answer, only if it's for [episodeId] (a new episode starts a fresh question). */
     fun answerFor(episodeId: String) = askAnswer?.takeIf { askFor == episodeId }
 
@@ -281,6 +338,41 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Phase 10: trim ads stitched onto this podcast's episodes ("start", "end" or null = off). Synced. */
+    // ---- Phase 22 (B6): Library check-up on Stats ----
+
+    var checkup by mutableStateOf<List<com.earshot.app.data.LibraryCheckup.Finding>?>(null)
+        private set
+    private val checkupDismissed = mutableSetOf<String>()
+
+    private fun findingKey(f: com.earshot.app.data.LibraryCheckup.Finding) = "${f.kind}:${f.podcastId}"
+
+    fun refreshCheckup() {
+        viewModelScope.launch {
+            checkup = repo.libraryCheckup().filter { findingKey(it) !in checkupDismissed }
+        }
+    }
+
+    fun dismissFinding(f: com.earshot.app.data.LibraryCheckup.Finding) {
+        checkupDismissed += findingKey(f)
+        checkup = checkup?.filter { it != f }
+    }
+
+    /** The one-tap fix for a finding (suggestions only until this is tapped). */
+    fun fixFinding(f: com.earshot.app.data.LibraryCheckup.Finding) {
+        when (f.kind) {
+            K.PASSED_OVER -> f.podcastId?.let { id -> updateRules(id) { it.copy(newEpisodeAction = com.earshot.app.data.Automation.NewEpisodeAction.SKIP.key) } }
+            K.ALWAYS_FIRST -> f.podcastId?.let { id -> updateRules(id) { it.copy(newEpisodeAction = com.earshot.app.data.Automation.NewEpisodeAction.QUEUE_NEXT.key) } }
+            K.QUIET -> f.podcastId?.let { navigate(Screen.PodcastDetail(it)) }
+            K.STALE_QUEUE -> viewModelScope.launch { f.episodeIds.forEach { repo.removeFromQueue(it) } }
+        }
+        if (f.kind != K.QUIET) dismissFinding(f)
+    }
+
+    /** Phase 20 (B3): catch-up drip for a serial show (this phone only). */
+    fun setDrip(podcastId: Long, on: Boolean) {
+        viewModelScope.launch { repo.setDrip(podcastId, on) }
+    }
+
     fun setAdTrim(podcastId: Long, mode: String?) {
         viewModelScope.launch { repo.podcasts.setAdTrim(podcastId, mode) }
     }
@@ -302,10 +394,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // A channel (not a SharedFlow) so messages sent while the UI is away, e.g. behind the file
     // picker, are queued and shown on return instead of being dropped.
-    private val _messages = Channel<String>(Channel.BUFFERED)
-    val messages: Flow<String> = _messages.receiveAsFlow()
+    private val _messages = Channel<UiMessage>(Channel.BUFFERED)
+    val messages: Flow<UiMessage> = _messages.receiveAsFlow()
     private fun say(msg: String) {
-        _messages.trySend(msg)
+        _messages.trySend(UiMessage(msg))
+    }
+
+    /** Phase 16: a message with an Undo button (shown a little longer). */
+    private fun sayWithUndo(msg: String, undo: suspend () -> Unit) {
+        _messages.trySend(UiMessage(msg, "Undo") { viewModelScope.launch { undo() } })
+    }
+
+    /** Runs a triage action on [ids] and offers Undo, which puts their played/queue/New state back. */
+    private fun undoable(ids: List<String>, message: (Int) -> String?, action: suspend () -> Int) {
+        viewModelScope.launch {
+            val before = repo.snapshotEpisodes(ids)
+            val n = action()
+            // A repeat of an action already done (a swipe can report twice) changes nothing: no second
+            // message, whose Undo would put back the already-changed state (PR D test B3).
+            if (repo.snapshotEpisodes(ids) == before) return@launch
+            val text = message(n) ?: return@launch
+            if (n > 0) sayWithUndo(text) {
+                repo.restoreEpisodes(before) { app.sync.sync("undo") }
+                app.sync.request("undo")
+            } else say(text)
+        }
     }
 
     // ---- Phase 9: updates and backup ----
@@ -667,27 +780,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun download(item: EpisodeWithPodcast) {
-        viewModelScope.launch { repo.download(item.episode.id) }
+        viewModelScope.launch { if (!repo.download(item.episode.id)) sayOverStorageCap() }
     }
 
+    /** Phase 17: a tapped Download over the storage limit. */
+    private fun sayOverStorageCap() =
+        say("Over your ${com.earshot.app.data.StorageCap.label(Settings.storageCapGb(app))} storage limit. Delete some downloads or raise the limit in Settings > Downloads.")
+
     fun deleteDownload(item: EpisodeWithPodcast) {
-        viewModelScope.launch { repo.deleteDownload(item.episode.id) }
+        viewModelScope.launch {
+            repo.deleteDownload(item.episode.id)
+            sayWithUndo("Download deleted") { if (!repo.download(item.episode.id)) sayOverStorageCap() } // Undo downloads it again
+        }
     }
 
     fun setPlayed(item: EpisodeWithPodcast, played: Boolean) {
-        viewModelScope.launch {
+        undoable(listOf(item.episode.id), { if (played) "Marked played" else "Marked unplayed" }) {
             repo.setPlayed(item.episode.id, played)
             if (played) app.cleanupDownloads("marked played")
+            1
         }
     }
 
     /** "Mark older/newer played" (phase 7b): one batch, then one sync and one download cleanup. */
     fun markPlayed(ids: List<String>) {
         if (ids.isEmpty()) return
-        viewModelScope.launch {
+        undoable(ids, { n -> "Marked $n episode${if (n == 1) "" else "s"} played" }) {
             val n = repo.markPlayed(ids)
-            say("Marked $n episode${if (n == 1) "" else "s"} played")
             if (n > 0) app.cleanupDownloads("marked played")
+            n
         }
     }
 
@@ -712,7 +833,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun moveToBottom(item: EpisodeWithPodcast) = queueLast(item)
 
     fun removeFromQueue(item: EpisodeWithPodcast) {
-        viewModelScope.launch { repo.removeFromQueue(item.episode.id) }
+        undoable(listOf(item.episode.id), { "Removed from the queue" }) {
+            repo.removeFromQueue(item.episode.id)
+            1
+        }
     }
 
     fun reorderQueue(ids: List<String>) {
@@ -720,13 +844,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun archive(item: EpisodeWithPodcast) {
-        viewModelScope.launch { repo.archive(item.episode.id) }
+        undoable(listOf(item.episode.id), { "Archived" }) {
+            repo.archive(item.episode.id)
+            1
+        }
     }
 
     fun archiveInbox() {
         viewModelScope.launch {
-            val n = repo.archiveInbox()
-            say("Archived $n episode${if (n == 1) "" else "s"}")
+            val ids = repo.episodes.getInbox().map { it.episode.id }
+            undoable(ids, { n -> "Archived $n episode${if (n == 1) "" else "s"}" }) { repo.archiveInbox() }
         }
     }
 
@@ -735,6 +862,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val appTheme: StateFlow<String> = Settings.appTheme(app)
 
     fun setAppTheme(value: String) = Settings.setAppTheme(app, value)
+
+    // Phase 22: New Episodes swipes.
+    val inboxSwipes: StateFlow<Pair<String, String>> = Settings.inboxSwipes(app)
+    fun setInboxSwipes(right: String, left: String) = Settings.setInboxSwipes(app, right, left)
+
+    // Phase 22: true black and text size.
+    val trueBlack: StateFlow<Boolean> = Settings.trueBlack(app)
+    fun setTrueBlack(on: Boolean) = Settings.setTrueBlack(app, on)
+    val textSize: StateFlow<String> = Settings.textSize(app)
+    fun setTextSize(value: String) = Settings.setTextSize(app, value)
 
     var autoDownloadQueued by mutableStateOf(Settings.autoDownloadQueued(app))
         private set
@@ -781,6 +918,34 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Phase 19 (B5): Settings > Playback > When the queue ends (a playlist id, or null to stop). */
+    var queueEndPlaylistId by mutableStateOf(Settings.queueEndPlaylistId(app))
+        private set
+
+    fun updateQueueEndPlaylist(id: String?) {
+        Settings.setQueueEndPlaylistId(app, id)
+        queueEndPlaylistId = id
+    }
+
+    /** Phase 17: Settings > Playback > Automatic sleep timer. */
+    var sleepSchedule by mutableStateOf(Settings.sleepSchedule(app))
+        private set
+
+    fun updateSleepSchedule(s: SleepSchedule) {
+        Settings.setSleepSchedule(app, s)
+        sleepSchedule = s
+    }
+
+    /** Phase 17: Settings > Downloads > Storage limit. */
+    var storageCapGb by mutableIntStateOf(Settings.storageCapGb(app))
+        private set
+
+    fun updateStorageCapGb(gb: Int) {
+        Settings.setStorageCapGb(app, gb)
+        storageCapGb = gb
+        app.cleanupDownloads("storage limit changed")
+    }
+
     fun updateExpireDays(days: Int) {
         Settings.setExpireDays(app, days)
         expireDays = days
@@ -799,8 +964,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** Settings that apply to the loaded episode right now. */
-    val currentPrefs: StateFlow<PlaybackPrefs> = combine(currentPodcast, playbackDefaults) { p, d -> PlaybackPrefs.resolve(d, p) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PlaybackPrefs.resolve(playbackDefaults.value, null))
+    // Phase 20 (C1): with per-output profiles on, the current output's settings sit on top of the defaults.
+    val currentPrefs: StateFlow<PlaybackPrefs> = combine(currentPodcast, OutputProfiles.effectiveDefaults(app)) { p, d -> PlaybackPrefs.resolve(d, p) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PlaybackPrefs.resolve(OutputProfiles.effectiveNow(app), null))
 
     fun updatePlaybackDefaults(change: (PlaybackDefaults) -> PlaybackDefaults) = Settings.updatePlaybackDefaults(app, change)
 
@@ -821,7 +987,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (p != null && p.hasOwnAudio()) {
             updatePodcastPlayback(p.id) { it.copy(speed = n.speed, smartSpeed = n.smartSpeed, voiceBoost = n.voiceBoost) }
         } else {
-            updatePlaybackDefaults { it.copy(speed = n.speed, smartSpeed = n.smartSpeed, voiceBoost = n.voiceBoost) }
+            OutputProfiles.update(app) { it.copy(speed = n.speed, smartSpeed = n.smartSpeed, voiceBoost = n.voiceBoost) }
         }
     }
 
@@ -898,7 +1064,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.deletePlaylist(id)
             if (backStack.lastOrNull() == Screen.PlaylistDetail(id)) back()
-            say("Playlist deleted")
+            sayWithUndo("Playlist deleted") { repo.restorePlaylist(id) }
         }
     }
 
@@ -1003,11 +1169,45 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteBookmark(b: Bookmark) {
         viewModelScope.launch {
             transcripts.deleteBookmark(b)
-            say("Bookmark deleted")
+            sayWithUndo("Bookmark deleted") { transcripts.updateBookmark(b.copy(deleted = false)) }
         }
     }
 
     /** Plays an episode from a moment, if it's still in the library. */
+    // ---- Phase 20 (C5): "Continue here" when the web player or another phone is playing ----
+
+    data class HandoffOffer(val holder: Handoff.Holder, val title: String, val podcastTitle: String)
+
+    var handoffOffer by mutableStateOf<HandoffOffer?>(null)
+        private set
+
+    /** On opening the app: is another device playing (or did it just pause)? */
+    fun checkHandoff() {
+        if (!app.sync.canSync) return
+        viewModelScope.launch {
+            val h = Handoff.fetch(app, app.sync.supabase)
+            val here = nowPlaying.value
+            if (h == null || !Handoff.offer(h, Handoff.deviceId(app), System.currentTimeMillis()) ||
+                (here.episodeId == h.episodeId && here.isPlaying)
+            ) {
+                handoffOffer = null
+                return@launch
+            }
+            val item = repo.episodes.getWithPodcast(h.episodeId)
+            handoffOffer = item?.let { HandoffOffer(h, it.episode.title, it.podcastTitle) }
+        }
+    }
+
+    fun continueHere() {
+        val o = handoffOffer ?: return
+        handoffOffer = null
+        playAt(o.holder.episodeId, o.holder.positionMs)
+    }
+
+    fun dismissHandoff() {
+        handoffOffer = null
+    }
+
     fun playAt(episodeId: String, positionMs: Long) {
         viewModelScope.launch {
             val item = repo.episodes.getWithPodcast(episodeId)
@@ -1103,9 +1303,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun skipBack() = player.skipBy(-currentPrefs.value.skipBackMs)
+    /** Phase 19: through the service, so a timed transcript lets it land on a sentence start. */
+    fun skipBack() = player.skipBackSnapped()
     /** Phase 14: during a found ad (Found ads = Show a Skip ad button), forward skips the ad, as in the car. */
     fun skipForward() {
         if (currentAd.value != null) skipAd() else player.skipBy(currentPrefs.value.skipForwardMs)
     }
 }
+
+/** Phase 16: a snackbar message, optionally with one action (Undo). */
+class UiMessage(val text: String, val actionLabel: String? = null, val onAction: (() -> Unit)? = null)

@@ -12,6 +12,9 @@ import android.util.Log
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -41,7 +44,9 @@ import com.earshot.app.data.ai.EpisodeAiStore
 import com.earshot.app.data.PlaybackPrefs
 import com.earshot.app.data.feed.SkippedChapters
 import com.earshot.app.data.PlaylistJson
+import com.earshot.app.data.Handoff
 import com.earshot.app.data.Settings
+import com.earshot.app.data.SleepSchedule
 import com.earshot.app.data.VoiceMatch
 import com.earshot.app.data.db.EpisodeWithPodcast
 import com.earshot.app.ui.MainActivity
@@ -101,6 +106,8 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
+        // Phase 20 (C1): follow where the sound goes, for per-output profiles.
+        audioManager.registerAudioDeviceCallback(deviceCallback, android.os.Handler(android.os.Looper.getMainLooper()))
         // Our own audio chain, for Smart Speed and Voice Boost.
         val renderers = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
@@ -133,6 +140,8 @@ class PlaybackService : MediaLibraryService() {
         listening.finishOrphans()
         skipPlayer = SkipLengthPlayer(player)
         skipPlayer.onJump = ::jumpTo
+        skipPlayer.onNext = ::smartNext
+        skipPlayer.snapBack = { raw, from -> snapToSentence(raw, from) }
         prefs = PlaybackPrefs.resolve(Settings.playbackDefaults(this).value, null)
         player.setPlaybackSpeed(prefs.speed)
 
@@ -158,7 +167,7 @@ class PlaybackService : MediaLibraryService() {
                 .map { it?.episode?.podcastId }
                 .distinctUntilChanged()
                 .flatMapLatest { pid -> if (pid == null) flowOf(null) else repo.podcasts.observe(pid) }
-                .combine(Settings.playbackDefaults(this@PlaybackService)) { podcast, defaults ->
+                .combine(OutputProfiles.effectiveDefaults(this@PlaybackService)) { podcast, defaults -> // phase 20: per output
                     PlaybackPrefs.resolve(defaults, podcast)
                 }
                 .distinctUntilChanged()
@@ -292,10 +301,49 @@ class PlaybackService : MediaLibraryService() {
                     ads = list
                 }
         }
+        // Phase 19: sentence starts of the loaded episode's timed transcript (skip back, Say that again).
         scope.launch {
+            loadedEpisodeId
+                .flatMapLatest<String?, Pair<String?, LongArray>> { id ->
+                    if (id == null) flowOf(null to LongArray(0))
+                    else app.transcripts.observe(id).map { t -> id to (if (t != null && t.timed) SentenceSnap.starts(t.segments) else LongArray(0)) }
+                }
+                .collect { (id, starts) ->
+                    sentencesFor = id
+                    sentenceStarts = starts
+                }
+        }
+        // Phase 24 (lab): the loaded episode's speaker-labelled segments, for per-speaker controls.
+        scope.launch {
+            loadedEpisodeId
+                .flatMapLatest<String?, Pair<String?, List<com.earshot.app.data.transcript.Segment>>> { id ->
+                    if (id == null) flowOf(null to emptyList())
+                    else app.transcripts.observe(id).map { t -> id to (if (t != null && t.timed) t.segments.filter { it.speaker != null } else emptyList()) }
+                }
+                .collect { (id, segs) ->
+                    labFor = id
+                    labSegments = segs
+                }
+        }
+        scope.launch {
+            while (isActive) {
+                delay(200)
+                applySpeakerLab()
+            }
+        }
+        // Phase 20 (C4): Finish by, checked when it's set and every 15 s while playing.
+        scope.launch { app.player.finishBy.collect { checkFinishBy() } }
+        // Phase 20 (C5): a push says another device took playback; check now instead of within 10 s.
+        scope.launch { Handoff.nudges.collect { if (player.playWhenReady) handoffReport(claim = false) } }
+        scope.launch {
+            var ticks = 0
             while (isActive) {
                 delay(500)
                 if (player.isPlaying) checkSkips()
+                checkSayAgain()
+                if (++ticks % (FinishByMath.CHECK_MS / 500).toInt() == 0 && player.isPlaying) checkFinishBy()
+                if (ticks % (Handoff.REPORT_MS / 500).toInt() == 0 && player.isPlaying) handoffReport(claim = false)
+                updateChapterArt()
                 updateAdButton()
             }
         }
@@ -324,7 +372,9 @@ class PlaybackService : MediaLibraryService() {
         val old = prefs
         prefs = p
         Log.i(TAG, "Playback settings: $p")
+        sayAgainFor = null // phase 19: a speed change ends "Say that again"
         if (player.playbackParameters.speed != p.speed) player.setPlaybackSpeed(p.speed)
+        checkFinishBy() // phase 20: Finish by works from the new speed
         if (player.skipSilenceEnabled != p.smartSpeed) player.skipSilenceEnabled = p.smartSpeed
         audio.voiceBoost.enabled = p.voiceBoost
         skipPlayer.backMs = p.skipBackMs
@@ -353,6 +403,26 @@ class PlaybackService : MediaLibraryService() {
         val s = session ?: return
         s.notifyChildrenChanged(EpisodeMedia.CHAPTERS, list.size, null)
         scope.launch { s.notifyChildrenChanged(EpisodeMedia.QUEUE, repo.episodes.getQueue().size + 3, null) }
+    }
+
+    /**
+     * Phase 16: the lock screen, notification and car show the playing chapter's own picture (Podcasting
+     * 2.0 chapters can have one), and the episode's artwork again in chapters without one. Only the
+     * metadata changes, so playback isn't interrupted.
+     */
+    private fun updateChapterArt() {
+        val ep = loaded ?: return
+        val item = player.currentMediaItem ?: return
+        if (item.mediaId != ep.episode.id || chaptersFor != ep.episode.id) return
+        val want = (chapters.getOrNull(currentChapterIndex())?.imageUrl?.takeIf { it.startsWith("http") } ?: ep.artworkUrl)?.toUri()
+        if (item.mediaMetadata.artworkUri == want) return
+        if (chapters.none { it.imageUrl != null } && want == ep.artworkUrl?.toUri()) return
+        val index = player.currentMediaItemIndex.takeIf { it >= 0 } ?: return
+        val updated = item.buildUpon()
+            .setMediaMetadata(item.mediaMetadata.buildUpon().setArtworkUri(want).setArtworkData(null, null).build())
+            .build()
+        runCatching { player.replaceMediaItem(index, updated) }
+            .onFailure { Log.w(TAG, "Chapter art: couldn't update the artwork", it) }
     }
 
     /** The chapter playing now (by title), for the Chapters row. */
@@ -434,7 +504,7 @@ class PlaybackService : MediaLibraryService() {
                 return
             }
         }
-        val target = SkippedChapters.skipTarget(chapters, skipped, pos, duration) ?: return
+        val target = SkippedChapters.skipTarget(chapters, skipped + chapterRuleSkips(ep.episode.podcastId), pos, duration) ?: return
         if (target >= endAt - 500) {
             Log.i(TAG, "Skipped chapters run to the end: finishing \"${ep.episode.title}\"")
             finishCurrent(id, playNext = true, atEnd = false)
@@ -444,11 +514,216 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    // Phase 19 (B4): chapters the show's rule skips ("always skip chapters named ...").
+    private var ruleFor = -1L
+    private var ruleVersion = -1
+    private var ruleChapters: List<com.earshot.app.data.feed.Chapter>? = null
+    private var ruleSkips: Set<Long> = emptySet()
+
+    private fun chapterRuleSkips(podcastId: Long): Set<Long> {
+        val version = com.earshot.app.data.ChapterRules.version.value
+        if (podcastId != ruleFor || version != ruleVersion || chapters !== ruleChapters) {
+            ruleFor = podcastId
+            ruleVersion = version
+            ruleChapters = chapters
+            ruleSkips = com.earshot.app.data.ChapterRules.matching(chapters, com.earshot.app.data.ChapterRules.words(app, podcastId))
+        }
+        return ruleSkips
+    }
+
     // ---- Rewind after a pause or interruption (phase 13) ----
 
     private var pausedAt = 0L
     private var pausedId: String? = null
     private var pausedByInterruption = false
+
+    // ---- Phase 20 (C2): the after-drive card ----
+
+    /** When the current drive began (Android Auto connected), or 0 when not driving. */
+    private var driveSince = 0L
+    private var driveBookmarks = 0
+    private val driveFinished = mutableListOf<String>()
+    private var driveEndJob: Job? = null
+
+    // ---- Handoff between phone and web (phase 20, C5) ----
+
+    /** When the last claim was sent: a report sent before it may still name the old holder. */
+    private var lastClaimSentAt = 0L
+
+    private fun handoffReport(claim: Boolean) {
+        if (!app.sync.canSync) return
+        val id = player.currentMediaItem?.mediaId ?: return
+        val pos = player.currentPosition
+        val playing = player.playWhenReady
+        val sentAt = SystemClock.elapsedRealtime()
+        if (claim) lastClaimSentAt = sentAt
+        scope.launch {
+            val h = Handoff.report(app, app.sync.supabase, id, pos, playing, claim) ?: return@launch
+            if (sentAt < lastClaimSentAt) return@launch
+            if (h.device != Handoff.deviceId(app) && player.playWhenReady && player.currentMediaItem?.mediaId == id) {
+                Log.i(TAG, "Handoff: playing on ${Handoff.label(h)} now, pausing here")
+                player.pause()
+            }
+        }
+    }
+
+    // ---- Per-output profiles (phase 20, C1) ----
+
+    private val audioManager by lazy { getSystemService(AudioManager::class.java) }
+
+    private val deviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) = updateOutput()
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = updateOutput()
+    }
+
+    private fun updateOutput(car: Boolean = inCar()) {
+        val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .map { OutputProfiles.Device(it.type, it.productName?.toString().orEmpty()) }
+        val before = OutputProfiles.current.value
+        OutputProfiles.setCurrent(this, devices, car)
+        val now = OutputProfiles.current.value
+        if (now != before) Log.i(TAG, "Output: ${before.label} -> ${now.label}")
+    }
+
+    private fun carConnected() {
+        driveEndJob?.cancel()
+        if (driveSince == 0L) {
+            driveSince = System.currentTimeMillis()
+            driveBookmarks = 0
+            driveFinished.clear()
+            Log.i(TAG, "Drive started (Android Auto connected)")
+        }
+    }
+
+    /** Android Auto reconnects now and then mid-drive, so the drive only ends after 2 minutes without it. */
+    private fun carMaybeGone() {
+        driveEndJob?.cancel()
+        driveEndJob = scope.launch {
+            delay(120_000)
+            if (!inCar()) endDrive()
+        }
+    }
+
+    private fun endDrive() {
+        if (driveSince == 0L) return
+        val minutes = (System.currentTimeMillis() - driveSince) / 60_000
+        driveSince = 0L
+        Log.i(TAG, "Drive ended after $minutes min: $driveBookmarks bookmarks, ${driveFinished.size} finished")
+        AfterDrive.notify(app, driveBookmarks, driveFinished.toList())
+    }
+
+    // ---- Phase 19: sentence starts, "Say that again, slower" ----
+
+    private var sentencesFor: String? = null
+    private var sentenceStarts: LongArray = LongArray(0)
+
+    private fun startsForCurrent(): LongArray =
+        if (sentencesFor != null && sentencesFor == player.currentMediaItem?.mediaId) sentenceStarts else LongArray(0)
+
+    /** A skip back's target moved to a sentence start, when the playing episode has a timed transcript. */
+    private fun snapToSentence(rawTargetMs: Long, fromMs: Long, maxExtraMs: Long = SentenceSnap.MAX_EXTRA_MS): Long =
+        SentenceSnap.snapBack(startsForCurrent(), rawTargetMs, fromMs, maxExtraMs)
+
+    /** While "Say that again" plays: the episode, and where it goes back to the listener's speed. */
+    private var sayAgainFor: String? = null
+    private var sayAgainUntil = 0L
+
+    private fun sayAgain() {
+        val id = player.currentMediaItem?.mediaId ?: return
+        val pos = if (sayAgainFor == id) sayAgainUntil else player.currentPosition // a second tap keeps the first end
+        val from = SentenceSnap.againFrom(startsForCurrent(), pos)
+        Log.i(TAG, "Say that again: $pos -> $from ms at ${SAY_AGAIN_SPEED}x")
+        sayAgainFor = id
+        sayAgainUntil = pos
+        player.setPlaybackSpeed(SAY_AGAIN_SPEED)
+        player.seekTo(from)
+        if (!player.playWhenReady) player.play()
+    }
+
+    private fun checkSayAgain() {
+        val id = sayAgainFor ?: return
+        if (player.currentMediaItem?.mediaId != id || player.currentPosition >= sayAgainUntil) endSayAgain()
+    }
+
+    private fun endSayAgain() {
+        if (sayAgainFor == null) return
+        sayAgainFor = null
+        Log.i(TAG, "Say that again: back to ${prefs.speed}x")
+        player.setPlaybackSpeed(prefs.speed)
+        checkFinishBy()
+    }
+
+    // ---- Per-speaker controls (phase 24, lab) ----
+
+    private var labFor: String? = null
+    private var labSegments: List<com.earshot.app.data.transcript.Segment> = emptyList()
+    private var labAdjustFor: String? = null
+    private var labAdjustVersion = -1
+    private var labAdjust: Map<String, SpeakerLab.Adjust> = emptyMap()
+    /** The speed factor the lab has applied on top of the speed playing, and the speed it set. */
+    private var labFactor = 1f
+    private var labSetSpeed = 0f
+
+    /** Every 200 ms: gives whoever is speaking their level and speed (see SpeakerLab). */
+    private fun applySpeakerLab() {
+        val id = player.currentMediaItem?.mediaId
+        val version = SpeakerLab.version.value
+        if (id != labAdjustFor || version != labAdjustVersion) {
+            labAdjustFor = id
+            labAdjustVersion = version
+            labAdjust = if (id != null && SpeakerLab.enabled(app)) SpeakerLab.adjustments(app, id) else emptyMap()
+        }
+        val active = labAdjust.isNotEmpty() && id == labFor && labSegments.isNotEmpty()
+        if (active && !player.isPlaying) return // keep the current speaker's settings while paused
+        val speaker = if (active) SpeakerLab.speakerAt(labSegments, player.currentPosition) else null
+
+        val volume = if (!active) 1f else {
+            val (byVoice, others) = SpeakerLab.volumes(labAdjust)
+            speaker?.let { byVoice[it] } ?: others
+        }
+        if (abs(player.volume - volume) > 0.01f) player.volume = volume
+
+        val cur = player.playbackParameters.speed
+        // Someone else set the speed since (a speed change, Finish by): that's the new base.
+        if (labFactor != 1f && abs(cur - labSetSpeed) > 0.001f) labFactor = 1f
+        val factor = if (!active || sayAgainFor != null) 1f else speaker?.let { labAdjust[it]?.speed } ?: 1f
+        if (abs(factor - labFactor) > 0.001f) {
+            val target = (cur / labFactor * factor).coerceIn(0.5f, 4f)
+            labFactor = factor
+            labSetSpeed = target
+            player.setPlaybackSpeed(target)
+        }
+    }
+
+    // ---- Finish by (phase 20, C4) ----
+
+    /** True while Finish by has the speed above the listener's own. */
+    private var finishBoosting = false
+
+    private fun checkFinishBy() {
+        val f = app.player.finishBy.value
+        if (f == null) {
+            if (finishBoosting) {
+                finishBoosting = false
+                if (sayAgainFor == null) player.setPlaybackSpeed(prefs.speed)
+                Log.i(TAG, "Finish by: off, back to ${prefs.speed}x")
+            }
+            return
+        }
+        if (sayAgainFor != null) return // the slow replay finishes first
+        val now = System.currentTimeMillis()
+        if (player.currentMediaItem?.mediaId != f.episodeId || now >= f.deadlineMs) {
+            app.player.setFinishBy(null) // collected: puts the speed back
+            return
+        }
+        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return
+        val target = FinishByMath.speedFor(duration - player.currentPosition, now, f.deadlineMs, prefs.speed, f.maxSpeed)
+        finishBoosting = true
+        if (abs(player.playbackParameters.speed - target) >= 0.01f) {
+            Log.i(TAG, "Finish by: ${target}x (own speed ${prefs.speed}x, up to ${f.maxSpeed}x)")
+            player.setPlaybackSpeed(target)
+        }
+    }
 
     private fun rewindAfterPause() {
         val at = pausedAt
@@ -457,7 +732,9 @@ class PlaybackService : MediaLibraryService() {
         if (player.currentMediaItem?.mediaId != pausedId) return
         val back = ResumeRewind.amountMs(SystemClock.elapsedRealtime() - at, pausedByInterruption)
         if (back <= 0) return
-        val to = (player.currentPosition - back).coerceAtLeast(0)
+        val from = player.currentPosition
+        // Phase 19: to a sentence start when there's one within 3 s more.
+        val to = snapToSentence((from - back).coerceAtLeast(0), from, maxExtraMs = 3_000)
         Log.i(TAG, "Resume rewind: back ${back / 1000} s after ${(SystemClock.elapsedRealtime() - at) / 1000} s" + if (pausedByInterruption) " (interrupted)" else "")
         player.seekTo(to)
         pausedAt = 0L // the seek above isn't a listener's choice; nothing more to do
@@ -503,6 +780,32 @@ class PlaybackService : MediaLibraryService() {
         updateAdButton()
     }
 
+    /**
+     * Phase 17: steering-wheel / earbud Next during a found ad (any ad mode but Off): to just before the
+     * ad ends, or the end of the episode when the ad runs to the end. False when no ad is playing, so
+     * Next skips by time as before.
+     */
+    private fun smartNext(): Boolean {
+        val id = player.currentMediaItem?.mediaId ?: return false
+        if (adsFor != id || ads.isEmpty() || Settings.adSkip(app).value == AdSkip.OFF) return false
+        val pos = player.currentPosition
+        val to = AdSkip.nextTarget(ads, pos) ?: return false
+        val duration = player.duration
+        Log.i(TAG, "Smart Next: in an ad at $pos ms, jumping to ${if (to >= AdSkip.TO_END) "the end" else "$to ms"}")
+        if (to >= AdSkip.TO_END || (duration > 0 && to >= duration - 500)) finishCurrent(id, playNext = true, atEnd = false) else player.seekTo(to)
+        updateAdButton()
+        return true
+    }
+
+    /** Phase 17: sets the scheduled sleep timer when play is pressed in its window and no timer is running. */
+    private fun autoSleepTimer() {
+        val schedule = Settings.sleepSchedule(app)
+        if (!schedule.inWindow(java.time.LocalDateTime.now())) return
+        if (app.player.sleepTimer.value != SleepTimer.Off) return
+        Log.i(TAG, "Automatic sleep timer: ${SleepSchedule.minutesLabel(schedule.minutes)}")
+        if (schedule.minutes == 0) app.player.sleepAtEndOfEpisode() else app.player.setSleepTimer(schedule.minutes)
+    }
+
     /** Bookmarks the playing moment (Bookmark button in Android Auto or the notification). */
     private fun bookmarkNow() {
         val id = player.currentMediaItem?.mediaId ?: return
@@ -510,6 +813,7 @@ class PlaybackService : MediaLibraryService() {
         scope.launch {
             val b = app.transcripts.addBookmark(id, position) ?: return@launch
             Log.i(TAG, "Bookmarked ${b.episodeTitle} at ${b.positionMs} ms")
+            if (driveSince > 0) driveBookmarks++ // phase 20: for the after-drive card
             bookmarkFlash = true
             refreshButtons()
             bookmarkFlashJob?.cancel()
@@ -534,7 +838,7 @@ class PlaybackService : MediaLibraryService() {
             if (podcast != null && (podcast.speed != null || podcast.smartSpeed != null || podcast.voiceBoost != null)) {
                 repo.updatePodcastPlayback(podcast.id) { it.copy(speed = speed) }
             } else {
-                Settings.updatePlaybackDefaults(this@PlaybackService) { it.copy(speed = speed) }
+                OutputProfiles.update(this@PlaybackService) { it.copy(speed = speed) } // phase 20: per output when on
             }
         }
     }
@@ -567,7 +871,7 @@ class PlaybackService : MediaLibraryService() {
         }
         val speed = player.playbackParameters.speed
         listening.tick(id, player.currentPosition, elapsed, speed, inCar())
-        pendingSpeedMs += elapsed * (speed - 1.0)
+        if (sayAgainFor == null) pendingSpeedMs += elapsed * (speed - 1.0) // phase 19: the slow replay isn't "lost" time
         val rate = player.audioFormat?.sampleRate ?: 0
         if (newFrames > 0 && rate > 0) pendingSmartMs += newFrames * 1000.0 / rate / speed
     }
@@ -642,6 +946,10 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // Phase 17: the automatic sleep timer, on a press of play (not buffering or focus coming back).
+            if (playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) autoSleepTimer()
+            // Phase 20 (C5): starting to play here takes playback from the web or another phone.
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) handoffReport(claim = playWhenReady)
             // Paused by setPauseAtEndOfMediaItems: the episode has played to the end.
             if (reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) return
             val id = player.currentMediaItem?.mediaId ?: return
@@ -679,8 +987,11 @@ class PlaybackService : MediaLibraryService() {
         if (stopHere) app.player.setSleepTimer(null)
         scope.launch {
             repo.setPlayed(id, true) // also leaves the queue
+            repo.dripNext(id) // phase 20 (B3): a serial's next episode joins the front of the queue
+            if (driveSince > 0) player.currentMediaItem?.takeIf { it.mediaId == id }?.mediaMetadata?.title?.toString()?.let { driveFinished += it }
             if (player.currentMediaItem?.mediaId == id) {
-                val next = repo.queueHead()
+                // Phase 19 (B5): an empty queue can carry on from a chosen playlist.
+                val next = repo.queueHead() ?: repo.continueFromPlaylist(id)
                 if (next != null) {
                     Log.i(TAG, "Up next: ${next.episode.title}")
                     load(next, EpisodeMedia.startPosition(next), play = playNext && !stopHere)
@@ -840,10 +1151,21 @@ class PlaybackService : MediaLibraryService() {
             }
         }
 
+        override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
+            if (controller.packageName == ANDROID_AUTO_PACKAGE) {
+                carMaybeGone() // phase 20: after-drive card
+                updateOutput(car = false)
+            }
+        }
+
         override fun onConnectAsync(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): ListenableFuture<MediaSession.ConnectionResult> {
+            if (controller.packageName == ANDROID_AUTO_PACKAGE) {
+                carConnected() // phase 20
+                updateOutput(car = true)
+            }
             // Start from Media3's defaults for this controller (full control when trusted, read-only
             // otherwise) and add the Mark played and Bookmark buttons. Android Auto shows the
             // buttons the media notification's controller has, and taps are checked against its
@@ -856,6 +1178,7 @@ class PlaybackService : MediaLibraryService() {
                         .add(PlayerButtons.bookmarkCommand)
                         .add(PlayerButtons.skipAdCommand)
                         .add(PlayerButtons.aiSweepCommand)
+                        .add(PlayerButtons.sayAgainCommand)
                         .build(),
                 )
             // Voice "play X on Earshot" in Android Auto comes from the Google app as a play-from-search.
@@ -899,6 +1222,7 @@ class PlaybackService : MediaLibraryService() {
                 }
                 PlayerButtons.BOOKMARK -> bookmarkNow()
                 PlayerButtons.SKIP_AD -> skipAdNow()
+                PlayerButtons.SAY_AGAIN -> sayAgain()
                 PlayerButtons.AI_SWEEP -> player.currentMediaItem?.mediaId?.let {
                     Log.i(TAG, "AI sweep requested for $it")
                     com.earshot.app.work.AiSweepWorker.enqueue(app, it)
@@ -1198,6 +1522,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        audioManager.unregisterAudioDeviceCallback(deviceCallback)
         // Final position save, then download cleanup (nothing is loaded any more). Uses the app scope
         // because this service's scope is about to be cancelled.
         val saveId = player.currentMediaItem?.mediaId?.takeIf { player.playbackState != Player.STATE_ENDED }
@@ -1225,6 +1550,8 @@ class PlaybackService : MediaLibraryService() {
 
     companion object {
         private const val CONTINUE_LIMIT = 20
+        /** Phase 19: "Say that again, slower". */
+        private const val SAY_AGAIN_SPEED = 0.8f
         private const val ANDROID_AUTO_PACKAGE = "com.google.android.projection.gearhead"
 
         /**

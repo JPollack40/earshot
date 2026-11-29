@@ -19,7 +19,19 @@
 // busy or the app was closed when their transcript arrived). Needs supabase/migrations/008_bookmark_titles.sql;
 // without it this step is skipped quietly.
 //
-// Returns { feeds, lookedUp, checked, found, added, notified, titled, errors }.
+// Phase 21 (D2): every 6 hours it also reads the Deepgram credit left (needs 014_owner_console.sql; skipped
+// quietly without it) into usage_watch, and below its warning level sends the owners' phones a warning
+// (at most every 3 days). Optional secret DEEPGRAM_ADMIN_KEY if the DEEPGRAM_API_KEY can't read billing.
+//
+// Phase 21 (D4): auto-prepare (needs 015_auto_prepare.sql, OFF until switched on in the owner console).
+// A new episode of a show switched on for auto-prepare (podcasts.auto_prepare, 016; the owners' only, unless switched to everyone) without a feed transcript
+// is transcribed with Deepgram within the monthly hours budget, then the ai function (called with
+// NEW_EPISODES_SECRET) finds its ads and, without feed chapters, its chapters, so it arrives with Skip ad
+// ready. Feed transcripts are left to the phone, which reads them for free, unless the show is also set to
+// ignore the feed's transcript (podcasts.own_transcript, 017: Behind the Bastards' leaves out the ads); then
+// Deepgram transcribes it anyway and replaces the feed copy. Uses DEEPGRAM_API_KEY.
+//
+// Returns { feeds, lookedUp, checked, found, added, notified, credit, prepared, titled, errors }.
 
 const API = "https://api.podcastindex.org/api/1.0";
 const BATCH = 200; // Podcast Index's limit of feed ids per byfeedid call
@@ -30,15 +42,16 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json; charset=utf-8" } });
 }
 
+/** Phase 16: the new secret key first; the legacy service_role key only while no secret key exists. */
 function serviceKey(): string {
-  const legacy = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (legacy) return legacy;
   try {
     const keys = Object.values(JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}") as Record<string, string>);
     if (keys.length) return keys[0];
   } catch (_) {
     // not set
   }
+  const legacy = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (legacy) return legacy;
   throw new Error("No service role / secret key in the function's environment");
 }
 
@@ -181,6 +194,10 @@ async function notify(added: Added[], errors: string[]): Promise<number> {
 
 const GEMINI = "https://generativelanguage.googleapis.com/v1beta/models";
 const DEFAULT_MODEL = "gemini-3.8-flash"; // same default as the "ai" function
+const DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash-lite"; // phase 16
+// Phase 16: app_config.gemini_model / gemini_fallback_model win over the secrets (read in titleBookmarks).
+let cfgMain = "";
+let cfgFallback = "";
 const TITLES_PER_RUN = 10;
 
 interface TitleTodo { user_id: string; id: string; episode_id: string; episode_title: string; podcast_title: string; passage: string }
@@ -189,8 +206,8 @@ interface TitleTodo { user_id: string; id: string; episode_id: string; episode_t
 async function geminiTitle(todo: TitleTodo): Promise<string> {
   const key = Deno.env.get("GEMINI_API_KEY");
   if (!key) throw new Error("GEMINI_API_KEY secret is not set");
-  const main = Deno.env.get("GEMINI_MODEL") || DEFAULT_MODEL;
-  const light = Deno.env.get("GEMINI_FALLBACK_MODEL");
+  const main = cfgMain || Deno.env.get("GEMINI_MODEL") || DEFAULT_MODEL;
+  const light = cfgFallback || Deno.env.get("GEMINI_FALLBACK_MODEL") || DEFAULT_FALLBACK_MODEL;
   const models = light && light !== main ? [light, main] : [main];
   const context = [todo.podcast_title ? `Podcast: ${todo.podcast_title}` : "", todo.episode_title ? `Episode: ${todo.episode_title}` : ""].filter(Boolean).join("\n");
   const prompt =
@@ -222,12 +239,282 @@ async function geminiTitle(todo: TitleTodo): Promise<string> {
   throw new Error(last || "No title");
 }
 
+// ---------------------------------------------------------------- phase 21 (D2): Deepgram credit watch
+
+const CREDIT_EVERY_MS = 6 * 3600 * 1000;
+const WARN_AGAIN_MS = 3 * 24 * 3600 * 1000;
+
+/** Deepgram credit left in USD, summed over the key's first project's balances. */
+async function deepgramBalance(): Promise<number> {
+  const key = Deno.env.get("DEEPGRAM_ADMIN_KEY") || Deno.env.get("DEEPGRAM_API_KEY");
+  if (!key) throw new Error("No DEEPGRAM_API_KEY secret");
+  const headers = { Authorization: `Token ${key}` };
+  const pr = await fetch("https://api.deepgram.com/v1/projects", { headers });
+  if (!pr.ok) throw new Error(`Deepgram projects: HTTP ${pr.status}${pr.status === 403 ? " (this key can't list projects: add a DEEPGRAM_ADMIN_KEY)" : ""}`);
+  const projects = ((await pr.json()) as { projects?: { project_id?: string }[] }).projects ?? [];
+  const id = projects[0]?.project_id;
+  if (!id) throw new Error("Deepgram: no project for this key");
+  const br = await fetch(`https://api.deepgram.com/v1/projects/${id}/balances`, { headers });
+  const text = await br.text();
+  if (!br.ok) throw new Error(`Deepgram balances: HTTP ${br.status}${br.status === 403 ? " (this key can't read billing: add a DEEPGRAM_ADMIN_KEY)" : ""}`);
+  const balances = (JSON.parse(text) as { balances?: { amount?: number | string; units?: string }[] }).balances;
+  if (!Array.isArray(balances)) throw new Error(`Deepgram balances: unexpected answer ${text.slice(0, 200)}`);
+  return balances
+    .filter((b) => !b.units || b.units.toLowerCase() === "usd")
+    .reduce((sum, b) => sum + (Number(b.amount) || 0), 0);
+}
+
+type UsageRow = { deepgram_balance_usd: number | null; deepgram_checked_at: string | null; warn_below_usd: number; warned_at: string | null };
+
+/** Every 6 hours: reads the credit, saves it, and warns the owners when it's low. Returns the credit, or null. */
+async function creditWatch(errors: string[]): Promise<number | null> {
+  let rows: UsageRow[];
+  try {
+    rows = await db("usage_watch?id=eq.1&select=deepgram_balance_usd,deepgram_checked_at,warn_below_usd,warned_at") as UsageRow[];
+  } catch (_) {
+    return null; // 014 not run yet
+  }
+  const row = rows[0];
+  if (!row) return null;
+  if (row.deepgram_checked_at && Date.now() - Date.parse(row.deepgram_checked_at) < CREDIT_EVERY_MS) return row.deepgram_balance_usd;
+  const now = new Date().toISOString();
+  let usd: number;
+  try {
+    usd = Math.round((await deepgramBalance()) * 100) / 100;
+  } catch (e) {
+    const msg = String((e as Error).message ?? e).slice(0, 300);
+    await db("usage_watch?id=eq.1", { method: "PATCH", body: JSON.stringify({ deepgram_checked_at: now, deepgram_error: msg, updated_at: now }) });
+    errors.push(msg);
+    return null;
+  }
+  const patch: Record<string, unknown> = { deepgram_balance_usd: usd, deepgram_checked_at: now, deepgram_error: null, updated_at: now };
+  const low = usd < Number(row.warn_below_usd);
+  if (low && (!row.warned_at || Date.now() - Date.parse(row.warned_at) > WARN_AGAIN_MS)) {
+    const level = Number(row.warn_below_usd).toFixed(0);
+    const sent = await warnOwners("Deepgram credit is low: $" + usd.toFixed(2), "Below your warning level of $" + level + ". Transcripts stop when it runs out.", errors);
+    if (sent > 0) patch.warned_at = now;
+  }
+  if (!low) patch.warned_at = null; // topped up: warn again next time it gets low
+  await db("usage_watch?id=eq.1", { method: "PATCH", body: JSON.stringify(patch) });
+  return usd;
+}
+
+/** A plain notification on every owner's phone. Returns how many were sent. */
+async function warnOwners(title: string, body: string, errors: string[]): Promise<number> {
+  const raw = Deno.env.get("FCM_SERVICE_ACCOUNT");
+  if (!raw) return 0;
+  const owners = await db("app_owners?select=user_id") as { user_id: string }[];
+  if (!owners.length) return 0;
+  const devices = await db(`push_devices?select=token&user_id=in.(${owners.map((o) => o.user_id).join(",")})`) as { token: string }[];
+  if (!devices.length) return 0;
+  const sa = JSON.parse(raw) as ServiceAccount;
+  const token = await fcmAccessToken(sa);
+  let sent = 0;
+  for (const d of devices) {
+    const res = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ message: { token: d.token, data: { type: "owner_alert", title, body }, android: { priority: "high", ttl: "86400s" } } }),
+    });
+    if (res.ok) sent++;
+    else errors.push(`FCM owner alert: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+  }
+  return sent;
+}
+
+// ---------------------------------------------------------------- phase 21 (D4): auto-prepare chosen shows
+
+const LISTEN = "https://api.deepgram.com/v1/listen?model=nova-3&language=en&smart_format=true&diarize_model=latest";
+
+type Segment = { s: number; e: number; t: string; sp: string | null };
+type Word = { t: string; s: number; e: number; sp: string | null };
+
+/** Same as the transcribe function's wordsOf: the words of a Deepgram answer, speakers as spk_1, spk_2, ... */
+// deno-lint-ignore no-explicit-any
+function wordsOf(res: any): { words: Word[]; text: string } {
+  const alt = res?.results?.channels?.[0]?.alternatives?.[0];
+  const words: Word[] = [];
+  for (const w of alt?.words ?? []) {
+    const t = typeof w?.punctuated_word === "string" ? w.punctuated_word : typeof w?.word === "string" ? w.word : "";
+    if (!t) continue;
+    words.push({
+      t,
+      s: Math.round((Number(w.start) || 0) * 1000),
+      e: Math.round((Number(w.end) || 0) * 1000),
+      sp: Number.isInteger(w.speaker) ? `spk_${w.speaker + 1}` : null,
+    });
+  }
+  return { words, text: typeof alt?.transcript === "string" ? alt.transcript : "" };
+}
+
+/** Same as the transcribe function's wordsToSegments. */
+function wordsToSegments(words: Word[]): Segment[] {
+  const out: Segment[] = [];
+  let cur: { s: number; e: number; parts: string[]; sp: string | null } | null = null;
+  for (const w of words) {
+    const text = w.t.trim();
+    if (!text) continue;
+    if (cur) {
+      const len = cur.e - cur.s;
+      const lastWord = cur.parts[cur.parts.length - 1];
+      const sentenceEnd = /[.?!]["')\]]?$/.test(lastWord);
+      if (w.sp !== cur.sp || w.s - cur.e >= 2000 || (sentenceEnd && len >= 6000) || len >= 25000) {
+        out.push({ s: cur.s, e: cur.e, t: cur.parts.join(" "), sp: cur.sp });
+        cur = null;
+      }
+    }
+    if (!cur) cur = { s: w.s, e: w.e, parts: [], sp: w.sp };
+    cur.parts.push(text);
+    cur.e = Math.max(cur.e, w.e);
+  }
+  if (cur) out.push({ s: cur.s, e: cur.e, t: cur.parts.join(" "), sp: cur.sp });
+  return out;
+}
+
+type PrepConfig = { auto_prepare_on?: boolean; auto_prepare_hours?: number | string; auto_prepare_owners_only?: boolean; transcribe_on?: boolean; ad_finding_on?: boolean; ai_on?: boolean };
+type PrepUsage = { prepared_month: string | null; prepared_ms: number; prepared_count: number };
+type EpisodeInfo = { id: string; user_id: string; feed_url: string; audio_url: string; duration_ms: number; chapters_url: string | null; transcript_url: string | null; title: string };
+
+/** This month's first day, "2026-11-01". */
+const monthStart = (d = new Date()) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-01`;
+
+/**
+ * Prepares as many of this run's new episodes of chosen shows as time and the budget allow (usually one or two:
+ * Deepgram takes up to a minute an episode). Returns how many were prepared.
+ */
+async function autoPrepare(added: Added[], deadline: number, errors: string[]): Promise<number> {
+  // Phase 21: only shows switched on for auto-prepare (podcasts.auto_prepare, 016), not every pinned one.
+  const wanted = added.filter((a) => a.action !== "skip");
+  if (wanted.length === 0) return 0;
+  let cfg: PrepConfig | undefined;
+  let usage: PrepUsage | undefined;
+  try {
+    cfg = (await db("app_config?id=eq.1&select=auto_prepare_on,auto_prepare_hours,auto_prepare_owners_only,transcribe_on,ad_finding_on,ai_on") as PrepConfig[])[0];
+    usage = (await db("usage_watch?id=eq.1&select=prepared_month,prepared_ms,prepared_count") as PrepUsage[])[0];
+  } catch (_) {
+    return 0; // 015 not run yet
+  }
+  if (!cfg?.auto_prepare_on || cfg.transcribe_on === false || !usage) return 0;
+  const key = Deno.env.get("DEEPGRAM_API_KEY");
+  if (!key) return 0;
+
+  const month = monthStart();
+  let usedMs = usage.prepared_month === month ? Number(usage.prepared_ms) || 0 : 0;
+  let count = usage.prepared_month === month ? Number(usage.prepared_count) || 0 : 0;
+  const budgetMs = Math.max(0, Number(cfg.auto_prepare_hours) || 0) * 3600_000;
+
+  // Shows switched on (016). Before 016 is run nothing is prepared.
+  let chosen: Set<string>;
+  let chosenTitles: Set<string>; // a quick first filter, so only likely episodes are looked up
+  let ownFeeds: Set<string>; // 017: shows whose feed transcript is ignored (Deepgram instead)
+  try {
+    let rows: { user_id: string; feed_url: string; title: string; own_transcript?: boolean }[];
+    try {
+      rows = await db("podcasts?select=user_id,feed_url,title,own_transcript&auto_prepare=is.true") as typeof rows;
+    } catch (_) {
+      rows = await db("podcasts?select=user_id,feed_url,title&auto_prepare=is.true") as typeof rows; // 017 not run yet
+    }
+    chosen = new Set(rows.map((p) => `${p.user_id}|${p.feed_url}`));
+    chosenTitles = new Set(rows.map((p) => `${p.user_id}|${p.title}`));
+    ownFeeds = new Set(rows.filter((p) => p.own_transcript).map((p) => `${p.user_id}|${p.feed_url}`));
+  } catch (_) {
+    return 0;
+  }
+  if (chosen.size === 0) return 0;
+
+  let people = wanted.filter((a) => chosenTitles.has(`${a.user_id}|${a.podcast_title}`));
+  if (cfg.auto_prepare_owners_only !== false) {
+    const owners = new Set((await db("app_owners?select=user_id") as { user_id: string }[]).map((o) => o.user_id));
+    people = wanted.filter((a) => owners.has(a.user_id));
+  }
+  // One transcript per episode, shared; each person who chose the show gets the ads (and chapters).
+  const byEpisode = new Map<string, Added[]>();
+  for (const a of people) byEpisode.set(a.episode_id, [...(byEpisode.get(a.episode_id) ?? []), a]);
+
+  let prepared = 0;
+  for (let [episodeId, who] of byEpisode) {
+    if (Date.now() > deadline - 60_000) break; // not enough time left for Deepgram
+    const ep = (await db(`episodes?select=id,user_id,feed_url,audio_url,duration_ms,chapters_url,transcript_url,title&id=eq.${encodeURIComponent(episodeId)}&user_id=eq.${who[0].user_id}`) as EpisodeInfo[])[0];
+    if (!ep) continue;
+    // The episode id comes from the feed, so it's the same show for everyone here.
+    who = who.filter((a) => chosen.has(`${a.user_id}|${ep.feed_url}`));
+    // 017: someone who chose "ignore the feed's transcript" for this show wants Deepgram even with a feed one.
+    const own = who.some((a) => ownFeeds.has(`${a.user_id}|${ep.feed_url}`));
+    if (ep.transcript_url && !own) continue; // the phone reads feed transcripts itself, for free
+    if (who.length === 0) continue;
+    const shared = await db(`episode_transcripts?select=source&episode_id=eq.${encodeURIComponent(episodeId)}`) as { source: string }[];
+    let segments: Segment[] | null = null;
+    if (shared.length === 0 || (own && shared[0].source !== "deepgram")) {
+      const lengthMs = Number(ep.duration_ms) || 3600_000; // unknown length: count an hour
+      if (usedMs + lengthMs > budgetMs) {
+        console.log(`Auto-prepare: monthly budget reached (${Math.round(usedMs / 60_000)} min used), skipping "${ep.title}"`);
+        break;
+      }
+      const res = await fetch(LISTEN, {
+        method: "POST",
+        headers: { Authorization: `Token ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ url: ep.audio_url }),
+        signal: AbortSignal.timeout(Math.max(10_000, deadline - Date.now())),
+      });
+      if (!res.ok) {
+        errors.push(`Auto-prepare Deepgram: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+        break; // credit or key trouble: try again next run
+      }
+      const out = await res.json();
+      const { words, text } = wordsOf(out);
+      const realMs = Math.round((Number(out?.metadata?.duration) || 0) * 1000) || lengthMs;
+      segments = wordsToSegments(words);
+      if (segments.length === 0 && text.trim()) segments = [{ s: 0, e: realMs, t: text.trim(), sp: null }];
+      usedMs += realMs;
+      count++;
+      await db("usage_watch?id=eq.1", { method: "PATCH", body: JSON.stringify({ prepared_month: month, prepared_ms: usedMs, prepared_count: count, updated_at: new Date().toISOString() }) });
+      if (segments.length === 0) continue;
+    } else if (own) {
+      // Already transcribed with Deepgram (someone pressed Make my own transcript): give each person that copy,
+      // so the ads below are found from it and not from a feed copy they may have.
+      const rows = await db(`episode_transcripts?select=segments&episode_id=eq.${encodeURIComponent(episodeId)}`) as { segments: Segment[] }[];
+      if (Array.isArray(rows[0]?.segments) && rows[0].segments.length) segments = rows[0].segments;
+    }
+    // Each person gets their own transcript row (their phone syncs it); an existing one is kept, except that
+    // with "ignore the feed's transcript" (017) a feed copy someone already has is replaced.
+    const now = Date.now();
+    if (segments) {
+      await db("transcripts?on_conflict=user_id,episode_id", {
+        method: "POST",
+        headers: { Prefer: `resolution=${own ? "merge" : "ignore"}-duplicates,return=minimal` },
+        body: JSON.stringify(who.map((a) => ({ user_id: a.user_id, episode_id: episodeId, source: "deepgram", timed: true, segments, changed_at: now }))),
+      });
+    }
+    // Ads, and chapters when the feed has none, for each person.
+    for (const a of who) {
+      const kinds: string[] = [];
+      if (cfg.ad_finding_on !== false) kinds.push("ads");
+      if (cfg.ai_on !== false && !ep.chapters_url) kinds.push("chapters");
+      for (const kind of kinds) {
+        if (Date.now() > deadline) break;
+        const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/ai`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-earshot-cron": Deno.env.get("NEW_EPISODES_SECRET") ?? "" },
+          body: JSON.stringify({ userId: a.user_id, episodeId, kind, title: a.title, podcast: a.podcast_title }),
+        });
+        if (!r.ok) errors.push(`Auto-prepare ${kind}: HTTP ${r.status} ${(await r.text()).slice(0, 200)}`);
+        else await r.body?.cancel();
+      }
+    }
+    prepared++;
+    console.log(`Auto-prepare: "${ep.title}" ready for ${who.length} ${who.length === 1 ? "person" : "people"}`);
+  }
+  return prepared;
+}
+
 /** Titles untitled bookmarks until [deadline] (ms since epoch). Returns how many got a title. */
 async function titleBookmarks(deadline: number, errors: string[]): Promise<number> {
   // Phase 16: Serena's kill switch (app_config.ai_on, 010_safe_updates.sql). A failed read changes nothing.
   try {
-    const cfg = await db("app_config?id=eq.1&select=ai_on") as { ai_on?: boolean }[];
+    const cfg = await db("app_config?id=eq.1&select=ai_on,gemini_model,gemini_fallback_model") as { ai_on?: boolean; gemini_model?: string | null; gemini_fallback_model?: string | null }[];
     if (cfg?.[0]?.ai_on === false) return 0;
+    cfgMain = cfg?.[0]?.gemini_model?.trim() ?? "";
+    cfgFallback = cfg?.[0]?.gemini_fallback_model?.trim() ?? "";
   } catch (_) {
     // 010 not run yet: carry on
   }
@@ -364,6 +651,20 @@ Deno.serve(async (req: Request) => {
   } catch (e) {
     errors.push(`Notifications: ${(e as Error).message}`);
   }
+  // Phase 21 (D2): the Deepgram credit watch.
+  let credit: number | null = null;
+  try {
+    credit = await creditWatch(errors);
+  } catch (e) {
+    errors.push(`Credit watch: ${(e as Error).message}`);
+  }
+  // Phase 21 (D4): auto-prepare new episodes of chosen shows, with time to spare for bookmark titles.
+  let prepared = 0;
+  try {
+    prepared = await autoPrepare(added, started + 95_000, errors);
+  } catch (e) {
+    errors.push(`Auto-prepare: ${(e as Error).message}`);
+  }
   // Phase 14: bookmark titles with the time left (edge functions stop at about 150 s).
   let titled = 0;
   try {
@@ -371,7 +672,7 @@ Deno.serve(async (req: Request) => {
   } catch (e) {
     errors.push(`Bookmark titles: ${(e as Error).message}`);
   }
-  const result = { feeds: feedCount, lookedUp, checked, found, added: added.length, notified, titled, errors: errors.slice(0, 20) };
+  const result = { feeds: feedCount, lookedUp, checked, found, added: added.length, notified, credit, prepared, titled, errors: errors.slice(0, 20) };
   console.log(JSON.stringify(result));
   return json(result, errors.length && !checked ? 500 : 200);
 });

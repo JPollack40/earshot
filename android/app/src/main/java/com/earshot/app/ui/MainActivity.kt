@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.collectLatest
 import com.earshot.app.ui.screens.AddScreen
 import com.earshot.app.ui.screens.BookmarksScreen
 import com.earshot.app.ui.screens.TranscriptScreen
@@ -67,11 +68,31 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val theme by vm.appTheme.collectAsStateWithLifecycle()
-            EarshotTheme(glow = theme == Settings.THEME_GLOW) {
+            val black by vm.trueBlack.collectAsStateWithLifecycle()
+            val textSize by vm.textSize.collectAsStateWithLifecycle()
+            EarshotTheme(
+                glow = theme == Settings.THEME_GLOW,
+                trueBlack = black,
+                textScale = if (textSize == Settings.TEXT_COMFORTABLE) Settings.COMFORTABLE_SCALE else 1f,
+            ) {
                 EarshotRoot(vm)
             }
         }
         handlePlayIntent(intent)
+        addResumeShortcut()
+    }
+
+    /** Phase 20 (C6): a "Resume" shortcut on the app icon's long-press menu (and for Samsung Modes and Routines). */
+    private fun addResumeShortcut() {
+        runCatching {
+            val shortcut = androidx.core.content.pm.ShortcutInfoCompat.Builder(this, "resume")
+                .setShortLabel("Resume")
+                .setLongLabel("Resume listening")
+                .setIcon(androidx.core.graphics.drawable.IconCompat.createWithResource(this, com.earshot.app.R.drawable.ic_tab_queue))
+                .setIntent(Intent(this, MainActivity::class.java).setAction(ACTION_RESUME))
+                .build()
+            androidx.core.content.pm.ShortcutManagerCompat.pushDynamicShortcut(this, shortcut)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -81,6 +102,18 @@ class MainActivity : ComponentActivity() {
 
     /** The Play button on a "New episode" notification (phase 10), or a voice request (phase 15). */
     private fun handlePlayIntent(intent: Intent?) {
+        // Phase 23: a web article shared to Earshot is read aloud into the queue.
+        if (intent?.action == Intent.ACTION_SEND) {
+            val url = com.earshot.app.data.articles.Articles.firstUrl(intent.getStringExtra(Intent.EXTRA_TEXT))
+            intent.action = null // not again on rotation
+            if (url == null) {
+                android.widget.Toast.makeText(this, "Share a web page link to read it aloud", android.widget.Toast.LENGTH_LONG).show()
+            } else {
+                com.earshot.app.work.ArticleWorker.enqueue(this, url)
+                android.widget.Toast.makeText(this, "Reading the article. It joins your queue when it's ready.", android.widget.Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         if (intent?.action == android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
             val query = intent.getStringExtra(android.app.SearchManager.QUERY)
             // Bundle.get is deprecated, but the extras' types aren't known here and this only logs them.
@@ -89,6 +122,13 @@ class MainActivity : ComponentActivity() {
             android.util.Log.i("Earshot", "Voice (phone): MEDIA_PLAY_FROM_SEARCH query=\"$query\" extras={$extras}")
             intent.action = null // not again on rotation
             (application as com.earshot.app.EarshotApp).player.playFromSearch(query)
+            return
+        }
+        // Phase 20 (C6): the "Resume" app shortcut (long-press the icon), also usable from Samsung Modes and Routines.
+        if (intent?.action == ACTION_RESUME) {
+            intent.action = null // not again on rotation
+            val player = (application as com.earshot.app.EarshotApp).player
+            if (!player.state.value.isPlaying) player.togglePlay()
             return
         }
         if (intent?.action != com.earshot.app.push.Push.ACTION_PLAY) return
@@ -104,6 +144,12 @@ class MainActivity : ComponentActivity() {
         (application as com.earshot.app.EarshotApp).sync.request("app resumed")
         // Phase 16: Serena's switches (at most hourly) and any waiting crash reports.
         (application as com.earshot.app.EarshotApp).refreshRemoteConfig()
+        // Phase 20 (C5): offer "Continue here" if the web player or another phone is playing.
+        vm.checkHandoff()
+    }
+    companion object {
+        /** Phase 20 (C6): opens Earshot and carries on playing. */
+        const val ACTION_RESUME = "com.earshot.app.RESUME"
     }
 }
 
@@ -120,7 +166,16 @@ fun EarshotRoot(vm: AppViewModel) {
     val openPlayingPodcast: () -> Unit = { current?.episode?.podcastId?.let(vm::openPodcastPage) }
 
     LaunchedEffect(Unit) {
-        vm.messages.collect { snackbar.showSnackbar(it) }
+        // Phase 16: collectLatest, so a new message replaces the one showing (quick triage doesn't queue Undos).
+        vm.messages.collectLatest { m ->
+            // Undo stays up a little longer.
+            val r = snackbar.showSnackbar(
+                m.text,
+                actionLabel = m.actionLabel,
+                duration = if (m.actionLabel != null) androidx.compose.material3.SnackbarDuration.Long else androidx.compose.material3.SnackbarDuration.Short,
+            )
+            if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) m.onAction?.invoke()
+        }
     }
     val context = LocalContext.current
     LaunchedEffect(Unit) {
@@ -197,6 +252,7 @@ fun EarshotRoot(vm: AppViewModel) {
                 }
             }
             ImportBanner(vm)
+            com.earshot.app.ui.screens.HandoffBanner(vm) // phase 20 (C5)
             com.earshot.app.ui.screens.UpdateBanner(vm)
             // Phase 16: Serena's warning and note sit at the bottom, clear of the status bar (her test).
             minVersion?.takeIf { updateRequired }?.let { com.earshot.app.ui.screens.UpdateNeededBanner(vm, it) }

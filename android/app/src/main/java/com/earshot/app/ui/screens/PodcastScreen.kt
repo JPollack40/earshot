@@ -90,11 +90,18 @@ fun PodcastScreen(vm: AppViewModel, podcastId: Long) {
     val podcast by remember(podcastId) { vm.podcast(podcastId) }.collectAsStateWithLifecycle(null)
     val episodes by remember(podcastId) { vm.episodesFor(podcastId) }.collectAsStateWithLifecycle(emptyList())
     var menuOpen by remember { mutableStateOf(false) }
+    var chapterRulesOpen by remember { mutableStateOf(false) } // phase 19 (B4)
+    if (chapterRulesOpen) ChapterRulesDialog(podcastId) { chapterRulesOpen = false }
     var confirmUnsubscribe by remember { mutableStateOf(false) }
     var showPlayback by remember { mutableStateOf(false) }
     var showRules by remember { mutableStateOf(false) }
     var showAdTrim by remember { mutableStateOf(false) }
     var sortMode by rememberSaveable(podcastId) { mutableStateOf(EpisodeSort.NEWEST) }
+    // Phase 20 (B3): a serial show's page starts oldest first, until the sort is changed here.
+    var sortTouched by rememberSaveable(podcastId) { mutableStateOf(false) }
+    LaunchedEffect(podcast?.serial) {
+        if (podcast?.serial == true && !sortTouched) sortMode = EpisodeSort.OLDEST
+    }
     val defaults by vm.playbackDefaults.collectAsStateWithLifecycle()
     val tidy by vm.tidyDefaults.collectAsStateWithLifecycle()
     var descExpanded by remember { mutableStateOf(false) }
@@ -205,6 +212,7 @@ fun PodcastScreen(vm: AppViewModel, podcastId: Long) {
                                 text = { Text(if (sortMode == EpisodeSort.NEWEST) "Sort: oldest first" else "Sort: newest first") },
                                 onClick = {
                                     menuOpen = false
+                                    sortTouched = true
                                     sortMode = if (sortMode == EpisodeSort.NEWEST) EpisodeSort.OLDEST else EpisodeSort.NEWEST
                                 },
                             )
@@ -213,6 +221,7 @@ fun PodcastScreen(vm: AppViewModel, podcastId: Long) {
                                     text = { Text("Sort: by episode number") },
                                     onClick = {
                                         menuOpen = false
+                                        sortTouched = true
                                         sortMode = EpisodeSort.NUMBER
                                     },
                                 )
@@ -223,6 +232,22 @@ fun PodcastScreen(vm: AppViewModel, podcastId: Long) {
                                     onClick = {
                                         menuOpen = false
                                         showAdTrim = true
+                                    },
+                                )
+                                if (p.serial || p.drip) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (p.drip) "Catch-up drip: on" else "Catch-up drip: off") },
+                                        onClick = {
+                                            menuOpen = false
+                                            vm.setDrip(podcastId, !p.drip)
+                                        },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Skip chapters named…") },
+                                    onClick = {
+                                        menuOpen = false
+                                        chapterRulesOpen = true
                                     },
                                 )
                                 DropdownMenuItem(
@@ -378,6 +403,15 @@ fun PodcastScreen(vm: AppViewModel, podcastId: Long) {
                                     color = if (glow) Color.White.copy(alpha = 0.9f) else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                            if (p.serial && !previewing) {
+                                Text(
+                                    if (p.drip) "Serial show · catch-up drip on: when an episode finishes, the next one joins the front of your queue."
+                                    else "Serial show: meant to be heard in order. Turn on Catch-up drip in ⋮ to queue the next episode as each one finishes.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (glow) Color.White.copy(alpha = 0.9f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.clickable { vm.setDrip(podcastId, !p.drip) },
+                                )
+                            }
                             if (p.adTrim != null) {
                                 Text(
                                     "Trimming inserted ads: ${AdTrim.label(p.adTrim).lowercase()}",
@@ -400,7 +434,10 @@ fun PodcastScreen(vm: AppViewModel, podcastId: Long) {
                                     if (sortMode == EpisodeSort.NUMBER) "Sorted by episode number" else "Oldest first",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(top = 6.dp).clickable { sortMode = EpisodeSort.NEWEST },
+                                    modifier = Modifier.padding(top = 6.dp).clickable {
+                                        sortTouched = true
+                                        sortMode = EpisodeSort.NEWEST
+                                    },
                                 )
                             }
                             if (p.description.isNotBlank()) {
@@ -510,5 +547,35 @@ private fun AdTrimDialog(current: String?, onPick: (String?) -> Unit, onDismiss:
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
+
+/** Phase 19 (B4): "always skip chapters whose title contains ..." for this show. */
+@Composable
+private fun ChapterRulesDialog(podcastId: Long, onDismiss: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var text by remember { mutableStateOf(com.earshot.app.data.ChapterRules.text(context, podcastId)) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Skip chapters named…") },
+        text = {
+            Column {
+                Text(
+                    "In every episode of this show, chapters whose title contains any of these are skipped, as if you skipped them by hand. Separate them with commas. This phone only.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    placeholder = { Text("sponsor, housekeeping") },
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { com.earshot.app.data.ChapterRules.set(context, podcastId, text); onDismiss() }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

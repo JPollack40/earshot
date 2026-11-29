@@ -40,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.earshot.app.data.db.Bookmark
 import com.earshot.app.data.transcript.TranscribeState
+import com.earshot.app.data.transcript.SpeakerNames
 import com.earshot.app.data.transcript.TranscriptFormat
 import com.earshot.app.data.transcript.Transcripts
 import com.earshot.app.ui.AppViewModel
@@ -77,8 +79,18 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
     val now by vm.nowPlaying.collectAsStateWithLifecycle()
     val transcribing by vm.transcribing.collectAsStateWithLifecycle()
     var menu by remember { mutableStateOf(false) }
+    var speakerLab by remember { mutableStateOf(false) } // phase 24
     var editing by remember { mutableStateOf<Bookmark?>(null) }
     var loaded by remember { mutableStateOf(false) }
+    // Phase 18: speaker names (yours, else a guess from the episode's podcast:person list).
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val namesVersion by SpeakerNames.version.collectAsStateWithLifecycle()
+    val speakerNames = remember(episodeId, namesVersion) { SpeakerNames.names(context, episodeId) }
+    val people = remember(item?.episode?.personsJson) { com.earshot.app.data.feed.Persons.parse(item?.episode?.personsJson) }
+    val guessedNames = remember(transcript, people) {
+        transcript?.let { SpeakerNames.guess(SpeakerNames.speakers(it.segments), people) }.orEmpty()
+    }
+    var renaming by remember { mutableStateOf<String?>(null) }
 
     val isLoaded = now.episodeId == episodeId
     val title = item?.episode?.title ?: bookmarks.firstOrNull()?.episodeTitle ?: "Transcript"
@@ -91,6 +103,10 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
         loaded = true
     }
 
+    if (speakerLab && transcript != null) {
+        val speakers = remember(transcript) { SpeakerNames.speakers(transcript.segments) }
+        SpeakerLabDialog(episodeId, speakers, { SpeakerNames.label(it, speakerNames, guessedNames) }) { speakerLab = false }
+    }
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
@@ -132,6 +148,18 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
                             }
                             if (transcript == null && item != null && state == null) {
                                 DropdownMenuItem(text = { Text("Transcribe") }, onClick = { menu = false; vm.transcribeWithGemini(episodeId) })
+                            }
+                            // Own transcript: the feed's can leave out the ads (Behind the Bastards), so make one
+                            // with Deepgram from the real audio. It replaces the feed one; ads are found again.
+                            if (transcript != null && item != null && (state == null || state is TranscribeState.Failed)) {
+                                DropdownMenuItem(
+                                    text = { Text(if (transcript.source == Transcripts.SOURCE_DEEPGRAM) "Transcribe again with Deepgram" else "Make my own transcript (Deepgram)") },
+                                    onClick = { menu = false; vm.transcribeWithGemini(episodeId) },
+                                )
+                            }
+                            // Phase 24 (lab): only when switched on in Settings.
+                            if (transcript != null && com.earshot.app.playback.SpeakerLab.enabled(context)) {
+                                DropdownMenuItem(text = { Text("Speaker levels (lab)") }, onClick = { menu = false; speakerLab = true })
                             }
                         }
                     }
@@ -185,6 +213,28 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
+                // Own transcript: progress while Deepgram replaces the transcript shown here.
+                if (state != null) {
+                    item(key = "own") {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                when (state) {
+                                    is TranscribeState.Failed -> "Making your own transcript failed: ${state.message}"
+                                    is TranscribeState.Running -> "Making your own transcript with Deepgram…"
+                                    TranscribeState.Waiting -> "Your own transcript is waiting to start…"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (state is TranscribeState.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (state is TranscribeState.Failed) {
+                                TextButton(onClick = { vm.transcribeWithGemini(episodeId) }) { Text("Try again") }
+                            } else {
+                                TextButton(onClick = { vm.cancelTranscription(episodeId) }) { Text("Cancel") }
+                            }
+                        }
+                    }
+                }
                 itemsIndexed(segments, key = { i, _ -> i }) { i, seg ->
                     val active = i == current
                     val focused = i == focusIndex
@@ -214,11 +264,13 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
                         }
                         Column(Modifier.weight(1f)) {
                             if (seg.speaker != null && seg.speaker != prevSpeaker) {
+                                // Phase 18: tap a speaker's name to rename them (in this episode).
                                 Text(
-                                    TranscriptFormat.speakerName(seg.speaker),
+                                    SpeakerNames.label(seg.speaker, speakerNames, guessedNames),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.clickable(onClickLabel = "Rename speaker") { renaming = seg.speaker },
                                 )
                             }
                             Text(
@@ -253,6 +305,18 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
         }
     }
 
+    renaming?.let { sp ->
+        RenameSpeakerDialog(
+            current = speakerNames[sp] ?: guessedNames[sp].orEmpty(),
+            fallback = com.earshot.app.data.transcript.TranscriptFormat.speakerName(sp),
+            people = people.map { it.name },
+            onDismiss = { renaming = null },
+            onSave = { name ->
+                SpeakerNames.set(context, episodeId, sp, name)
+                renaming = null
+            },
+        )
+    }
     editing?.let { b ->
         BookmarkDialog(vm, b, transcript, onDismiss = { editing = null })
     }
@@ -342,4 +406,34 @@ private fun NoTranscript(
             }
         }
     }
+}
+
+/** Phase 18: name a transcript speaker; the episode's people are offered as one-tap choices. */
+@Composable
+private fun RenameSpeakerDialog(current: String, fallback: String, people: List<String>, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var name by remember { mutableStateOf(current) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rename $fallback") },
+        text = {
+            Column {
+                androidx.compose.material3.OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(60) },
+                    label = { Text("Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (people.isNotEmpty()) {
+                    Text("In this episode", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp))
+                    people.forEach { p ->
+                        androidx.compose.material3.TextButton(onClick = { name = p }) { Text(p) }
+                    }
+                }
+                Text("Leave it empty to go back to \"$fallback\".", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { onSave(name) }) { Text("Save") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

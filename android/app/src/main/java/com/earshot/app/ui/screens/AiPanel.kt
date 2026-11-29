@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -66,6 +67,9 @@ fun AiDialog(vm: AppViewModel, item: EpisodeWithPodcast, onDismiss: () -> Unit) 
     val chapters by vm.chapters.collectAsStateWithLifecycle()
     val id = item.episode.id
     fun busy(kind: String) = "$id|$kind" in running
+    // Own transcript: a feed transcript can leave out the ads, so offer one made by Deepgram.
+    val transcript by remember(id) { vm.transcript(id) }.collectAsStateWithLifecycle(null)
+    val transcribing by vm.transcribing.collectAsStateWithLifecycle()
     val jump: (Long) -> Unit = { ms -> vm.player.seekTo(ms) }
 
     AlertDialog(
@@ -79,6 +83,23 @@ fun AiDialog(vm: AppViewModel, item: EpisodeWithPodcast, onDismiss: () -> Unit) 
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+
+                // ---- Catch me up (phase 19, A2) ----
+                Section("Catch me up")
+                Text("A recap of only what you've heard so far, with no spoilers.", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MakeButton(label = "Recap so far", busy = vm.recapping) { vm.catchMeUp(item) }
+                    MakeButton(label = "Last 5 minutes", busy = vm.recapping) { vm.catchMeUp(item, lastMinutes = 5) }
+                }
+                vm.recapError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                vm.recapFor(id)?.let { (_, last, r) ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(if (last > 0) "The last $last minutes" else "So far", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    r.text.split("\n").filter { it.isNotBlank() }.forEach {
+                        Text(it.trim(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 6.dp))
+                    }
+                    r.points.forEach { p -> TimeRow(p.atMs, p.text, jump) }
+                }
 
                 // ---- Ask about this episode (phase 13) ----
                 Section("Ask about this episode")
@@ -151,6 +172,16 @@ fun AiDialog(vm: AppViewModel, item: EpisodeWithPodcast, onDismiss: () -> Unit) 
                     busy = busy(AiKinds.ADS),
                 ) { vm.generateAi(item, AiKinds.ADS) }
                 vm.aiErrors["$id|${AiKinds.ADS}"]?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                if (transcript?.source == com.earshot.app.data.transcript.Transcripts.SOURCE_FEED) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "This transcript came from the podcast's feed, which can leave out the ads. Make your own from the audio with Deepgram " +
+                            "(about 40 cents an hour of audio from your credit); the ads are found again when it's done.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    MakeButton(label = "Make my own transcript", busy = transcribing[id] != null) { vm.transcribeWithGemini(id) }
+                }
                 Spacer(Modifier.height(8.dp))
                 Text("Found ads (all episodes)", style = MaterialTheme.typography.labelMedium)
                 listOf(AdSkip.AUTO, AdSkip.BUTTON, AdSkip.OFF).forEach { mode ->

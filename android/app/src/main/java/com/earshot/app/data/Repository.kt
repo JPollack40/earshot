@@ -104,6 +104,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
                 fundingText = feed.fundingText,
                 personsJson = Persons.toJson(feed.persons),
                 complete = feed.complete,
+                serial = feed.serial,
             ),
         )
         saveEpisodes(id, url, feed, if (inboxNewest) InboxMode.NEWEST else InboxMode.NONE, upload = true)
@@ -177,6 +178,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
                         fundingText = feed.fundingText,
                         personsJson = Persons.toJson(feed.persons),
                         complete = feed.complete,
+                        serial = feed.serial,
                         subscribed = false,
                         dirty = false, // uploaded only once one of its episodes is (see SyncEngine)
                     ),
@@ -293,6 +295,10 @@ class Repository(private val context: Context, private val db: AppDatabase) {
     private suspend fun autoDownload(id: String) {
         if (!Settings.autoDownloadQueued(context)) return
         val e = episodes.get(id) ?: return
+        if (overStorageCap()) {
+            Log.i(TAG, "Not downloading \"${e.title}\" automatically: downloads are at the storage limit")
+            return
+        }
         if (e.played) return
         val fileOk = e.downloadState == DownloadState.DONE && e.localPath?.let { File(it).exists() } == true
         if (e.downloadState == DownloadState.NONE || e.downloadState == DownloadState.FAILED ||
@@ -410,6 +416,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
 
     /** Returns the number of new episodes found. */
     suspend fun refresh(podcast: Podcast, inbox: InboxMode = InboxMode.ALL_NEW): Int = withContext(Dispatchers.IO) {
+        if (com.earshot.app.data.articles.Articles.isLocalFeed(podcast.feedUrl)) return@withContext 0 // phase 23: made on this phone
         val feed = fetchFeed(podcast.feedUrl)
         // Only the feed's fields: [podcast] may be stale, and its settings may have changed since.
         podcasts.updateMeta(
@@ -423,6 +430,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
             fundingText = feed.fundingText,
             personsJson = Persons.toJson(feed.persons),
             complete = feed.complete,
+            serial = feed.serial,
         )
         // Rules use the podcast as it is now (they may have changed since [podcast] was read).
         val rules = podcasts.get(podcast.id) ?: podcast
@@ -449,6 +457,27 @@ class Repository(private val context: Context, private val db: AppDatabase) {
         }
         runCatching { tidyInbox() }.onFailure { Log.w(TAG, "Tidy-up after refresh failed", it) }
         return total
+    }
+
+    /**
+     * Phase 20 (B3): once after the v12 upgrade, reads every show's feed (finished ones too) and sets
+     * only its serial flag, so serial shows are recognised without waiting for a refresh. Nothing
+     * else changes (no new episodes, no Inbox). Returns true when every feed was read.
+     */
+    suspend fun checkSerialShows(): Boolean = withContext(Dispatchers.IO) {
+        var ok = true
+        for (p in podcasts.getAll()) {
+            try {
+                val serial = fetchFeed(p.feedUrl).serial
+                if (serial != p.serial) podcasts.setSerial(p.id, serial)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ok = false
+                Log.w(TAG, "Serial check failed for \"${p.title}\"", e)
+            }
+        }
+        ok
     }
 
     private fun fetchFeed(url: String): ParsedFeed {
@@ -608,6 +637,41 @@ class Repository(private val context: Context, private val db: AppDatabase) {
         return ids.mapNotNull { byId[it] }
     }
 
+    /**
+     * Phase 19 (B5): when the queue has run out, the chosen playlist's first unplayed episode (other than
+     * [finishedId]) joins the queue and is returned, so playback carries on. Null when the setting is off,
+     * the playlist is gone or has nothing left.
+     */
+    /**
+     * Phase 20 (B3): when [finishedId] belongs to a show with the catch-up drip on, the next
+     * unplayed episode in the show's order goes to the front of the queue. Returns its title.
+     */
+    suspend fun dripNext(finishedId: String): String? {
+        val done = episodes.get(finishedId) ?: return null
+        val podcast = podcasts.get(done.podcastId)?.takeIf { it.drip && it.subscribed } ?: return null
+        val next = CatchUpDrip.next(episodes.allForPodcast(podcast.id), finishedId) ?: return null
+        queueAt(next.id) { 0 }
+        Log.i(TAG, "Catch-up drip: \"${next.title}\" joins the queue after \"${done.title}\"")
+        return next.title
+    }
+
+    suspend fun setDrip(podcastId: Long, on: Boolean) = podcasts.setDrip(podcastId, on)
+
+    /** Phase 22 (B6): the Library check-up's suggestions now. */
+    suspend fun libraryCheckup(): List<LibraryCheckup.Finding> = withContext(Dispatchers.Default) {
+        LibraryCheckup.check(podcasts.getAll(), episodes.forCheckup(), System.currentTimeMillis())
+    }
+
+    suspend fun continueFromPlaylist(finishedId: String): EpisodeWithPodcast? {
+        val pid = Settings.queueEndPlaylistId(context) ?: return null
+        val p = playlists.get(pid)?.takeIf { !it.deleted } ?: return null
+        val next = playlistEpisodes(PlaylistJson.parse(p.filtersJson))
+            .firstOrNull { it.episode.id != finishedId && !it.episode.played } ?: return null
+        queueLast(next.episode.id)
+        Log.i(TAG, "Queue ended: carrying on from \"${p.name}\" with \"${next.episode.title}\"")
+        return episodes.getQueue().firstOrNull { it.episode.id == next.episode.id } ?: next
+    }
+
     /** The playlist's episodes now (Android Auto). */
     suspend fun playlistEpisodes(filters: PlaylistFilters): List<EpisodeWithPodcast> = withContext(Dispatchers.IO) {
         inOrder(select(filters, episodes.getPlaylistRows()))
@@ -698,6 +762,55 @@ class Repository(private val context: Context, private val db: AppDatabase) {
 
     // ---- Episode state ----
 
+    /** Phase 16: what Undo puts back for one episode. */
+    data class EpisodeSnapshot(val id: String, val played: Boolean, val positionMs: Long, val inInbox: Boolean, val queueIndex: Int?)
+
+    suspend fun snapshotEpisodes(ids: List<String>): List<EpisodeSnapshot> = withContext(Dispatchers.IO) {
+        val queue = episodes.queueIds()
+        ids.mapNotNull { id ->
+            val e = episodes.get(id) ?: return@mapNotNull null
+            EpisodeSnapshot(id, e.played, e.positionMs, e.inInbox, queue.indexOf(id).takeIf { it >= 0 })
+        }
+    }
+
+    /**
+     * Phase 16 Undo: puts [snaps] back (played, position, New Episodes, place in the queue). Episodes
+     * removed meanwhile are skipped. The server keeps a played episode played when an unplayed write
+     * still has a position (009_sync_safety), so an unplayed episode goes back at position 0 first,
+     * [syncNow] sends that, and only then is its position restored.
+     */
+    suspend fun restoreEpisodes(snaps: List<EpisodeSnapshot>, syncNow: suspend () -> Unit) {
+        val present = snaps.filter { episodes.get(it.id) != null }
+        if (present.isEmpty()) return
+        var needsSecondStep = false
+        queueLock.withLock {
+            db.withTransaction {
+                for (s in present) {
+                    val cur = episodes.get(s.id) ?: continue
+                    val unplaying = cur.played && !s.played && s.positionMs > 0
+                    if (unplaying) needsSecondStep = true
+                    episodes.restoreState(s.id, s.played, if (unplaying) 0 else s.positionMs, s.inInbox)
+                }
+                val ids = episodes.queueIds().filter { id -> present.none { it.id == id } }.toMutableList()
+                for (s in present.filter { it.queueIndex != null }.sortedBy { it.queueIndex }) {
+                    ids.add(s.queueIndex!!.coerceIn(0, ids.size), s.id)
+                }
+                writeQueue(ids)
+                for (s in present.filter { it.queueIndex == null }) episodes.setQueuePosition(s.id, null)
+            }
+        }
+        if (needsSecondStep) {
+            runCatching { syncNow() }
+            for (s in present) if (!s.played && s.positionMs > 0) episodes.restorePosition(s.id, s.positionMs)
+        }
+    }
+
+    /** Phase 16 Undo for "Delete playlist". */
+    suspend fun restorePlaylist(id: String) {
+        val p = playlists.get(id) ?: return
+        playlists.upsert(p.copy(deleted = false, dirty = true, changedAt = maxOf(System.currentTimeMillis(), p.changedAt + 1)))
+    }
+
     suspend fun setPlayed(id: String, played: Boolean) {
         queueLock.withLock {
             episodes.setPlayed(id, played)
@@ -718,9 +831,16 @@ class Repository(private val context: Context, private val db: AppDatabase) {
         }
     }
 
-    suspend fun download(id: String) {
+    /** Starts a download. Phase 17: refused (false) while downloads are at the storage limit. */
+    suspend fun download(id: String): Boolean {
+        if (com.earshot.app.data.articles.Articles.isArticle(id)) return true // phase 23: already on the phone
+        if (overStorageCap()) {
+            Log.i(TAG, "Not downloading $id: downloads are at the storage limit")
+            return false
+        }
         episodes.setDownload(id, DownloadState.QUEUED, 0, null)
         DownloadWorker.enqueue(context, id)
+        return true
     }
 
     suspend fun deleteDownload(id: String) = withContext(Dispatchers.IO) {
@@ -812,8 +932,39 @@ class Repository(private val context: Context, private val db: AppDatabase) {
                 deleted++
                 Log.i(TAG, "Deleted download of \"${e.title}\" ($reason)")
             }
+            deleted += deleteOverCap(protectedId, now)
             deleted + deleteOrphanFiles(now)
         }
+    }
+
+    /** Phase 17: deletes downloads until they fit in the storage limit ([StorageCap]). */
+    private suspend fun deleteOverCap(protectedId: String?, now: Long): Int {
+        val cap = Settings.storageCapGb(context) * StorageCap.GB
+        if (cap <= 0) return 0
+        val done = episodes.completedDownloads()
+        val items = done.mapNotNull { e ->
+            val f = e.localPath?.let { File(it) }?.takeIf { it.exists() } ?: return@mapNotNull null
+            StorageCap.Item(
+                id = e.id,
+                bytes = f.length(),
+                keep = e.queuePosition != null && !e.played,
+                lastUsedAt = maxOf(e.downloadedAt, e.lastPlayedAt),
+                downloadedAt = e.downloadedAt,
+            )
+        }
+        val ids = StorageCap.toDelete(items, cap, protectedId, now).toSet()
+        for (e in done.filter { it.id in ids }) {
+            e.localPath?.let { File(it).delete() }
+            episodes.clearDownload(e.id)
+            Log.i(TAG, "Deleted download of \"${e.title}\" (over the ${Settings.storageCapGb(context)} GB storage limit)")
+        }
+        return ids.size
+    }
+
+    /** Phase 17: true when downloads already take the storage limit (automatic downloads wait). */
+    suspend fun overStorageCap(): Boolean {
+        val cap = Settings.storageCapGb(context) * StorageCap.GB
+        return cap > 0 && downloadsUsage().second >= cap
     }
 
     /**

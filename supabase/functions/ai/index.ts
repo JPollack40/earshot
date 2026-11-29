@@ -10,12 +10,16 @@
 // public.episode_ai (006_ai.sql) as the user, and returns { kind, data, model }.
 //
 // Secrets: GEMINI_API_KEY (already set). Optional GEMINI_MODEL (default below) and
-// GEMINI_FALLBACK_MODEL (used when the main model is overloaded or not offered).
-// Verify JWT: on (the default). The function also checks the sign-in itself.
+// GEMINI_FALLBACK_MODEL (used when the main model is overloaded or not offered; default gemini-3.5-flash-lite).
+// Phase 16: app_config.gemini_model / gemini_fallback_model, when filled in, win over both secrets.
+// Verify JWT: OFF (phase 16; the built-in check only understands the legacy keys). The function checks the
+// sign-in itself (auth/v1/user) before doing anything.
 // Errors: 503 { paused: true } switched off in app_config (phase 16), 400 no usable transcript, 401 not signed in, 429 Gemini's limit reached (try later), 502 Gemini failed.
 
 const GEMINI = "https://generativelanguage.googleapis.com/v1beta/models";
 const DEFAULT_MODEL = "gemini-3.8-flash";
+/** Phase 16: used when no fallback is set anywhere (gemini-3.1-flash-lite shuts down from 2027-05-07). */
+const DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash-lite";
 /** Very long transcripts are cut to keep within free-tier token limits (about 4 hours of speech). */
 const MAX_CHARS = 240_000;
 
@@ -139,10 +143,10 @@ function normalise(kind: Kind, o: any, lastMs: number): unknown {
  * Returns the OK response and the model that gave it, or a ready error response.
  */
 async function gemini(key: string, prompt: string, schema: unknown, temperature: number, light = false): Promise<{ res: Response; model: string; error?: undefined } | { error: Response; res?: undefined; model?: undefined }> {
-  let model = Deno.env.get("GEMINI_MODEL") || DEFAULT_MODEL;
+  let model = mainModel();
   // Small jobs (bookmark titles) go to the lighter fallback model first: it answers in seconds,
   // while the main model is often overloaded and its retry can take over a minute.
-  const lightModel = Deno.env.get("GEMINI_FALLBACK_MODEL");
+  const lightModel = fallbackModel();
   if (light && lightModel) model = lightModel;
   const request = JSON.stringify({
     contents: [{ role: "user", parts: [{ text: prompt }] }],
@@ -170,7 +174,7 @@ async function gemini(key: string, prompt: string, schema: unknown, temperature:
   };
   const started = Date.now();
   const elapsed = () => Date.now() - started;
-  const fallback = light && lightModel ? (Deno.env.get("GEMINI_MODEL") || DEFAULT_MODEL) : Deno.env.get("GEMINI_FALLBACK_MODEL");
+  const fallback = light && lightModel ? mainModel() : fallbackModel();
   const busy = (r: Response) => r.status === 503 || r.status === 500;
   // With a fallback, the first model gets 70 s; without one, it may use most of the time.
   let res = await ask(model, fallback && fallback !== model ? 70_000 : 120_000);
@@ -223,10 +227,10 @@ async function answerOf(res: Response, model: string): Promise<any | null> {
 }
 
 /**
- * Phase 16: the kill switch (public.app_config, 010_safe_updates.sql). Returns the "paused" message when
- * Serena has switched [flag] off, else null. A failed or missing read never pauses anything.
+ * Phase 16: Serena's switches (public.app_config, 010_safe_updates.sql), read once per request.
+ * Null when it can't be read: then nothing is paused and the secrets' models are used.
  */
-async function pausedMessage(base: string, apikey: string, flag: string): Promise<string | null> {
+async function readAppConfig(base: string, apikey: string): Promise<Record<string, unknown> | null> {
   try {
     const res = await fetch(`${base}/rest/v1/app_config?id=eq.1&select=*`, { headers: { apikey }, signal: AbortSignal.timeout(5_000) });
     if (!res.ok) {
@@ -234,12 +238,40 @@ async function pausedMessage(base: string, apikey: string, flag: string): Promis
       return null;
     }
     const rows = await res.json() as Record<string, unknown>[];
-    const c = rows?.[0];
-    if (c && c[flag] === false) return String(c.paused_message || "Paused for now.");
+    return rows?.[0] ?? null;
   } catch (_) {
-    // offline or table missing: carry on
+    return null; // offline or table missing: carry on
   }
-  return null;
+}
+
+/** The paused message when [flag] is switched off in [cfg], else null. */
+function pausedBy(cfg: Record<string, unknown> | null, flag: string): string | null {
+  return cfg && cfg[flag] === false ? String(cfg.paused_message || "Paused for now.") : null;
+}
+
+// Phase 16 (PR C): model IDs from app_config win over the GEMINI_MODEL / GEMINI_FALLBACK_MODEL secrets,
+// so a model shutdown can be fixed from Table Editor without a deploy.
+let cfgMain = "";
+let cfgFallback = "";
+function useConfigModels(cfg: Record<string, unknown> | null) {
+  cfgMain = typeof cfg?.gemini_model === "string" ? cfg.gemini_model.trim() : "";
+  cfgFallback = typeof cfg?.gemini_fallback_model === "string" ? cfg.gemini_fallback_model.trim() : "";
+}
+const mainModel = () => cfgMain || Deno.env.get("GEMINI_MODEL") || DEFAULT_MODEL;
+const fallbackModel = () => cfgFallback || Deno.env.get("GEMINI_FALLBACK_MODEL") || DEFAULT_FALLBACK_MODEL;
+
+/** Phase 21: the new secret key first; the legacy service_role key only while no secret key exists. */
+function serviceHeaders(): Record<string, string> {
+  let key = "";
+  try {
+    key = Object.values(JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}") as Record<string, string>)[0] ?? "";
+  } catch (_) {
+    // not set
+  }
+  key = key || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const h: Record<string, string> = { apikey: key };
+  if (key.startsWith("eyJ")) h.Authorization = `Bearer ${key}`;
+  return h;
 }
 
 Deno.serve(async (req: Request) => {
@@ -247,37 +279,135 @@ Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return json({ error: "Use POST" }, 405);
 
   const base = Deno.env.get("SUPABASE_URL");
-  const auth = req.headers.get("authorization") ?? "";
-  const apikey = req.headers.get("apikey") ?? "";
-  if (!base || !auth.toLowerCase().startsWith("bearer ") || !apikey) return json({ error: "Sign in first" }, 401);
-  const asUser = { Authorization: auth, apikey };
-  const who = await fetch(`${base}/auth/v1/user`, { headers: asUser });
-  if (!who.ok) return json({ error: "Sign in first" }, 401);
-  await who.body?.cancel();
+  // Phase 21 (D4): the new-episodes check calls this for a person (auto-prepare), with its own secret.
+  const cronSecret = Deno.env.get("NEW_EPISODES_SECRET") ?? "";
+  const serverCall = cronSecret !== "" && req.headers.get("x-earshot-cron") === cronSecret;
+  let apikey = req.headers.get("apikey") ?? "";
+  let asUser: Record<string, string>;
+  if (serverCall) {
+    asUser = serviceHeaders();
+    apikey = asUser.apikey;
+  } else {
+    const auth = req.headers.get("authorization") ?? "";
+    if (!base || !auth.toLowerCase().startsWith("bearer ") || !apikey) return json({ error: "Sign in first" }, 401);
+    asUser = { Authorization: auth, apikey };
+    const who = await fetch(`${base}/auth/v1/user`, { headers: asUser });
+    if (!who.ok) return json({ error: "Sign in first" }, 401);
+    await who.body?.cancel();
+  }
+  if (!base) return json({ error: "Sign in first" }, 401);
 
-  let body: { episodeId?: string; kind?: string; title?: string; podcast?: string; question?: string; startMs?: number; endMs?: number };
+  let body: {
+    episodeId?: string; kind?: string; title?: string; podcast?: string; question?: string; startMs?: number; endMs?: number;
+    upToMs?: number; lastMinutes?: number; description?: string; podcasts?: { feed?: string; title?: string }[];
+  };
   try {
     body = await req.json();
   } catch (_) {
     return json({ error: "Expected JSON" }, 400);
   }
   const episodeId = String(body.episodeId ?? "");
-  const kind = body.kind as Kind | "ask" | "title";
-  if (!episodeId || !(kind in PROMPTS || kind === "ask" || kind === "title")) {
-    return json({ error: "episodeId and kind (chapters, summary, ads, ask or title) are required" }, 400);
+  // Server calls name the person; they may only ask for what auto-prepare saves.
+  const actAs = serverCall ? String((body as { userId?: string }).userId ?? "") : "";
+  if (serverCall && (!/^[0-9a-f-]{36}$/i.test(actAs) || !["chapters", "summary", "ads"].includes(String(body.kind)))) {
+    return json({ error: "userId and kind (chapters, summary or ads) are required" }, 400);
+  }
+  const userFilter = actAs ? `&user_id=eq.${actAs}` : "";
+  const kind = body.kind as Kind | "ask" | "title" | "recap" | "playlist";
+  if (!(kind in PROMPTS || kind === "ask" || kind === "title" || kind === "recap" || kind === "playlist") || (!episodeId && kind !== "playlist")) {
+    return json({ error: "episodeId and kind (chapters, summary, ads, ask, title, recap or playlist) are required" }, 400);
   }
 
-  const paused = await pausedMessage(base, apikey, kind === "ads" ? "ad_finding_on" : "ai_on");
+  const cfg = await readAppConfig(base, apikey);
+  useConfigModels(cfg);
+  const paused = pausedBy(cfg, kind === "ads" ? "ad_finding_on" : "ai_on");
   if (paused) return json({ error: paused, paused: true }, 503);
 
   const key = Deno.env.get("GEMINI_API_KEY");
   if (!key) return json({ error: "GEMINI_API_KEY secret is not set" }, 500);
 
+  // Phase 18: "Describe a playlist in words": turns a sentence into smart-playlist filters. Not saved here; the
+  // app shows the filters in its editor for the person to check and save. Needs no transcript.
+  if (kind === "playlist") {
+    const description = String(body.description ?? "").trim().slice(0, 500);
+    if (!description) return json({ error: "Describe the playlist first" }, 400);
+    const shows = (Array.isArray(body.podcasts) ? body.podcasts : [])
+      .map((p) => ({ feed: String(p?.feed ?? ""), title: String(p?.title ?? "").slice(0, 120) }))
+      .filter((p) => p.feed && p.title)
+      .slice(0, 400);
+    const list = shows.map((p, i) => `${i + 1}. ${p.title}`).join("\n");
+    const prompt =
+      "Turn the listener's description into filters for a smart playlist in their podcast app. Only use what the " +
+      "description asks for; leave everything else unset. Filters: podcasts (pick by number from the list below; " +
+      "leave empty for all their podcasts), status (unplayed, not_started, in_progress, played or any; default unplayed), " +
+      "downloaded (only downloaded episodes), minMinutes and maxMinutes (episode length), withinDays (released in the " +
+      "last N days), keywords (comma-separated words; the episode title must contain one), sort (newest, oldest, " +
+      "shortest or longest) and limit (at most this many episodes, default 100). Also give a short name for the playlist " +
+      `(under 30 characters).\n\nDescription: ${description}\n\nTheir podcasts:\n${list || "(none)"}`;
+    const schema = {
+      type: "OBJECT",
+      properties: {
+        name: { type: "STRING" },
+        podcasts: { type: "ARRAY", items: { type: "INTEGER" } },
+        status: { type: "STRING", enum: ["unplayed", "not_started", "in_progress", "played", "any"] },
+        downloaded: { type: "BOOLEAN" },
+        minMinutes: { type: "INTEGER" },
+        maxMinutes: { type: "INTEGER" },
+        withinDays: { type: "INTEGER" },
+        keywords: { type: "STRING" },
+        sort: { type: "STRING", enum: ["newest", "oldest", "shortest", "longest"] },
+        limit: { type: "INTEGER" },
+      },
+      required: ["name"],
+    };
+    const g = await gemini(key, prompt, schema, 0.1, true);
+    if (g.error) return g.error;
+    // deno-lint-ignore no-explicit-any
+    const o = await answerOf(g.res, g.model) as any;
+    if (!o) return json({ error: "Gemini's answer wasn't readable. Try again." }, 502);
+    const pos = (v: unknown, max: number) => (typeof v === "number" && isFinite(v) && v > 0 ? Math.min(Math.round(v), max) : null);
+    const feeds = (Array.isArray(o.podcasts) ? o.podcasts : [])
+      .map((n: unknown) => (typeof n === "number" ? shows[Math.round(n) - 1]?.feed : undefined))
+      .filter((f: string | undefined): f is string => !!f);
+    const filters = {
+      podcasts: [...new Set(feeds)],
+      status: ["unplayed", "not_started", "in_progress", "played", "any"].includes(o.status) ? o.status : "unplayed",
+      downloaded: o.downloaded === true,
+      minMinutes: pos(o.minMinutes, 600),
+      maxMinutes: pos(o.maxMinutes, 600),
+      withinDays: pos(o.withinDays, 3650),
+      keywords: String(o.keywords ?? "").trim().slice(0, 200),
+      sort: ["newest", "oldest", "shortest", "longest"].includes(o.sort) ? o.sort : "newest",
+      limit: pos(o.limit, 500) ?? 100,
+    };
+    console.log(`Gemini ${g.model}: playlist OK`);
+    return json({ kind, data: { name: String(o.name ?? "").trim().slice(0, 40) || "Playlist", filters }, model: g.model });
+  }
+
   // The user's own transcript (row-level security keeps it to theirs).
-  const tr = await fetch(`${base}/rest/v1/transcripts?select=segments,timed&episode_id=eq.${encodeURIComponent(episodeId)}`, { headers: asUser });
+  const tr = await fetch(`${base}/rest/v1/transcripts?select=segments,timed&episode_id=eq.${encodeURIComponent(episodeId)}${userFilter}`, { headers: asUser });
   if (!tr.ok) return json({ error: `Couldn't read the transcript (HTTP ${tr.status})` }, 502);
   const rows = await tr.json() as { segments: Segment[]; timed: boolean }[];
-  const t = rows[0];
+  let t = rows[0];
+  // Phase 18-pre: after 012 the text lives in the shared copy (episode_transcripts); the person's row is a pointer.
+  // Server calls (phase 21) may also find only the shared copy; for people, the read rule needs their own row.
+  if ((t && (!Array.isArray(t.segments) || t.segments.length === 0)) || (!t && serverCall)) {
+    const sh = await fetch(`${base}/rest/v1/episode_transcripts?select=segments,timed&episode_id=eq.${encodeURIComponent(episodeId)}`, { headers: asUser });
+    if (sh.ok) {
+      const s0 = (await sh.json() as { segments: Segment[]; timed: boolean }[])[0];
+      if (s0 && Array.isArray(s0.segments)) {
+        if (t) {
+          t.segments = s0.segments;
+          t.timed = s0.timed;
+        } else {
+          rows.push({ segments: s0.segments, timed: s0.timed });
+        }
+      }
+    } else {
+      await sh.body?.cancel(); // 011 not run yet: nothing shared to read
+    }
+  }
+  t = t ?? rows[0];
   if (!t || !Array.isArray(t.segments) || t.segments.length === 0) return json({ error: "This episode has no transcript yet. Get one first (Transcript)." }, 400);
   if (!t.timed) return json({ error: "This episode's transcript has no timings, so moments can't be placed. Transcribe it instead." }, 400);
   const lastMs = Math.max(...t.segments.map((s) => s.e || s.s || 0));
@@ -331,6 +461,34 @@ Deno.serve(async (req: Request) => {
     return json({ kind, data: { title }, model: g.model });
   }
 
+  // Phase 19 (A2): "Catch me up": a recap of only the part already heard (no spoilers), or of the last few
+  // minutes before [upToMs] (lastMinutes). Not saved: it depends on where the listener is.
+  if (kind === "recap") {
+    const upTo = Math.max(0, Number(body.upToMs ?? 0));
+    if (upTo < 30_000) return json({ error: "Nothing to recap yet: listen a little first." }, 400);
+    const lastMinutes = Math.min(30, Math.max(0, Number(body.lastMinutes ?? 0)));
+    const from = lastMinutes > 0 ? Math.max(0, upTo - lastMinutes * 60_000) : 0;
+    const heard = t.segments.filter((x) => x.s >= from && x.s <= upTo);
+    if (!heard.length) return json({ error: "No transcript for the part you've heard" }, 400);
+    const prompt =
+      (lastMinutes > 0
+        ? `Recap the last ${lastMinutes} minutes of this podcast episode for a listener who drifted off. `
+        : "Recap this podcast episode up to where the listener stopped, for someone coming back to it after a few days. ") +
+      "Use only the transcript below, which ends where they are now: never mention or guess anything after it. " +
+      "Write 1 to 3 short paragraphs in plain language (no headings, no bullet characters, no Markdown), ending with what was " +
+      "being discussed just now. Then list up to 5 key moments, each with the transcript timestamp where it starts and one " +
+      "sentence describing it. Leave out ads.\n" +
+      `Timestamps are h:mm:ss or m:ss, exactly as written at the start of the transcript lines.\n\n${context}\n\nTranscript so far:\n${transcriptText(heard)}`;
+    const g = await gemini(key, prompt, SCHEMAS.summary, 0.2);
+    if (g.error) return g.error;
+    const o = await answerOf(g.res, g.model);
+    if (!o) return json({ error: "Gemini's answer wasn't readable. Try again." }, 502);
+    const data = normalise("summary", o, upTo) as { summary: string; points: { at: number }[] };
+    data.points = data.points.filter((p) => p.at >= from && p.at <= upTo);
+    console.log(`Gemini ${g.model}: recap for ${episodeId} OK`);
+    return json({ kind, data, model: g.model });
+  }
+
   const prompt = `${PROMPTS[kind]}\nTimestamps are h:mm:ss or m:ss, exactly as written at the start of the transcript lines.\n\n${context}\n\nTranscript:\n${transcriptText(t.segments)}`;
 
   const g = await gemini(key, prompt, SCHEMAS[kind], 0.2);
@@ -346,7 +504,7 @@ Deno.serve(async (req: Request) => {
   const save = await fetch(`${base}/rest/v1/episode_ai?on_conflict=user_id,episode_id,kind`, {
     method: "POST",
     headers: { ...asUser, "Content-Type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal" },
-    body: JSON.stringify({ episode_id: episodeId, kind, data, model, created_at: now, changed_at: now }),
+    body: JSON.stringify({ ...(actAs ? { user_id: actAs } : {}), episode_id: episodeId, kind, data, model, created_at: now, changed_at: now }),
   });
   if (!save.ok) {
     const detail = (await save.text()).slice(0, 300);

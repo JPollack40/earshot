@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.util.Log
+import androidx.core.content.edit
 import com.earshot.app.data.OpmlImporter
 import com.earshot.app.data.Repository
 import com.earshot.app.data.db.AppDatabase
@@ -58,12 +59,14 @@ class EarshotApp : Application() {
         getSystemService(NotificationManager::class.java)?.run {
             createNotificationChannel(NotificationChannel(CHANNEL_DOWNLOADS, "Downloads", NotificationManager.IMPORTANCE_LOW))
             createNotificationChannel(NotificationChannel(CHANNEL_TRANSCRIPTS, "Transcribing", NotificationManager.IMPORTANCE_LOW))
+            createNotificationChannel(NotificationChannel(CHANNEL_DRIVE, "After a drive", NotificationManager.IMPORTANCE_LOW)) // phase 20
         }
         RefreshWorker.schedule(this)
         CleanupWorker.schedule(this)
         sync.start()
         cleanupDownloads("app start")
         transcripts.fetchMissingInBackground("app start")
+        checkSerialShowsOnce()
         com.earshot.app.push.Push.init(this)
         refreshRemoteConfig(force = true)
         appScope.launch {
@@ -93,6 +96,21 @@ class EarshotApp : Application() {
         0
     }
 
+    /** Phase 20 (B3): after the v12 upgrade, marks serial shows from their feeds once (retried next start if a feed failed). */
+    private fun checkSerialShowsOnce() {
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        if (prefs.getBoolean("serialChecked", false)) return
+        appScope.launch {
+            try {
+                if (repository.checkSerialShows()) prefs.edit { putBoolean("serialChecked", true) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("Earshot", "Serial check failed", e)
+            }
+        }
+    }
+
     /** Applies the download-retention rules now, never touching the episode loaded in the player. */
     fun cleanupDownloads(trigger: String) {
         appScope.launch {
@@ -110,5 +128,6 @@ class EarshotApp : Application() {
     companion object {
         const val CHANNEL_DOWNLOADS = "downloads"
         const val CHANNEL_TRANSCRIPTS = "transcripts"
+        const val CHANNEL_DRIVE = "drive"
     }
 }

@@ -91,6 +91,7 @@ class SyncEngine(private val app: EarshotApp) {
                 prefs.edit { putLong("last_sync_at", now) }
                 _status.value = SyncStatus(running = false, lastSyncAt = now)
                 Log.i(TAG, "Sync ($reason): pushed $pushed, pulled $pulled")
+                com.earshot.app.data.AppDevices.report(app, supabase, now) // phase 21: for the owner console, hourly
                 true
             } catch (e: CancellationException) {
                 _status.value = _status.value.copy(running = false)
@@ -117,23 +118,25 @@ class SyncEngine(private val app: EarshotApp) {
 
         // Podcasts: changed ones, plus hidden ones whose episodes are about to go up (so the web
         // player knows their title and artwork).
-        val dirtyPodcasts = podcastDao.dirty()
-        if (dirtyPodcasts.isNotEmpty()) {
-            upsertPodcasts(dirtyPodcasts)
-            for (p in dirtyPodcasts) podcastDao.markClean(p.id, p.changedAt)
-            n += dirtyPodcasts.size
-        }
+        // Phase 23: the Articles show lives on this phone only (its audio is made here).
+        val allDirty = podcastDao.dirty()
+        val dirtyPodcasts = allDirty.filter { !com.earshot.app.data.articles.Articles.isLocalFeed(it.feedUrl) }
+        if (dirtyPodcasts.isNotEmpty()) upsertPodcasts(dirtyPodcasts)
+        for (p in allDirty) podcastDao.markClean(p.id, p.changedAt)
+        n += dirtyPodcasts.size
 
         val pushedPodcastIds = dirtyPodcasts.map { it.id }.toMutableSet()
         for (round in 0 until 200) { // 500 at a time; capped so a row that keeps changing can't loop forever
             val batch = episodeDao.dirty(500)
             if (batch.isEmpty()) break
-            val hidden = batch.mapNotNull { byId[it.podcastId] }.filter { !it.subscribed && it.id !in pushedPodcastIds }.distinctBy { it.id }
+            val hidden = batch.mapNotNull { byId[it.podcastId] }
+                .filter { !it.subscribed && it.id !in pushedPodcastIds && !com.earshot.app.data.articles.Articles.isLocalFeed(it.feedUrl) }.distinctBy { it.id }
             if (hidden.isNotEmpty()) {
                 upsertPodcasts(hidden)
                 pushedPodcastIds += hidden.map { it.id }
             }
-            upsertEpisodes(batch.mapNotNull { e -> byId[e.podcastId]?.let { e to it.feedUrl } })
+            val up = batch.filter { !com.earshot.app.data.articles.Articles.isArticle(it.id) }.mapNotNull { e -> byId[e.podcastId]?.let { e to it.feedUrl } }
+            if (up.isNotEmpty()) upsertEpisodes(up)
             app.db.withTransaction { for (e in batch) episodeDao.markClean(e.id, e.changedAt) }
             n += batch.size
             if (batch.size < 500) break
@@ -247,6 +250,7 @@ class SyncEngine(private val app: EarshotApp) {
             if (batch.isEmpty()) break
             val rows = JSONArray()
             for (l in batch) {
+                if (com.earshot.app.data.articles.Articles.isArticle(l.episodeId)) continue // phase 23: phone only
                 rows.put(
                     JSONObject()
                         .put("id", l.id)
@@ -264,7 +268,7 @@ class SyncEngine(private val app: EarshotApp) {
                         .put("changed_at", l.changedAt),
                 )
             }
-            supabase.upsert("listens", "user_id,id", rows)
+            if (rows.length() > 0) supabase.upsert("listens", "user_id,id", rows)
             for (l in batch) dao.markClean(l.id, l.changedAt)
             n += batch.size
             if (batch.size < 500) break
@@ -293,6 +297,7 @@ class SyncEngine(private val app: EarshotApp) {
             if (batch.isEmpty()) break
             val rows = JSONArray()
             for (t in batch) {
+                if (com.earshot.app.data.articles.Articles.isArticle(t.episodeId)) continue // phase 23: phone only
                 rows.put(
                     JSONObject()
                         .put("episode_id", t.episodeId)
@@ -302,7 +307,7 @@ class SyncEngine(private val app: EarshotApp) {
                         .put("changed_at", t.changedAt),
                 )
             }
-            supabase.upsert("transcripts", "user_id,episode_id", rows)
+            if (rows.length() > 0) supabase.upsert("transcripts", "user_id,episode_id", rows)
             for (t in batch) dao.markClean(t.episodeId, t.changedAt)
             n += batch.size
             if (batch.size < 10) break
@@ -316,7 +321,8 @@ class SyncEngine(private val app: EarshotApp) {
         for (round in 0 until 20) {
             val batch = dao.dirty(500)
             if (batch.isEmpty()) break
-            supabase.upsert("bookmarks", "user_id,id", JSONArray(batch.map(::bookmarkJson)))
+            val up = batch.filter { !com.earshot.app.data.articles.Articles.isArticle(it.episodeId) } // phase 23: phone only
+            if (up.isNotEmpty()) supabase.upsert("bookmarks", "user_id,id", JSONArray(up.map(::bookmarkJson)))
             for (b in batch) dao.markClean(b.id, b.changedAt)
             n += batch.size
             if (batch.size < 500) break
@@ -372,13 +378,31 @@ class SyncEngine(private val app: EarshotApp) {
         // Tidy-up rules changed elsewhere (e.g. in the web player): apply them here now.
         if (rulesChanged) runCatching { repo.tidyInbox() }
         n += phase6 { pullTable("transcripts", "rev_transcripts", pageSize = 10) { o ->
-            app.transcripts.applyRemote(
-                episodeId = o.getString("episode_id"),
-                source = o.optString("source", "feed"),
-                timed = o.optBoolean("timed", true),
-                segments = o.optJSONArray("segments") ?: JSONArray(),
-                changedAt = o.optLong("changed_at"),
-            )
+            val episodeId = o.getString("episode_id")
+            var segments = o.optJSONArray("segments") ?: JSONArray()
+            var timed = o.optBoolean("timed", true)
+            // Phase 18-pre: after 012 the text lives in the shared copy (episode_transcripts) and this row is
+            // only a pointer. Never save an empty transcript over one this phone has.
+            if (segments.length() == 0) {
+                val shared = try {
+                    supabase.select("episode_transcripts?select=segments,timed&episode_id=eq.${java.net.URLEncoder.encode(episodeId, "UTF-8")}").optJSONObject(0)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null // 011 not run yet
+                }
+                segments = shared?.optJSONArray("segments") ?: JSONArray()
+                if (shared != null) timed = shared.optBoolean("timed", timed)
+            }
+            if (segments.length() > 0) {
+                app.transcripts.applyRemote(
+                    episodeId = episodeId,
+                    source = o.optString("source", "feed"),
+                    timed = timed,
+                    segments = segments,
+                    changedAt = o.optLong("changed_at"),
+                )
+            }
         } }
         n += phase6 { pullTable("bookmarks", "rev_bookmarks") { applyBookmark(it) } }
         n += phase11 { pullTable("episode_ai", "rev_episode_ai", pageSize = 50) { app.ai.applyRemote(it) } }
