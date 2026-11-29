@@ -42,8 +42,11 @@ object EpisodeMedia {
      * A playable episode, from its download when there is one. Android Auto shows its progress
      * (unplayed, partly played with a bar, played) and whether it's downloaded. [group] puts it
      * under a heading in the list (items with the same heading must be next to each other).
+     * [row] is true for browse and search rows (row 37 C2: "The Daily · 42 min left" under the
+     * title); false for the player's own items, whose subtitle stays the show's name because that
+     * is what the playing screen shows (and what C1 links to the podcast).
      */
-    fun item(item: EpisodeWithPodcast, group: String? = null): MediaItem {
+    fun item(item: EpisodeWithPodcast, group: String? = null, row: Boolean = false): MediaItem {
         val e = item.episode
         val localFile = e.localPath?.let { File(it) }?.takeIf { it.exists() }
         val uri: Uri = localFile?.let { Uri.fromFile(it) } ?: e.audioUrl.toUri()
@@ -67,16 +70,20 @@ object EpisodeMedia {
         }
         extras.putLong(MediaConstants.EXTRAS_KEY_DOWNLOAD_STATUS, download)
         if (group != null) extras.putString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE, group)
+        addPodcastLink(extras, e.podcastId)
+
+        val metadata = MediaMetadata.Builder()
+            .setTitle(e.title)
+            .setArtist(item.podcastTitle)
+            .setAlbumTitle(item.podcastTitle)
+        setSubtitle(metadata, item, row)
 
         return MediaItem.Builder()
             .setMediaId(e.id)
             .setUri(uri)
             .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
             .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(e.title)
-                    .setArtist(item.podcastTitle)
-                    .setAlbumTitle(item.podcastTitle)
+                metadata
                     .setArtworkUri(item.artworkUrl?.toUri())
                     .setDurationMs(e.durationMs.takeIf { it > 0 })
                     .setIsPlayable(true)
@@ -86,6 +93,31 @@ object EpisodeMedia {
                     .build(),
             )
             .build()
+    }
+
+    /**
+     * Row 37 C1: the subtitle (the podcast's name) links to the podcast's episode list, which
+     * onGetItem resolves ("podcast:<id>"). Android Auto: "If the car supports this feature, users
+     * can tap the link to browse to that content" (developer.android.com/training/cars/media/enable-playback).
+     */
+    private fun addPodcastLink(extras: Bundle, podcastId: Long) {
+        if (!CarRows.SUBTITLE_LINK) return
+        extras.putString(CarRows.KEY_SUBTITLE_LINK_MEDIA_ID, PODCAST_PREFIX + podcastId)
+    }
+
+    /**
+     * The subtitle. The link (C1) needs it set explicitly. Rows (C2) get the show plus the time:
+     * Media3 only hands a browse row its subtitle when a display title is set (otherwise the row's
+     * second line is the artist), so rows set both.
+     */
+    private fun setSubtitle(b: MediaMetadata.Builder, item: EpisodeWithPodcast, row: Boolean) {
+        val e = item.episode
+        if (row && CarRows.ROW_TIME_LEFT) {
+            b.setDisplayTitle(e.title)
+            b.setSubtitle(CarRows.rowSubtitle(item.podcastTitle, e.durationMs, e.positionMs, e.played))
+        } else if (CarRows.SUBTITLE_LINK) {
+            b.setSubtitle(item.podcastTitle)
+        }
     }
 
     /** Episodes newest first, under date headings: Today, Yesterday, This week, This month, Older. */
@@ -110,7 +142,7 @@ object EpisodeMedia {
                 t >= month -> "This month"
                 else -> "Older"
             }
-            item(it, group)
+            item(it, group, row = true)
         }
     }
 
@@ -152,10 +184,12 @@ object EpisodeMedia {
             .build()
     }
 
-    fun podcastFolder(p: Podcast): MediaItem {
+    /** [group]: a heading, used in search results (row 37 C6: "Podcasts" above the shows). */
+    fun podcastFolder(p: Podcast, group: String? = null): MediaItem {
         // A podcast's episodes are a list; the podcast itself is a tile in the Podcasts grid.
         val extras = Bundle()
         extras.putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM)
+        if (group != null) extras.putString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE, group)
         return MediaItem.Builder()
             .setMediaId(PODCAST_PREFIX + p.id)
             .setMediaMetadata(
