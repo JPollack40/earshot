@@ -77,6 +77,8 @@ Tag-driven: `vX.Y.Z` = stable, `vX.Y.Z-beta.N` = beta pre-release. CI derives th
 tag (MAJOR×1,000,000 + MINOR×10,000 + PATCH×100 + n, n = beta number or 99 for stable), so there's no
 manual bump. Beta ring, stable rhythm, `app_config` kill switch / `hold_version` and one-tap update are in
 **RELEASES.md**. Use the `release` skill.
+Disasters (project lost, key leaked, phone lost) and the restore rehearsal: **RUNBOOK.md**. A one-line log
+of settled decisions: **docs/DECISIONS.md** (append when Serena settles something).
 
 ## Working efficiently (read this)
 
