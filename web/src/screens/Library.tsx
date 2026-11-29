@@ -10,6 +10,7 @@ import { ANDROID_APP_URL, AppearanceMenu, Hero, newCounts, signOut } from "./Sid
 import { PlaylistsTab, TidyPanel, tidyLabel } from "./Playlists";
 import { ForYouRow } from "./ForYou";
 import { LooseEnds, NewEpisodesTab, PinnedOrder, QueueSortBar, looseEndIds } from "./Triage";
+import { GlobalSearchField } from "./GlobalSearch";
 
 export type Tab = "queue" | "new" | "latest" | "playlists" | "podcasts";
 
@@ -67,6 +68,9 @@ export function Library({ nav, tab }: { nav: Nav; tab: Tab }) {
             Sync problem
           </span>
         )}
+        <button className="icon hero-search" title="Search everything" onClick={() => nav.open({ name: "find" })}>
+          <Icon name="search" />
+        </button>
         <button className="icon" title="Browse podcasts" onClick={() => nav.open({ name: "browse" })}>
           <Icon name="browse" />
         </button>
@@ -104,6 +108,7 @@ export function Library({ nav, tab }: { nav: Nav; tab: Tab }) {
     <>
       <header className="bar">
         <h1>Earshot</h1>
+        <GlobalSearchField nav={nav} onPage={false} />
         <span className="spacer" />
         {s.error && (
           <span className="error small" title={s.error}>

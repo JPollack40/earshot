@@ -22,3 +22,4 @@ When a rule changes, change it in both places and add a case here.
 | `pullCursor.json` | `sync/PullCursor` | `syncCursor.ts` (also used by `supabase/tests/sync_overlap.test.mjs`) |
 | `quoteMatch.json` | none: the `ai` function checks quotes on the server | `supabase/tests/quote_match.test.mjs` runs `supabase/functions/ai/index.ts` `quoteFound` |
 | `exports.json` | `Exports.opml` / `Exports.listensCsv` | `exports.ts buildOpml` / `buildListensCsv` |
+| `globalSearch.json` | `GlobalSearch.rank` / `ranked` / `shown` / `addRecent` / `directoryEpisodes` | `globalSearch.ts` (same names) |

@@ -177,4 +177,39 @@ class SharedVectorsTest {
             assertEquals(c.getString("name"), c.getString("expected"), com.earshot.app.data.export.Exports.listensCsv(listens))
         }
     }
+
+    @Test
+    fun globalSearch() {
+        val v = vectors("globalSearch.json")
+        for (c in v.getJSONArray("rank").objects()) {
+            assertEquals(
+                "${c.getString("title")} / ${c.getString("query")}",
+                c.getInt("rank"),
+                GlobalSearch.rank(c.getString("title"), c.getString("other"), c.getString("query")),
+            )
+        }
+        for (c in v.getJSONArray("ranked").objects()) {
+            val items = c.getJSONArray("items").objects()
+            val out = GlobalSearch.ranked(items, c.getString("query"), { it.getString("title") }, { it.getString("other") }).map { it.getString("id") }
+            assertEquals(c.getString("query"), c.getJSONArray("out").strings(), out)
+        }
+        for (c in v.getJSONArray("sections").objects()) {
+            val count = c.getInt("count")
+            val expanded = c.getBoolean("expanded")
+            assertEquals("shown $count", c.getInt("shown"), GlobalSearch.shown(count, expanded))
+            assertEquals("label $count", if (c.isNull("label")) null else c.getString("label"), GlobalSearch.showAllLabel(count, expanded))
+        }
+        for (c in v.getJSONArray("recent").objects()) {
+            assertEquals(c.getString("add"), c.getJSONArray("after").strings(), GlobalSearch.addRecent(c.getJSONArray("before").strings(), c.getString("add")))
+        }
+        for (c in v.getJSONArray("directoryEpisodes").objects()) {
+            val kept = GlobalSearch.directoryEpisodes(
+                c.getJSONArray("results").objects(),
+                c.getJSONArray("followed").strings(),
+                { it.getString("feedUrl") },
+                { it.getString("key") },
+            ).map { it.getString("key") }
+            assertEquals(c.getJSONArray("keep").strings(), kept)
+        }
+    }
 }

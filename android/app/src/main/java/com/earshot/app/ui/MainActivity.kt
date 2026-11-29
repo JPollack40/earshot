@@ -279,6 +279,7 @@ fun EarshotRoot(vm: AppViewModel) {
                     Screen.BrowseSettings -> com.earshot.app.ui.screens.BrowseSettingsScreen(vm)
                     Screen.Activity -> com.earshot.app.ui.screens.ActivityScreen(vm)
                     Screen.ForYou -> com.earshot.app.ui.screens.ForYouScreen(vm) // row 33b
+                    Screen.GlobalSearch -> com.earshot.app.ui.screens.GlobalSearchScreen(vm)
                 }
             }
             ImportBanner(vm)
@@ -383,6 +384,12 @@ fun EarshotRoot(vm: AppViewModel) {
                 }
             },
         )
+    }
+
+    // Row 32: an episode opened from search (its sheet shows over whatever page is open).
+    vm.sheetEpisodeId?.let { id ->
+        val item by remember(id) { vm.repo.observeEpisode(id) }.collectAsStateWithLifecycle(null)
+        com.earshot.app.ui.screens.EpisodeSheetFor(vm, item) { vm.sheetEpisodeId = null }
     }
 
     // Phase 13: this version's release notes, once after an update (or from Settings > About).

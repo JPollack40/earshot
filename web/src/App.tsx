@@ -33,6 +33,8 @@ import { ShortcutsSheet } from "./screens/ShortcutsSheet";
 import { audioChanger } from "./screens/PlayerBar";
 import { ForYouPage } from "./screens/ForYou";
 import { shareIdIn } from "./social";
+import { GlobalSearchPage } from "./screens/GlobalSearch";
+import { OPEN_SHORTCUTS } from "./globalSearch";
 
 // Phase 15: the Stats pages load only when opened (their charts and maths aren't needed at start).
 const StatsPage = lazy(() => import("./screens/Stats").then((m) => ({ default: m.StatsPage })));
@@ -56,7 +58,8 @@ export type Route =
   | { name: "owner" }
   | { name: "forYou"; shareId?: string }
   | { name: "account" }
-  | { name: "privacy" };
+  | { name: "privacy" }
+  | { name: "find" };
 
 export function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
@@ -182,7 +185,12 @@ export function App() {
       ev.preventDefault();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const openShortcuts = () => setShortcutsOpen(true); // row 32: the "Keyboard shortcuts" search result
+    window.addEventListener(OPEN_SHORTCUTS, openShortcuts);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener(OPEN_SHORTCUTS, openShortcuts);
+    };
   }, []);
 
   if (privacyLink) {
@@ -240,6 +248,7 @@ export function App() {
       {route.name === "forYou" && <ForYouPage key={route.shareId ?? ""} nav={nav} shareId={route.shareId} />}
       {route.name === "account" && <AccountPage nav={nav} />}
       {route.name === "privacy" && <PrivacyPage onBack={nav.back} />}
+      {route.name === "find" && <GlobalSearchPage nav={nav} />}
       <WhatsNew />
       {shortcutsOpen && <ShortcutsSheet onClose={() => setShortcutsOpen(false)} />}
     </>
