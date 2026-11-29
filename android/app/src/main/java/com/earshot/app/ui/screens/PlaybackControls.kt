@@ -365,6 +365,14 @@ fun PodcastPlaybackDialog(
                     label = { it?.let(::skipLengthName) ?: "Default (${skipLengthName(defaults.skipForwardMs)})" },
                     onPick = { v -> onChange { it.copy(skipForwardMs = v) } },
                 )
+                divider()
+                // Row 35 (B4): this phone only.
+                ChoiceRow(
+                    "Counts as finished", "Leaving it with this little left marks it played",
+                    podcast.finishThresholdMs, listOf<Long?>(null) + com.earshot.app.data.FinishRule.CHOICES_MS,
+                    label = { it?.let(com.earshot.app.data.FinishRule::label) ?: "Default (${com.earshot.app.data.FinishRule.label(defaults.finishThresholdMs)})" },
+                    onPick = { v -> onChange { it.copy(finishThresholdMs = v) } },
+                )
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },

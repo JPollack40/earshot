@@ -87,6 +87,8 @@ export interface PlaybackDefaults {
   adSkip?: string;
   /** Phase 13: back up a little when resuming after a pause (phone, car and web). */
   resumeRewind?: boolean;
+  /** Row 35 (B4): leaving an episode with this little left (ms) marks it played; 0 = at the end only. */
+  finishThresholdMs?: number;
 }
 
 export const DEFAULT_PLAYBACK: PlaybackDefaults = {

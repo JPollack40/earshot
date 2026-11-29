@@ -4,6 +4,7 @@ import { supabase } from "./supabase";
 import { DEFAULT_PLAYBACK, type EpisodeRow, type PlaybackDefaults, type PodcastRow } from "./types";
 import { feedKey } from "./util";
 import { flushNotes, pullNotes, resetNotes } from "./notes";
+import { flushTerms, hasPendingTerms, pullTerms, resetTerms } from "./terms";
 import { filtersOf, type PlaylistFilters, type PlaylistRow } from "./playlists";
 
 // The web player's copy of the library, synced with the same Supabase tables as the phone.
@@ -112,6 +113,8 @@ export async function pull() {
     state.error = null;
     // Transcripts and bookmarks (skipped quietly until 002_transcripts_bookmarks.sql has been run).
     await pullNotes();
+    // Row 33: each show's Names and terms and word fixes (skipped quietly until 021 has been run).
+    await pullTerms();
   } catch (e) {
     state.error = e instanceof Error ? e.message : String(e);
   } finally {
@@ -124,6 +127,7 @@ export function resetStore() {
   state = { ...state, podcasts: new Map(), episodes: new Map(), playlists: new Map(), loaded: false, defaults: DEFAULT_PLAYBACK, defaultsChangedAt: 0 };
   lastRev.podcasts = lastRev.episodes = lastRev.settings = lastRev.playlists = 0;
   resetNotes();
+  resetTerms();
   emit();
 }
 
@@ -242,7 +246,7 @@ export async function flush() {
 }
 
 /** True while changes are waiting to be uploaded (shown as "Saving…"). */
-export const hasPending = () => pendingEpisodes.size + pendingPodcasts.size + pendingPlaylists.size > 0 || pendingSettings;
+export const hasPending = () => pendingEpisodes.size + pendingPodcasts.size + pendingPlaylists.size > 0 || pendingSettings || hasPendingTerms();
 
 function putEpisode(e: EpisodeRow, delayMs = 1000) {
   const row = { ...e, changed_at: Math.max(Date.now(), e.changed_at + 1) };
@@ -686,9 +690,11 @@ function onVisible() {
   else {
     void flush();
     void flushNotes().catch(() => {});
+    void flushTerms().catch(() => {});
   }
 }
 function onHide() {
   void flush();
   void flushNotes().catch(() => {});
+  void flushTerms().catch(() => {});
 }

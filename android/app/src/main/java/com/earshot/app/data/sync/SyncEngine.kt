@@ -66,6 +66,7 @@ class SyncEngine(private val app: EarshotApp) {
                     app.db.bookmarks().observeDirtyCount(),
                     app.db.playlists().observeDirtyCount(),
                     app.db.listens().observeDirtyCount(),
+                    app.db.podcastTerms().observeDirtyCount(),
                 ),
             ) { counts -> counts.sum() }
                 .distinctUntilChanged() // playback saves positions every 5 s; react to new dirty rows, not each save
@@ -108,7 +109,8 @@ class SyncEngine(private val app: EarshotApp) {
     /** After signing in on this phone: everything is uploaded again and everything pulled from the start. */
     suspend fun resetForNewAccount() {
         prefs.edit().remove("rev_podcasts").remove("rev_episodes").remove("rev_settings")
-            .remove("rev_transcripts").remove("rev_bookmarks").remove("rev_playlists").remove("rev_episode_ai").apply()
+            .remove("rev_transcripts").remove("rev_bookmarks").remove("rev_playlists").remove("rev_episode_ai")
+            .remove("rev_podcast_terms").apply()
     }
 
     // ---------------------------------------------------------------- push
@@ -143,7 +145,27 @@ class SyncEngine(private val app: EarshotApp) {
             if (batch.size < 500) break
         }
         return n + pushSettings() + phase6 { pushTranscripts() } + phase6 { pushBookmarks() } +
-            phase7 { pushPlaylists() } + phase7 { pushListens() }
+            phase7 { pushPlaylists() } + phase7 { pushListens() } + row33 { pushPodcastTerms() }
+    }
+
+    /** Like [phase6], for the podcast_terms table (021_podcast_terms.sql, row 33). */
+    private suspend fun row33(block: suspend () -> Int): Int = try {
+        block()
+    } catch (e: SupabaseException) {
+        if (!missingSchema(e)) throw e
+        Log.w(TAG, "Sync: podcast_terms table missing (run 021_podcast_terms.sql)")
+        0
+    }
+
+    /** Row 33: each show's Names and terms and word fixes. */
+    private suspend fun pushPodcastTerms(): Int {
+        val store = app.podcastTerms
+        val batch = store.dirty(500)
+        // Phase 23: the Articles show lives on this phone only.
+        val up = batch.filter { !com.earshot.app.data.articles.Articles.isLocalFeed(it.feedUrl) }
+        if (up.isNotEmpty()) supabase.upsert("podcast_terms", "user_id,feed_url", JSONArray(up.map(store::toJson)))
+        for (t in batch) store.markClean(t.feedUrl, t.changedAt)
+        return batch.size
     }
 
     /**
@@ -376,6 +398,7 @@ class SyncEngine(private val app: EarshotApp) {
             .put("inboxKeep", t.inboxKeep)
             .put("adSkip", Settings.adSkip(app).value)
             .put("resumeRewind", Settings.resumeRewind(app).value)
+            .put("finishThresholdMs", d.finishThresholdMs) // row 35 (B4): the web player uses it too
         supabase.upsert("settings", "user_id", JSONArray().put(JSONObject().put("playback", playback).put("changed_at", changedAt)))
         Settings.markPlaybackClean(app, Settings.playbackChangedAt(app))
         return 1
@@ -390,19 +413,24 @@ class SyncEngine(private val app: EarshotApp) {
         val newlyQueued = mutableSetOf<String>()
         var anyPlayed = false
         var anyEpisode = false
+        // Row 35 (D1): episodes whose played state another device changed, with how they were here.
+        val playedChanges = mutableListOf<Pair<Episode, Boolean>>()
         n += pullTable("episodes", "rev_episodes") { o ->
             val r = applyEpisode(o)
             if (r != null) {
                 anyEpisode = true
                 if (r.queued) newlyQueued += o.getString("id")
                 if (r.played) anyPlayed = true
+                r.before?.let { playedChanges.add(it to o.optBoolean("played")) }
             }
         }
+        if (playedChanges.isNotEmpty()) logPlayedChanges(playedChanges)
         if (anyEpisode) repo.tidyQueueAfterSync(newlyQueued)
         if (anyPlayed) app.cleanupDownloads("sync")
         n += pullTable("settings", "rev_settings") { if (applySettings(it)) rulesChanged = true }
         n += phase7 { pullTable("playlists", "rev_playlists") { applyPlaylist(it) } }
         n += phase7 { pullTable("listens", "rev_listens") { applyListen(it) } }
+        n += row33 { pullTable("podcast_terms", "rev_podcast_terms") { app.podcastTerms.applyRemote(it) } }
         // Tidy-up rules changed elsewhere (e.g. in the web player): apply them here now.
         if (rulesChanged) runCatching { repo.tidyInbox() }
         n += phase6 { pullTable("transcripts", "rev_transcripts", pageSize = 10) { o ->
@@ -529,7 +557,30 @@ class SyncEngine(private val app: EarshotApp) {
         )
     }
 
-    private class Applied(val queued: Boolean, val played: Boolean)
+    /** [before] is the episode as it was here, when the played state changed. */
+    private class Applied(val queued: Boolean, val played: Boolean, val before: Episode? = null)
+
+    /**
+     * Row 35 (D1): one activity line per direction ("Sync marked 3 episodes played"), with Undo putting
+     * each back as it was on this phone (played state, position, New Episodes, place in the queue).
+     */
+    private suspend fun logPlayedChanges(changes: List<Pair<Episode, Boolean>>) {
+        for ((nowPlayed, group) in changes.groupBy { it.second }) {
+            val eps = group.map { it.first }
+            val verb = if (nowPlayed) "Sync marked played" else "Sync marked unplayed"
+            repo.logActivity(
+                com.earshot.app.data.ActivityLog.Kind.SYNC_PLAYED,
+                com.earshot.app.data.ActivityLog.episodesText(verb, eps.map { it.title }, null) + " (changed on another device)",
+                detail = com.earshot.app.data.ActivityLog.detailFor(eps.map { it.title }),
+                ids = eps.map { it.id },
+                undo = com.earshot.app.data.ActivityLog.Undo.Restore(
+                    eps.map {
+                        com.earshot.app.data.ActivityLog.Snap(it.id, it.played, it.positionMs, it.inInbox, it.queuePosition?.toInt())
+                    },
+                ),
+            )
+        }
+    }
 
     private suspend fun applyEpisode(o: JSONObject): Applied? {
         val id = o.getString("id")
@@ -590,7 +641,11 @@ class SyncEngine(private val app: EarshotApp) {
         )
         if (o.has("skipped_chapters")) episodeDao.applyRemoteSkippedChapters(id, skippedChaptersOf(o))
         if (o.has("starred")) episodeDao.applyRemoteStarred(id, o.optBoolean("starred"))
-        return Applied(queued = queuePosition != null && local.queuePosition == null, played = played && !local.played)
+        return Applied(
+            queued = queuePosition != null && local.queuePosition == null,
+            played = played && !local.played,
+            before = local.takeIf { it.played != played },
+        )
     }
 
     /** A podcast this phone doesn't have, for an episode queued elsewhere (kept hidden, like a preview). */
@@ -691,6 +746,7 @@ class SyncEngine(private val app: EarshotApp) {
                 skipBackMs = p.optLong("skipBackMs", cur.skipBackMs),
                 skipForwardMs = p.optLong("skipForwardMs", cur.skipForwardMs),
                 smartSpeedStrength = if (p.has("smartSpeedStrength")) SmartSpeedStrength.of(p.optString("smartSpeedStrength")) else cur.smartSpeedStrength,
+                finishThresholdMs = p.optLong("finishThresholdMs", cur.finishThresholdMs).coerceAtLeast(0),
             ),
             changedAt,
         )

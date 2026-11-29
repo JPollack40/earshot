@@ -41,6 +41,7 @@ import com.earshot.app.R
 import com.earshot.app.data.AdTrim
 import com.earshot.app.data.ai.AdSkip
 import com.earshot.app.data.ai.AdSpan
+import com.earshot.app.data.history.JumpCause
 import com.earshot.app.data.ai.AiKinds
 import com.earshot.app.data.ai.EpisodeAiStore
 import com.earshot.app.data.PlaybackPrefs
@@ -105,6 +106,7 @@ class PlaybackService : MediaLibraryService() {
     private val app get() = application as EarshotApp
     private val repo get() = app.repository
     private val listening by lazy { ListeningLog(app) }
+    private val jumpLog by lazy { JumpLog(app) } // row 34 (B2)
 
     override fun onCreate() {
         super.onCreate()
@@ -140,6 +142,7 @@ class PlaybackService : MediaLibraryService() {
         player.addListener(listener)
         app.appScope.launch(Dispatchers.IO) { runCatching { StreamCache.dropStale(applicationContext) } }
         listening.finishOrphans()
+        jumpLog.trim()
         // Row 25 (A17): a sleep timer running when Android stopped the app comes back with its time left.
         app.player.restoreSleepTimer()
         skipPlayer = SkipLengthPlayer(player)
@@ -505,7 +508,7 @@ class PlaybackService : MediaLibraryService() {
         }
         if (extra > 0 && ep.podcastAdTrim == AdTrim.START && pos < extra - 1_000) {
             Log.i(TAG, "Ad trim: skipping the first ${extra / 1000} s")
-            player.seekTo(extra)
+            seekFor(JumpCause.AD, extra)
             adTrimReportedFor = null
             reportAdTrim(id, "Skipped ${mmss(extra)} of inserted ads at the start")
             return
@@ -530,7 +533,7 @@ class PlaybackService : MediaLibraryService() {
                     finishCurrent(id, playNext = true, atEnd = false)
                 } else {
                     Log.i(TAG, "Skipping ad: $pos -> $to ms")
-                    player.seekTo(to)
+                    seekFor(JumpCause.AD, to)
                 }
                 return
             }
@@ -541,7 +544,7 @@ class PlaybackService : MediaLibraryService() {
             finishCurrent(id, playNext = true, atEnd = false)
         } else {
             Log.i(TAG, "Skipping chapter: $pos -> $target ms")
-            player.seekTo(target)
+            seekFor(JumpCause.CHAPTER_SKIP, target)
         }
     }
 
@@ -667,7 +670,7 @@ class PlaybackService : MediaLibraryService() {
         sayAgainFor = id
         sayAgainUntil = pos
         player.setPlaybackSpeed(SAY_AGAIN_SPEED)
-        player.seekTo(from)
+        seekFor(JumpCause.SAY_AGAIN, from)
         if (!player.playWhenReady) player.play()
     }
 
@@ -767,7 +770,7 @@ class PlaybackService : MediaLibraryService() {
         // Phase 19: to a sentence start when there's one within 3 s more.
         val to = snapToSentence((from - back).coerceAtLeast(0), from, maxExtraMs = 3_000)
         Log.i(TAG, "Resume rewind: back ${back / 1000} s after ${(SystemClock.elapsedRealtime() - at) / 1000} s" + if (pausedByInterruption) " (interrupted)" else "")
-        player.seekTo(to)
+        seekFor(JumpCause.RESUME, to)
         pausedAt = 0L // the seek above isn't a listener's choice; nothing more to do
     }
 
@@ -808,6 +811,12 @@ class PlaybackService : MediaLibraryService() {
         return AdSkip.BUTTON
     }
 
+    /** Row 34 (B2): a seek of the service's own, noted in the jump record with its [cause]. */
+    private fun seekFor(cause: String, toMs: Long) {
+        JumpHints.service(cause)
+        player.seekTo(toMs)
+    }
+
     private fun buttons() = PlayerButtons.all(prefs.skipBackMs, prefs.skipForwardMs, bookmarkFlash, skipAd = adNow != null)
 
     /** Phase 13: the found ad playing now when ads are on Manual (the car shows Skip ad), else null. */
@@ -831,7 +840,7 @@ class PlaybackService : MediaLibraryService() {
         val to = AdSkip.skipTarget(ads, player.currentPosition) ?: return
         val duration = player.duration
         Log.i(TAG, "Skip ad (button): ${player.currentPosition} -> $to ms")
-        if (duration > 0 && to >= duration - 500) finishCurrent(id, playNext = true, atEnd = false) else player.seekTo(to)
+        if (duration > 0 && to >= duration - 500) finishCurrent(id, playNext = true, atEnd = false) else seekFor(JumpCause.AD, to)
         updateAdButton()
     }
 
@@ -847,7 +856,7 @@ class PlaybackService : MediaLibraryService() {
         val to = AdSkip.nextTarget(ads, pos) ?: return false
         val duration = player.duration
         Log.i(TAG, "Smart Next: in an ad at $pos ms, jumping to ${if (to >= AdSkip.TO_END) "the end" else "$to ms"}")
-        if (to >= AdSkip.TO_END || (duration > 0 && to >= duration - 500)) finishCurrent(id, playNext = true, atEnd = false) else player.seekTo(to)
+        if (to >= AdSkip.TO_END || (duration > 0 && to >= duration - 500)) finishCurrent(id, playNext = true, atEnd = false) else seekFor(JumpCause.AD, to)
         updateAdButton()
         return true
     }
@@ -1037,6 +1046,7 @@ class PlaybackService : MediaLibraryService() {
                 val moved = PlaybackErrors.movedOnMessage(next.episode.title)
                 Toast.makeText(applicationContext, moved, Toast.LENGTH_LONG).show()
                 app.player.reportIssue(PlaybackIssue(moved, canRetry = false))
+                repo.logActivity(com.earshot.app.data.ActivityLog.Kind.CAR_MOVED_ON, moved, ids = listOf(next.episode.id))
                 errorRetries = 0
                 repo.queueFirst(next.episode.id)
                 load(next, EpisodeMedia.startPosition(next), play = true)
@@ -1046,6 +1056,49 @@ class PlaybackService : MediaLibraryService() {
         }
         showPlaybackError(text, kind)
         reportPlaybackError(error, kind, id)
+    }
+
+    // ---- Row 35 (B5): the muted-playback guard ----
+
+    private val mutedGuard = MutedGuard()
+    private var volumeJob: Job? = null
+
+    /** While playing (not in the car, setting on), checks the media volume once a second. */
+    private fun watchVolume(isPlaying: Boolean) {
+        volumeJob?.cancel()
+        volumeJob = null
+        mutedGuard.reset()
+        if (!isPlaying || !Settings.mutedGuard(app).value) return
+        volumeJob = scope.launch {
+            while (true) {
+                delay(1_000)
+                if (!player.isPlaying || inCar()) {
+                    mutedGuard.reset()
+                    continue
+                }
+                val muted = runCatching {
+                    audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0 || audioManager.isStreamMute(AudioManager.STREAM_MUSIC)
+                }.getOrDefault(false)
+                val id = player.currentMediaItem?.mediaId
+                val back = mutedGuard.sample(SystemClock.elapsedRealtime(), muted, id, player.currentPosition) ?: continue
+                mutedPause(id ?: continue, back)
+                break
+            }
+        }
+    }
+
+    /** Pauses, goes back to where the sound stopped and says why (notification, banner, activity log). */
+    private suspend fun mutedPause(id: String, backMs: Long) {
+        volumeJob = null // pausing below stops the watch; this coroutine must not cancel itself
+        val title = player.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty()
+        Log.i(TAG, "Muted guard: volume at zero, pausing \"$title\" and going back to $backMs ms")
+        player.pause()
+        seekFor(JumpCause.RESUME, backMs) // row 34 jump record: Earshot's own rewind
+        pausedAt = 0L // the rewind after a pause would move it again
+        val text = MutedGuard.message(title, backMs)
+        app.player.reportIssue(PlaybackIssue(text, canRetry = false))
+        MutedNotice.notify(applicationContext, text)
+        repo.logActivity(com.earshot.app.data.ActivityLog.Kind.MUTED_PAUSED, text, ids = listOf(id))
     }
 
     private fun isDownloaded(e: EpisodeWithPodcast): Boolean =
@@ -1079,6 +1132,7 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying && playingSince == 0L) playingSince = SystemClock.elapsedRealtime()
+            watchVolume(isPlaying) // row 35 (B5)
             if (!isPlaying) {
                 listening.finish()
                 scope.launch { savePosition() }
@@ -1096,6 +1150,13 @@ class PlaybackService : MediaLibraryService() {
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
             // A seek or skip while paused means the listener chose where to carry on: don't rewind from there.
             if (!player.isPlaying) pausedAt = 0L
+            // Row 34 (B2): every seek within the playing episode goes into the jump record.
+            if (reason == Player.DISCONTINUITY_REASON_SEEK && oldPosition.mediaItemIndex == newPosition.mediaItemIndex) {
+                val id = newPosition.mediaItem?.mediaId
+                if (!id.isNullOrEmpty() && id == oldPosition.mediaItem?.mediaId) {
+                    jumpLog.onSeek(id, oldPosition.positionMs, newPosition.positionMs, inCar())
+                }
+            }
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
@@ -1216,7 +1277,7 @@ class PlaybackService : MediaLibraryService() {
         val prevEnded = player.playbackState == Player.STATE_ENDED
         scope.launch {
             if (prevId != null && prevId != target && !prevEnded) {
-                repo.episodes.savePosition(prevId, prevPos, System.currentTimeMillis())
+                repo.leaveEpisode(prevId, prevPos) // row 35 (B4): may count it as finished
             }
             val ep = repo.episodes.getWithPodcast(target) ?: return@launch
             repo.queueFirst(target)
@@ -1325,7 +1386,7 @@ class PlaybackService : MediaLibraryService() {
                         ?: throw IllegalArgumentException("Unknown episode ${requested.mediaId}")
                 }
                 if (prevId != null && prevId != ep.episode.id && !prevEnded) {
-                    repo.episodes.savePosition(prevId, prevPos, System.currentTimeMillis())
+                    repo.leaveEpisode(prevId, prevPos) // row 35 (B4): may count it as finished
                 }
                 repo.queueFirst(ep.episode.id)
                 val start = if (startPositionMs != C.TIME_UNSET && startPositionMs > 0) startPositionMs else resumeStart(ep)
@@ -1380,6 +1441,19 @@ class PlaybackService : MediaLibraryService() {
                     "setItem=${result.availablePlayerCommands.contains(Player.COMMAND_SET_MEDIA_ITEM)}",
             )
             return Futures.immediateFuture(result)
+        }
+
+        /**
+         * Row 34 (B2): a headset, earbud or steering-wheel button. Only noted, for the jump record's
+         * cause; returning false leaves the handling to Media3 as before.
+         */
+        override fun onMediaButtonEvent(
+            session: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo,
+            intent: Intent,
+        ): Boolean {
+            JumpHints.mediaButton()
+            return false
         }
 
         @Deprecated("Still called by Media3 1.11; used only to log voice commands.")

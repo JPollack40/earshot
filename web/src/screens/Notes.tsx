@@ -19,6 +19,8 @@ import type { EpisodeRow } from "../types";
 import { formatClock, searchTerms } from "../util";
 import { Art, ArtLink, PodcastLink, type Nav } from "./common";
 import { Glyph } from "./Icons";
+import * as terms from "../terms";
+import { CorrectWordSheet, FixedText, FixedWordSheet } from "./Spelling";
 
 // Phase 6 pages: an episode's transcript, all bookmarks, and search across transcripts.
 
@@ -182,6 +184,11 @@ export function TranscriptPage({ episodeId, focusMs, nav }: { episodeId: string;
   const [message, setMessage] = useState<string | null>(null);
   const transcribing = n.transcribing.get(episodeId);
   const bms = notes.bookmarks(n, episodeId);
+  // Row 33 (E2): the show's word fixes, and "Correct to…" for a long-pressed word.
+  const tm = terms.useTerms();
+  const fixes = info.feedUrl ? terms.fixesFor(info.feedUrl, tm) : [];
+  const [correcting, setCorrecting] = useState<string | null>(null);
+  const [fixedWord, setFixedWord] = useState<{ original: string; shown: string } | null>(null);
   const isLoaded = p.episode?.id === episodeId;
 
   // Load the saved transcript; if there's none, fetch the feed's (free) when it has one.
@@ -330,6 +337,7 @@ export function TranscriptPage({ episodeId, focusMs, nav }: { episodeId: string;
       ) : (
         <section className="transcript">
           {!timed && <div className="muted small t-note">This transcript has no timings, so it can't follow along or jump to a moment.</div>}
+          {info.feedUrl && <div className="muted small t-note">Long-press or right-click a word to correct its spelling.</div>}
           {segments.map((seg, i) => {
             const prev = segments[i - 1];
             const showSpeaker = !!seg.sp && seg.sp !== prev?.sp;
@@ -351,7 +359,12 @@ export function TranscriptPage({ episodeId, focusMs, nav }: { episodeId: string;
                   title={timed ? "Play from here" : undefined}
                 >
                   {timed && <span className="time">{formatClock(seg.s)}</span>}
-                  <span>{seg.t}</span>
+                  <FixedText
+                    text={seg.t}
+                    fixes={fixes}
+                    onWord={info.feedUrl ? setCorrecting : null}
+                    onFixed={(original, shown) => setFixedWord({ original, shown })}
+                  />
                 </div>
               </div>
             );
@@ -365,6 +378,18 @@ export function TranscriptPage({ episodeId, focusMs, nav }: { episodeId: string;
         </button>
       )}
       {editing && <BookmarkDialog bookmark={editing} transcript={t ?? null} onClose={() => setEditing(null)} />}
+      {correcting && info.feedUrl && (
+        <CorrectWordSheet
+          feedUrl={info.feedUrl}
+          podcastTitle={info.podcastTitle}
+          word={correcting}
+          episodeText={segments.map((x) => x.t).join("\n")}
+          onClose={() => setCorrecting(null)}
+        />
+      )}
+      {fixedWord && info.feedUrl && (
+        <FixedWordSheet feedUrl={info.feedUrl} podcastTitle={info.podcastTitle} original={fixedWord.original} shown={fixedWord.shown} onClose={() => setFixedWord(null)} />
+      )}
     </>
   );
 }

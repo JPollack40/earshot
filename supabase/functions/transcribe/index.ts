@@ -9,7 +9,15 @@
 // Secret: DEEPGRAM_API_KEY (Edge Functions > Secrets), a key from console.deepgram.com.
 //
 // Call: POST https://<project-ref>.supabase.co/functions/v1/transcribe
-//   body: { "audioUrl": "...", "mimeType": "audio/mpeg", "durationMs": 3600000, "part": 0 }
+//   body: { "audioUrl": "...", "mimeType": "audio/mpeg", "durationMs": 3600000, "part": 0,
+//           "keyterms": ["Kevin Roose", "Casey Newton"] }
+//   keyterms (row 33, optional): the show's Names and terms. Each goes to Deepgram as its own
+//   keyterm= parameter (Nova-3 Keyterm Prompting; a comma-separated list would silently do nothing).
+//   At most 50 terms of up to 60 characters, 1000 characters in all (Deepgram allows 500 tokens).
+//   Keyterm Prompting is a paid add-on (on Deepgram's price list, per minute of audio), so a request
+//   without keyterms costs what it did before.
+// Every request also sends mip_opt_out=true: the audio isn't kept for Deepgram's Model Improvement
+// Program (no price difference is listed for opting out).
 // Returns: { "part": 0, "parts": 1, "startMs": 0, "endMs": 3600000, "done": true,
 //            "segments": [ { "s": 1200, "e": 5400, "t": "Hello and welcome", "sp": "spk_1" }, ... ] }
 //   Always one part (the reply shape is kept from the earlier part-by-part version, so older app
@@ -24,7 +32,36 @@ const CORS = {
 };
 
 const LISTEN =
-  "https://api.deepgram.com/v1/listen?model=nova-3&language=en&smart_format=true&diarize_model=latest";
+  "https://api.deepgram.com/v1/listen?model=nova-3&language=en&smart_format=true&diarize_model=latest&mip_opt_out=true";
+
+export const MAX_KEYTERMS = 50;
+export const MAX_KEYTERM_LENGTH = 60;
+export const MAX_KEYTERM_CHARS = 1000;
+
+/** The caller's key terms, cleaned: strings only, spaces collapsed, no repeats (any case), within the limits. */
+export function cleanKeyterms(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  let chars = 0;
+  for (const v of raw) {
+    if (out.length >= MAX_KEYTERMS) break;
+    if (typeof v !== "string") continue;
+    // deno-lint-ignore no-control-regex
+    const t = v.replace(/[\u0000-\u001f]/g, " ").trim().split(/\s+/).filter(Boolean).join(" ");
+    if (t.length < 2 || t.length > MAX_KEYTERM_LENGTH || seen.has(t.toLowerCase())) continue;
+    if (chars + t.length > MAX_KEYTERM_CHARS) continue;
+    seen.add(t.toLowerCase());
+    out.push(t);
+    chars += t.length;
+  }
+  return out;
+}
+
+/** The Deepgram address for these key terms: one keyterm= parameter each (spaces encoded). */
+export function listenUrl(keyterms: string[]): string {
+  return LISTEN + keyterms.map((t) => `&keyterm=${encodeURIComponent(t)}`).join("");
+}
 
 export interface Segment {
   s: number;
@@ -141,7 +178,8 @@ async function handle(req: Request): Promise<Response> {
   if (url.protocol !== "https:" && url.protocol !== "http:") return json({ error: "Only http and https audio" }, 400);
   if (part > 0) return json({ part, parts: 1, startMs: durationMs, endMs: durationMs, done: true, segments: [] });
 
-  const res = await fetch(LISTEN, {
+  const keyterms = cleanKeyterms(body?.keyterms);
+  const res = await fetch(listenUrl(keyterms), {
     method: "POST",
     headers: { Authorization: `Token ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({ url: url.toString() }),
@@ -152,7 +190,7 @@ async function handle(req: Request): Promise<Response> {
   const endMs = Math.round((Number(out?.metadata?.duration) || 0) * 1000) || durationMs;
   let segments = wordsToSegments(words);
   if (segments.length === 0 && text.trim()) segments = [{ s: 0, e: endMs, t: text.trim(), sp: null }];
-  return json({ part: 0, parts: 1, startMs: 0, endMs, done: true, segments });
+  return json({ part: 0, parts: 1, startMs: 0, endMs, done: true, segments, keyterms: keyterms.length });
 }
 
 /**

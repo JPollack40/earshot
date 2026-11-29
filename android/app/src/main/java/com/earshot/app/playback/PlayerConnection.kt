@@ -9,6 +9,7 @@ import androidx.media3.session.SessionToken
 import com.earshot.app.EarshotApp
 import com.earshot.app.data.Settings
 import com.earshot.app.data.db.EpisodeWithPodcast
+import com.earshot.app.data.history.JumpCause
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -111,7 +112,10 @@ class PlayerConnection(private val app: EarshotApp) {
         val j = _jumpBack.value ?: return
         _jumpBack.value = null
         withController { c ->
-            if (c.currentMediaItem?.mediaId == j.episodeId) c.seekTo(j.fromMs)
+            if (c.currentMediaItem?.mediaId == j.episodeId) {
+                JumpHints.app(JumpCause.BACK)
+                c.seekTo(j.fromMs)
+            }
         }
     }
 
@@ -251,11 +255,12 @@ class PlayerConnection(private val app: EarshotApp) {
      * Plays an episode from [positionMs] (a transcript line, a bookmark or a search result). If it's
      * already loaded it just seeks there.
      */
-    fun playAt(item: EpisodeWithPodcast, positionMs: Long) {
+    fun playAt(item: EpisodeWithPodcast, positionMs: Long, cause: String = JumpCause.SEEK) {
         val id = item.episode.id
         withController { c ->
             if (c.currentMediaItem?.mediaId == id && c.playbackState != Player.STATE_ENDED) {
                 noteJump(c, positionMs)
+                JumpHints.app(cause) // row 34 (B2)
                 c.seekTo(positionMs)
                 c.play()
                 return@withController
@@ -280,9 +285,10 @@ class PlayerConnection(private val app: EarshotApp) {
     fun togglePlay() = withController { if (it.isPlaying) it.pause() else it.play() }
 
     /** Skips by an exact length (the app knows the current podcast's skip lengths). */
-    fun skipBy(deltaMs: Long) = withController { c ->
+    fun skipBy(deltaMs: Long, cause: String = JumpCause.SKIP) = withController { c ->
         val target = (c.currentPosition + deltaMs).coerceAtLeast(0)
         val d = c.duration
+        JumpHints.app(cause) // row 34 (B2)
         c.seekTo(if (d > 0) target.coerceAtMost(d) else target)
     }
 
@@ -292,8 +298,10 @@ class PlayerConnection(private val app: EarshotApp) {
     /** Phase 19: "Say that again, slower": the last sentence again at 0.8x, then back to speed. */
     fun sayAgain() = withController { it.sendCustomCommand(PlayerButtons.sayAgainCommand, android.os.Bundle.EMPTY) }
 
-    fun seekTo(positionMs: Long) = withController {
+    /** [cause]: why, for the jump record (row 34, B2): the seek bar unless the caller says otherwise. */
+    fun seekTo(positionMs: Long, cause: String = JumpCause.SEEK) = withController {
         noteJump(it, positionMs)
+        JumpHints.app(cause)
         it.seekTo(positionMs)
     }
 

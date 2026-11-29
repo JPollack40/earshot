@@ -120,6 +120,10 @@ interface PodcastDao {
     @Query("UPDATE podcasts SET smartSpeedStrength = :strength WHERE id = :id")
     suspend fun setSmartSpeedStrength(id: Long, strength: String?)
 
+    /** Row 35 (B4): this show's "counts as finished" threshold; this phone only, so not marked dirty. */
+    @Query("UPDATE podcasts SET finishThresholdMs = :ms WHERE id = :id")
+    suspend fun setFinishThreshold(id: Long, ms: Long?)
+
     @Query("DELETE FROM podcasts WHERE id = :id")
     suspend fun delete(id: Long)
 
@@ -703,6 +707,35 @@ interface ListenDao {
      */
     @Query("UPDATE listens SET dirty = 1, changedAt = :now WHERE changedAt = 0")
     suspend fun finishOrphans(now: Long): Int
+
+    /** Row 34 (B1): one episode's stretches, newest first, for the player's History chip. */
+    @Query("SELECT * FROM listens WHERE episodeId = :episodeId ORDER BY endedAt DESC LIMIT 200")
+    fun observeForEpisode(episodeId: String): Flow<List<Listen>>
+
+    /** Row 34 (D2): length and played state of every episode in the history, for "how far". */
+    @Query("SELECT id, durationMs, played FROM episodes WHERE id IN (SELECT DISTINCT episodeId FROM listens)")
+    suspend fun historyEpisodes(): List<HistoryEpisodeInfo>
+}
+
+/** Row 34 (B2): the phone's jump record. */
+@Dao
+interface JumpDao {
+    @Insert
+    suspend fun insert(j: Jump)
+
+    /** One episode's jumps, newest first. */
+    @Query("SELECT * FROM jumps WHERE episodeId = :episodeId ORDER BY at DESC LIMIT 200")
+    fun observeForEpisode(episodeId: String): Flow<List<Jump>>
+
+    @Query("DELETE FROM jumps WHERE at < :cutoff")
+    suspend fun deleteOlderThan(cutoff: Long): Int
+
+    /** Keeps only the newest [keep] rows. */
+    @Query("DELETE FROM jumps WHERE id NOT IN (SELECT id FROM jumps ORDER BY at DESC, id DESC LIMIT :keep)")
+    suspend fun trimTo(keep: Int): Int
+
+    @Query("SELECT COUNT(*) FROM jumps")
+    suspend fun count(): Int
 }
 
 @Dao
@@ -719,3 +752,31 @@ interface EpisodeAiDao {
 
 /** An episode's id and length (Stats page). */
 data class EpisodeLength(val id: String, val durationMs: Long)
+
+data class HistoryEpisodeInfo(val id: String, val durationMs: Long, val played: Boolean)
+
+/** Row 33 (v14): per-show Names and terms and word fixes. */
+@Dao
+interface PodcastTermsDao {
+    @Query("SELECT * FROM podcast_terms WHERE feedUrl = :feedUrl")
+    suspend fun get(feedUrl: String): PodcastTerms?
+
+    @Query("SELECT * FROM podcast_terms WHERE feedUrl = :feedUrl")
+    fun observe(feedUrl: String): Flow<PodcastTerms?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(t: PodcastTerms)
+
+    @Query("SELECT * FROM podcast_terms WHERE dirty = 1 LIMIT :limit")
+    suspend fun dirty(limit: Int): List<PodcastTerms>
+
+    @Query("SELECT COUNT(*) FROM podcast_terms WHERE dirty = 1")
+    fun observeDirtyCount(): Flow<Int>
+
+    @Query("UPDATE podcast_terms SET dirty = 0 WHERE feedUrl = :feedUrl AND changedAt = :changedAt")
+    suspend fun markClean(feedUrl: String, changedAt: Long)
+
+    /** The saved transcripts of one show (lower-cased text), to count a word fix across the show. */
+    @Query("SELECT t.plain FROM transcripts t JOIN episodes e ON e.id = t.episodeId WHERE e.podcastId = :podcastId")
+    suspend fun transcriptTexts(podcastId: Long): List<String>
+}

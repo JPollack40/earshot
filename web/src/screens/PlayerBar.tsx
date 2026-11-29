@@ -9,7 +9,9 @@ import { setAppearance, useAppearance, useArtColor } from "../appearance";
 import { Art, PlayerError, PodcastLink, type Nav } from "./common";
 import { Icon } from "./Icons";
 import { BookmarkButton, TranscriptButton } from "./Notes";
+import { HistoryButton } from "./History";
 import { AiPanel } from "./AiPanel";
+import { FINISH_CHOICES_MS, finishLabel } from "../finish";
 
 const chapterCache = new Map<string, Chapter[]>();
 
@@ -231,6 +233,7 @@ export function PlayerBar({ prefs, podcast, nav }: { prefs: PlaybackDefaults; po
             <SkipAdButton adSkip={prefs.adSkip ?? "button"} />
             <BookmarkButton />
             <TranscriptButton nav={nav} />
+            <HistoryButton />
             <AudioChips prefs={prefs} podcast={podcast} />
             <SleepSelect className={`chip ${p.sleepAtEnd || p.sleepEndsAt ? "on" : ""}`} label="Sleep" />
             <button className={`chip ${look.nowPanel ? "on" : ""}`} aria-pressed={look.nowPanel} title="Show or hide the Now Playing panel" onClick={() => setAppearance({ nowPanel: !look.nowPanel })}>
@@ -245,6 +248,7 @@ export function PlayerBar({ prefs, podcast, nav }: { prefs: PlaybackDefaults; po
               <SkipSelect label="Skip back" value={prefs.skipBackMs} onChange={(v) => changeSkip({ skipBackMs: v })} />
               <SkipSelect label="Skip forward" value={prefs.skipForwardMs} onChange={(v) => changeSkip({ skipForwardMs: v })} />
               <RewindToggle />
+              <FinishSelect />
               {!p.effectsAvailable && <div className="muted small">Smart Speed and Voice Boost aren't available for this episode: its host doesn't allow browsers to process the audio.</div>}
             </div>
           )}
@@ -299,6 +303,7 @@ export function PlayerBar({ prefs, podcast, nav }: { prefs: PlaybackDefaults; po
         <SkipAdButton adSkip={prefs.adSkip ?? "button"} />
         <BookmarkButton />
         <TranscriptButton nav={nav} />
+        <HistoryButton />
         <button className="icon" title="More" onClick={() => setMore(!more)}>
           ⋯
         </button>
@@ -368,6 +373,7 @@ export function PlayerBar({ prefs, podcast, nav }: { prefs: PlaybackDefaults; po
             </select>
           </label>
           <RewindToggle />
+          <FinishSelect />
           {!p.effectsAvailable && <div className="muted small">Smart Speed and Voice Boost aren't available for this episode: its host doesn't allow browsers to process the audio.</div>}
           <ChapterList chapters={chapters} positionMs={pos} className="chapters" />
           <AiPanel episode={e} podcastTitle={podcast?.title ?? ""} prefs={prefs} chapters={chapters} />
@@ -402,6 +408,24 @@ function RewindToggle() {
   return (
     <label className="small" title="On resuming, back up 2 s (up to 10 s after a long break)">
       <input type="checkbox" checked={s.defaults.resumeRewind !== false} onChange={(ev) => store.updateDefaults({ resumeRewind: ev.target.checked })} /> Rewind a little after a pause
+    </label>
+  );
+}
+
+/** Row 35 (B4): "Counts as finished" (synced with the phone; a show's own setting is phone only). */
+function FinishSelect() {
+  const s = store.useStore();
+  const value = s.defaults.finishThresholdMs ?? 0;
+  return (
+    <label className="small" title="Leaving an episode with this little left marks it played, so closing credits don't stay in Continue listening">
+      Counts as finished{" "}
+      <select value={value} onChange={(ev) => store.updateDefaults({ finishThresholdMs: Number(ev.target.value) })}>
+        {FINISH_CHOICES_MS.map((ms) => (
+          <option key={ms} value={ms}>
+            {finishLabel(ms)}
+          </option>
+        ))}
+      </select>
     </label>
   );
 }

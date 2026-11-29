@@ -71,6 +71,8 @@ sealed interface Screen {
     data object CarSetup : Screen
     /** Listening stats (Stats phase). */
     data object Stats : Screen
+    /** Row 34 (D2): Recently played. */
+    data object RecentlyPlayed : Screen
     /** Phase 13: a Browse row's "See all", or one category's shows (see [BrowseModel.list]). */
     data object BrowseList : Screen
     /** Phase 13: every category. */
@@ -79,6 +81,8 @@ sealed interface Screen {
     data object BrowseSettings : Screen
     /** A week, month or year in review, for the calendar period starting at [from]. */
     data class StatsReview(val kind: com.earshot.app.data.stats.ReviewKind, val from: Long) : Screen
+    /** Row 35 (D1): everything Earshot did without a tap, with Undo (Settings > Automation > Activity). */
+    data object Activity : Screen
 }
 
 /** Library tabs. Phase 7: Playlists added; the app opens on Podcasts. Phase 13: Browse replaced Latest. */
@@ -205,6 +209,34 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Phase 13: back up a little when resuming after a pause or interruption (synced). */
     val resumeRewind: StateFlow<Boolean> = Settings.resumeRewind(app)
 
+    // ---- Row 35: the activity log (D1), "Counts as finished" (B4), the muted-playback guard (B5) ----
+
+    val activity: StateFlow<List<com.earshot.app.data.db.ActivityEntry>> =
+        repo.observeActivity().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun undoActivity(entry: com.earshot.app.data.db.ActivityEntry) {
+        viewModelScope.launch {
+            val ok = repo.undoActivity(entry.id) { app.sync.sync("undo") }
+            if (ok) {
+                app.sync.request("activity undo")
+                val kind = com.earshot.app.data.ActivityLog.Kind.of(entry.kind)
+                val download = kind == com.earshot.app.data.ActivityLog.Kind.DOWNLOAD_DELETED || kind == com.earshot.app.data.ActivityLog.Kind.DOWNLOAD_FAILED
+                say(if (download) "Downloading again" else "Undone")
+            } else {
+                say("Can't undo that any more (the episode may have left the library, or downloads are at the storage limit)")
+            }
+        }
+    }
+
+    fun updateFinishThreshold(ms: Long) {
+        Settings.updatePlaybackDefaults(app) { it.copy(finishThresholdMs = ms) }
+        app.sync.request("settings")
+    }
+
+    val mutedGuard: StateFlow<Boolean> = Settings.mutedGuard(app)
+
+    fun updateMutedGuard(on: Boolean) = Settings.setMutedGuard(app, on)
+
     fun updateResumeRewind(on: Boolean) {
         Settings.setResumeRewind(app, on)
         app.sync.request("settings")
@@ -302,7 +334,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // Back-to-back ads are skipped together; an ad that runs to the end goes to the end.
         var to = AdSkip.skipTarget(ai.value.ads.orEmpty(), np.positionMs) ?: ad.endMs
         if (np.durationMs > 0) to = minOf(to, np.durationMs)
-        player.skipBy(to - np.positionMs)
+        player.skipBy(to - np.positionMs, com.earshot.app.data.history.JumpCause.AD)
     }
 
     /** Makes chapters, a summary or the ad list for an episode from its transcript (Gemini, on the server). */
@@ -1312,14 +1344,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         handoffOffer = null
     }
 
-    fun playAt(episodeId: String, positionMs: Long) {
+    /** Row 34 (D2): a tap in Recently played resumes the episode from its saved place. */
+    fun playFromHistory(episodeId: String) {
         viewModelScope.launch {
             val item = repo.episodes.getWithPodcast(episodeId)
             if (item == null) {
                 say("That episode isn't in your library any more")
                 return@launch
             }
-            player.playAt(item, positionMs)
+            player.play(item)
+        }
+    }
+
+    /** [cause]: why, for the jump record (row 34, B2) when the episode is already playing. */
+    fun playAt(episodeId: String, positionMs: Long, cause: String = com.earshot.app.data.history.JumpCause.SEEK) {
+        viewModelScope.launch {
+            val item = repo.episodes.getWithPodcast(episodeId)
+            if (item == null) {
+                say("That episode isn't in your library any more")
+                return@launch
+            }
+            player.playAt(item, positionMs, cause)
         }
     }
 
@@ -1404,6 +1449,43 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun exportAllBookmarks() {
         viewModelScope.launch {
             if (transcripts.allBookmarks().isEmpty()) say("No bookmarks yet") else share(transcripts.exportAllBookmarks(), "")
+        }
+    }
+
+    // ---- Row 33 (E1, E2): Names and terms, word fixes ----
+    val podcastTerms = app.podcastTerms
+
+    /** The show's saved list and fixes (null until one is saved; then [podcastTerms].showTerms fills in). */
+    fun podcastTermsRow(feedUrl: String) = podcastTerms.observe(feedUrl)
+
+    fun saveTerms(podcastId: Long, terms: List<String>) {
+        viewModelScope.launch {
+            val p = app.db.podcasts().get(podcastId) ?: return@launch
+            podcastTerms.setTerms(p, terms)
+            say("Names and terms saved")
+        }
+    }
+
+    fun resetTerms(podcastId: Long) {
+        viewModelScope.launch {
+            val p = app.db.podcasts().get(podcastId) ?: return@launch
+            podcastTerms.resetTerms(p)
+        }
+    }
+
+    /** "Correct to…": fixes [from] everywhere in the show's transcripts (shown, not rewritten). */
+    fun addWordFix(podcastId: Long, from: String, to: String) {
+        viewModelScope.launch {
+            val p = app.db.podcasts().get(podcastId) ?: return@launch
+            podcastTerms.addFix(p, from, to)
+            say("\"$from\" now shows as \"$to\" in ${p.title}")
+        }
+    }
+
+    fun removeWordFix(podcastId: Long, from: String) {
+        viewModelScope.launch {
+            val p = app.db.podcasts().get(podcastId) ?: return@launch
+            podcastTerms.removeFix(p, from)
         }
     }
 
