@@ -134,10 +134,11 @@ object Backup {
         val prefsDir = File(app.applicationInfo.dataDir, "shared_prefs")
         File(dir, SETTINGS_ENTRY).takeIf { it.exists() }?.copyTo(File(prefsDir, "settings.xml"), overwrite = true)
         // Pull everything again on the next sync (changed_at decides which side's change wins).
-        app.getSharedPreferences("sync_state", Context.MODE_PRIVATE).edit()
-            .remove("rev_podcasts").remove("rev_episodes").remove("rev_settings").remove("rev_transcripts")
-            .remove("rev_bookmarks").remove("rev_playlists").remove("rev_episode_ai")
-            .commit()
+        // Every pull cursor (rev_<table>, plus rev_<table>_top / _ck since row 27) goes.
+        val syncState = app.getSharedPreferences("sync_state", Context.MODE_PRIVATE)
+        val clear = syncState.edit()
+        for (k in syncState.all.keys) if (k.startsWith("rev_")) clear.remove(k)
+        clear.commit()
         dir.deleteRecursively()
         Log.i(TAG, "Restored a backup; restarting")
         val launch = app.packageManager.getLaunchIntentForPackage(app.packageName)

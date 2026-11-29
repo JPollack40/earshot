@@ -36,8 +36,8 @@ data class SyncStatus(val running: Boolean = false, val lastSyncAt: Long = 0, va
  * Two-way sync with Supabase (tables in supabase/migrations/001_sync.sql).
  *
  * Push: rows changed on this phone (dirty) are upserted; the server keeps whichever change is newest
- * (changed_at). Pull: rows whose rev is above the last one seen are applied here when they're newer
- * than the local copy. Runs after local changes (10 s after they settle), at app start and resume,
+ * (changed_at). Pull: rows whose rev is above the last one trusted (a few minutes' overlap, row 27,
+ * [PullCursor]) are applied here when they're newer than the local copy. Runs after local changes (10 s after they settle), at app start and resume,
  * after feed refreshes, and from Settings > Sync now.
  */
 @OptIn(FlowPreview::class)
@@ -106,8 +106,10 @@ class SyncEngine(private val app: EarshotApp) {
 
     /** After signing in on this phone: everything is uploaded again and everything pulled from the start. */
     suspend fun resetForNewAccount() {
-        prefs.edit().remove("rev_podcasts").remove("rev_episodes").remove("rev_settings")
-            .remove("rev_transcripts").remove("rev_bookmarks").remove("rev_playlists").remove("rev_episode_ai").apply()
+        // Every pull cursor (rev_<table>, plus rev_<table>_top / _ck since row 27).
+        val clear = prefs.edit()
+        for (k in prefs.all.keys) if (k.startsWith("rev_")) clear.remove(k)
+        clear.apply()
     }
 
     // ---------------------------------------------------------------- push
@@ -379,6 +381,9 @@ class SyncEngine(private val app: EarshotApp) {
         if (rulesChanged) runCatching { repo.tidyInbox() }
         n += phase6 { pullTable("transcripts", "rev_transcripts", pageSize = 10) { o ->
             val episodeId = o.getString("episode_id")
+            // Row 27: rows in the overlap come again; don't fetch a shared copy for one this phone already has.
+            val mine = app.db.transcripts().get(episodeId)
+            if (mine != null && mine.changedAt >= o.optLong("changed_at")) return@pullTable
             var segments = o.optJSONArray("segments") ?: JSONArray()
             var timed = o.optBoolean("timed", true)
             // Phase 18-pre: after 012 the text lives in the shared copy (episode_transcripts) and this row is
@@ -410,9 +415,16 @@ class SyncEngine(private val app: EarshotApp) {
         return n
     }
 
-    /** Pages through rows with rev above the last seen, applying each; remembers progress per page. */
+    /**
+     * Pages through rows changed since the table's cursor, applying each; remembers progress per page.
+     * Row 27 (A11): the cursor asks again for the last few minutes of changes ([PullCursor]), so a row committed
+     * late is still picked up. Rows seen before may come again: every apply keeps the newer change only.
+     */
     private suspend fun pullTable(table: String, revKey: String, pageSize: Int = 500, apply: suspend (JSONObject) -> Unit): Int {
-        var last = prefs.getLong(revKey, 0)
+        var cursor = loadCursor(revKey)
+        val startedAt = System.currentTimeMillis()
+        var last = cursor.pullFrom()
+        var seen = 0L
         var n = 0
         // The transcripts table has a generated search column that isn't needed here.
         val columns = if (table == "transcripts") "episode_id,source,timed,segments,changed_at,rev" else "*"
@@ -421,11 +433,33 @@ class SyncEngine(private val app: EarshotApp) {
             for (i in 0 until page.length()) {
                 val o = page.getJSONObject(i)
                 apply(o)
-                last = o.getLong("rev")
+                last = maxOf(last, o.getLong("rev"))
+                seen = last
                 n++
             }
-            prefs.edit { putLong(revKey, last) }
-            if (page.length() < pageSize) return n
+            val complete = page.length() < pageSize
+            cursor = cursor.afterPull(startedAt, seen, complete)
+            saveCursor(revKey, cursor)
+            if (complete) return n
+        }
+    }
+
+    /**
+     * The table's cursor. [revKey] keeps the trusted rev (the key every version has used, cleared by a restore);
+     * "_top" and "_ck" hold the rest. Upgrading from before row 27, the last 1,000 numbers are asked for once more,
+     * in case a late commit was skipped before.
+     */
+    private fun loadCursor(revKey: String): PullCursor {
+        val floor = prefs.getLong(revKey, 0)
+        if (!prefs.contains("${revKey}_top")) return PullCursor(floor = maxOf(0, floor - PullCursor.OVERLAP_MAX_REVS), top = floor)
+        return PullCursor(floor, prefs.getLong("${revKey}_top", floor), PullCursor.decodeCheckpoints(prefs.getString("${revKey}_ck", null)))
+    }
+
+    private fun saveCursor(revKey: String, c: PullCursor) {
+        prefs.edit {
+            putLong(revKey, c.floor)
+            putLong("${revKey}_top", c.top)
+            putString("${revKey}_ck", c.encodeCheckpoints())
         }
     }
 

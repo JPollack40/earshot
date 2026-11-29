@@ -5,10 +5,12 @@ import { DEFAULT_PLAYBACK, type EpisodeRow, type PlaybackDefaults, type PodcastR
 import { feedKey } from "./util";
 import { flushNotes, pullNotes, resetNotes } from "./notes";
 import { filtersOf, type PlaylistFilters, type PlaylistRow } from "./playlists";
+import { afterPull, newCursor, pullFrom } from "./syncCursor";
 
 // The web player's copy of the library, synced with the same Supabase tables as the phone.
 // A change here is applied locally at once and uploaded shortly after; the server keeps the newest
-// change (changed_at). Changes from the phone come in by polling rows with a higher rev.
+// change (changed_at). Changes from the phone come in by polling rows with a higher rev (with a few
+// minutes' overlap, row 27).
 
 const RECENT_MS = 60 * 24 * 60 * 60 * 1000;
 
@@ -40,7 +42,8 @@ let state: State = {
   version: 0,
 };
 const listeners = new Set<() => void>();
-const lastRev = { podcasts: 0, episodes: 0, settings: 0, playlists: 0 };
+// Row 27 (A11): where each table's pull starts; asks again for the last few minutes (see syncCursor.ts).
+const cursors = { podcasts: newCursor(), episodes: newCursor(), settings: newCursor(), playlists: newCursor() };
 
 /** A table or column from a migration that hasn't been run yet. */
 function missingSchema(message: string) {
@@ -66,16 +69,22 @@ export const getState = () => state;
 
 // ------------------------------------------------------------------ pull
 
+/** Rows changed since the table's cursor, oldest first. Rows seen before may come again: every apply keeps the newer change. */
 async function pullTable<T extends { rev?: number }>(table: "podcasts" | "episodes" | "settings" | "playlists", apply: (row: T) => void) {
+  const startedAt = Date.now();
+  let last = pullFrom(cursors[table]);
+  let seen = 0;
   for (;;) {
-    const { data, error } = await supabase.from(table).select("*").gt("rev", lastRev[table]).order("rev").limit(1000);
+    const { data, error } = await supabase.from(table).select("*").gt("rev", last).order("rev").limit(1000);
     if (error) throw new Error(error.message);
     for (const row of data as T[]) {
       apply(row);
-      lastRev[table] = Math.max(lastRev[table], row.rev ?? 0);
+      last = Math.max(last, row.rev ?? 0);
+      seen = last;
     }
-    if (data.length < 1000) return;
+    if (data.length < 1000) break;
   }
+  cursors[table] = afterPull(cursors[table], startedAt, seen, true);
 }
 
 export async function pull() {
@@ -122,7 +131,10 @@ export async function pull() {
 
 export function resetStore() {
   state = { ...state, podcasts: new Map(), episodes: new Map(), playlists: new Map(), loaded: false, defaults: DEFAULT_PLAYBACK, defaultsChangedAt: 0 };
-  lastRev.podcasts = lastRev.episodes = lastRev.settings = lastRev.playlists = 0;
+  cursors.podcasts = newCursor();
+  cursors.episodes = newCursor();
+  cursors.settings = newCursor();
+  cursors.playlists = newCursor();
   resetNotes();
   emit();
 }

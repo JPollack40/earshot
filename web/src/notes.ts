@@ -3,6 +3,7 @@ import { proxyFetch } from "./feed";
 import { callFunction, supabase } from "./supabase";
 import { normalize, parseTranscript, type Segment } from "./transcript";
 import type { EpisodeRow } from "./types";
+import { afterPull, newCursor, pullFrom } from "./syncCursor";
 import { searchTerms } from "./util";
 
 // Transcripts and bookmarks (phase 6), synced with the same Supabase tables as the phone
@@ -57,7 +58,8 @@ export const QUOTE_AFTER_MS = 5_000;
 
 let state: NotesState = { bookmarks: new Map(), transcripts: new Map(), transcribing: new Map(), available: true, version: 0 };
 const listeners = new Set<() => void>();
-const lastRev = { bookmarks: 0, transcripts: 0 };
+// Row 27 (A11): where each pull starts; asks again for the last few minutes (see syncCursor.ts).
+const cursors = { bookmarks: newCursor(), transcripts: newCursor() };
 const loaded = new Map<string, LoadedTranscript>();
 
 function emit() {
@@ -88,21 +90,29 @@ function missingTable(message: string) {
 export async function pullNotes() {
   try {
     await flushNotes();
+    let startedAt = Date.now();
+    let last = pullFrom(cursors.bookmarks);
+    let seen = 0;
     for (;;) {
-      const { data, error } = await supabase.from("bookmarks").select("*").gt("rev", lastRev.bookmarks).order("rev").limit(1000);
+      const { data, error } = await supabase.from("bookmarks").select("*").gt("rev", last).order("rev").limit(1000);
       if (error) throw new Error(error.message);
       for (const r of data as BookmarkRow[]) {
         const local = state.bookmarks.get(r.id);
         if (!local || r.changed_at >= local.changed_at) state.bookmarks.set(r.id, r);
-        lastRev.bookmarks = Math.max(lastRev.bookmarks, r.rev ?? 0);
+        last = Math.max(last, r.rev ?? 0);
+        seen = last;
       }
       if (data.length < 1000) break;
     }
+    cursors.bookmarks = afterPull(cursors.bookmarks, startedAt, seen, true);
+    startedAt = Date.now();
+    last = pullFrom(cursors.transcripts);
+    seen = 0;
     for (;;) {
       const { data, error } = await supabase
         .from("transcripts")
         .select("episode_id, source, timed, changed_at, rev")
-        .gt("rev", lastRev.transcripts)
+        .gt("rev", last)
         .order("rev")
         .limit(1000);
       if (error) throw new Error(error.message);
@@ -113,10 +123,12 @@ export async function pullNotes() {
           const cached = loaded.get(r.episode_id);
           if (cached && cached.changed_at !== r.changed_at) loaded.delete(r.episode_id);
         }
-        lastRev.transcripts = Math.max(lastRev.transcripts, r.rev ?? 0);
+        last = Math.max(last, r.rev ?? 0);
+        seen = last;
       }
       if (data.length < 1000) break;
     }
+    cursors.transcripts = afterPull(cursors.transcripts, startedAt, seen, true);
     state.available = true;
     // Phase 14: bookmarks still without a title get one now that their transcript may be here.
     titleUntitledSoon();
@@ -131,7 +143,8 @@ export async function pullNotes() {
 
 export function resetNotes() {
   state = { bookmarks: new Map(), transcripts: new Map(), transcribing: new Map(), available: true, version: state.version + 1 };
-  lastRev.bookmarks = lastRev.transcripts = 0;
+  cursors.bookmarks = newCursor();
+  cursors.transcripts = newCursor();
   loaded.clear();
   titleGaveUp.clear();
   for (const l of listeners) l();
