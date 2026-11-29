@@ -286,9 +286,8 @@ interface EpisodeDao {
     @Query("UPDATE episodes SET inInbox = 0, $TOUCH WHERE inInbox = 1")
     suspend fun archiveInbox(): Int
 
-    /** New Episodes entries, for the tidy-up rules. */
-    /** Starred episodes are left alone (row 36, D10). */
-    @Query("SELECT id, podcastId, pubDate FROM episodes WHERE inInbox = 1 AND starred = 0")
+    /** New Episodes entries, for the tidy-up rules (which leave starred ones alone, row 36, D10). */
+    @Query("SELECT id, podcastId, pubDate, starred FROM episodes WHERE inInbox = 1")
     suspend fun inboxEntries(): List<com.earshot.app.data.Automation.InboxEntry>
 
     // ---- Row 36 ----
