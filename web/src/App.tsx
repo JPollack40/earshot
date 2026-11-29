@@ -4,7 +4,7 @@ import { supabase } from "./supabase";
 import * as store from "./store";
 import * as player from "./player";
 import { useAppearance } from "./appearance";
-import { Library, type Tab } from "./screens/Library";
+import { Library } from "./screens/Library";
 import { NowPanel } from "./screens/NowPanel";
 import { BottomTabs, Sidebar } from "./screens/Sidebar";
 import { PodcastPage } from "./screens/PodcastPage";
@@ -13,11 +13,9 @@ import { PlayerBar } from "./screens/PlayerBar";
 import { SignIn } from "./screens/SignIn";
 import { resolvePlayback } from "./util";
 import { BookmarksPage, TranscriptPage, TranscriptSearchPage } from "./screens/Notes";
-import { navHolder } from "./screens/common";
+import { navHolder, type Nav } from "./screens/common";
 import { PlaylistPage } from "./screens/Playlists";
 import { startListenLog } from "./listens";
-import type { ReviewKind } from "./stats";
-import type { BrowseCard } from "./browse";
 import { BrowseCategoriesPage, BrowseListPage, BrowsePage, BrowseSettingsPage } from "./screens/Browse";
 import { WhatsNew } from "./screens/WhatsNew";
 import { ConfigBanner } from "./screens/ConfigBanner";
@@ -27,35 +25,26 @@ import { startHandoff } from "./handoff";
 import { actionFor, stepSpeed } from "./shortcuts";
 import { ShortcutsSheet } from "./screens/ShortcutsSheet";
 import { audioChanger } from "./screens/PlayerBar";
+import { formatHash, goBack, goHome, navigate, useLocation } from "./router";
+import { useTabChrome } from "./tabChrome";
+import { ElsewhereBanner } from "./screens/HandoffBanner";
+import { ScreenErrorBoundary } from "./screens/ErrorBoundary";
 
 // Phase 15: the Stats pages load only when opened (their charts and maths aren't needed at start).
 const StatsPage = lazy(() => import("./screens/Stats").then((m) => ({ default: m.StatsPage })));
 const StatsReviewPage = lazy(() => import("./screens/Stats").then((m) => ({ default: m.StatsReviewPage })));
 
-export type Route =
-  | { name: "library" }
-  | { name: "podcast"; feedUrl: string }
-  | { name: "add" }
-  | { name: "transcript"; episodeId: string; focusMs?: number }
-  | { name: "bookmarks" }
-  | { name: "search" }
-  | { name: "playlist"; id: string }
-  | { name: "stats" }
-  | { name: "statsReview"; kind: ReviewKind; from: number }
-  | { name: "browse" }
-  | { name: "browseList"; title: string; category?: string; items?: BrowseCard[] }
-  | { name: "browseCategories" }
-  | { name: "browseSettings" }
-  | { name: "owner" };
+// Row 31 (G1): screens have addresses; see router.ts.
+export type { Route } from "./router";
 
 export function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
-  const [stack, setStack] = useState<Route[]>([{ name: "library" }]);
-  // Phase 7: the app opens on Podcasts (as on the phone).
-  const [tab, setTab] = useState<Tab>("podcasts");
+  // Phase 7: the app opens on Podcasts (as on the phone), unless the address names another screen.
+  const { route, tab } = useLocation();
   const look = useAppearance();
   const s = store.useStore();
   const p = player.usePlayer();
+  useTabChrome(); // row 31 (G3)
 
   useEffect(() => {
     void supabase.auth.getSession().then(({ data }) => setSession(data.session));
@@ -136,7 +125,7 @@ export function App() {
           break;
         }
         case "search":
-          setStack((st2) => [...st2, { name: "search" }]);
+          navigate({ name: "search" });
           break;
         case "help":
           setShortcutsOpen(true);
@@ -154,22 +143,19 @@ export function App() {
   if (session === undefined) return <div className="center muted">Loading…</div>;
   if (!session) return <SignIn />;
 
-  const route = stack[stack.length - 1];
-  const nav = {
-    open: (r: Route) => setStack((st) => [...st, r]),
-    back: () => setStack((st) => (st.length > 1 ? st.slice(0, -1) : st)),
-    home: () => setStack([{ name: "library" }]),
-    showTab: (t: Tab) => {
-      setTab(t);
-      setStack([{ name: "library" }]);
-    },
+  const nav: Nav = {
+    open: (r) => navigate(r),
+    back: goBack,
+    home: () => goHome(),
+    showTab: (t) => goHome(t),
   };
   navHolder.current = nav;
 
   const page = (
-    <>
+    <ScreenErrorBoundary resetKey={formatHash(route)} onHome={() => goHome()}>
       <ConfigBanner />
       <HandoffBanner />
+      <ElsewhereBanner />
       {route.name === "library" && <Library nav={nav} tab={tab} />}
       {route.name === "podcast" && <PodcastPage key={route.feedUrl} feedUrl={route.feedUrl} nav={nav} />}
       {route.name === "add" && <AddPage nav={nav} />}
@@ -188,7 +174,7 @@ export function App() {
       {route.name === "owner" && <OwnerPage nav={nav} />}
       <WhatsNew />
       {shortcutsOpen && <ShortcutsSheet onClose={() => setShortcutsOpen(false)} />}
-    </>
+    </ScreenErrorBoundary>
   );
 
   if (look.theme === "glow") {

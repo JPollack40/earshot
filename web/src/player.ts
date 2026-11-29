@@ -79,6 +79,15 @@ export const hooks = {
   onPause: () => {},
 };
 
+/**
+ * Row 31: more listeners for a play (true) or pause (false) asked for in this tab (the hooks above
+ * belong to handoff). Used to keep one tab playing and to show what's playing in the tab title.
+ */
+export const controlListeners = new Set<(playing: boolean) => void>();
+
+/** Whether this tab wants to be playing (true from the moment play is pressed, even while loading). */
+export const wantsToPlay = (): boolean => wantPlaying;
+
 // ---- Web Audio chain (built on first play, once the user has interacted) ----
 let ctx: AudioContext | null = null;
 let source: MediaElementAudioSourceNode | null = null;
@@ -358,6 +367,7 @@ export function play() {
   set({ buffering: true, error: null, errorDetails: null });
   void audio.play().catch(playFailed);
   hooks.onPlayStart();
+  for (const l of controlListeners) l(true);
 }
 
 export function pause() {
@@ -366,6 +376,7 @@ export function pause() {
   pausedAt = Date.now();
   pausedId = state.episode?.id ?? null;
   hooks.onPause();
+  for (const l of controlListeners) l(false);
 }
 
 export function toggle() {

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Route } from "../App";
 import type { Tab } from "./Library";
 import type { ParsedFeed } from "../feed";
@@ -193,8 +193,7 @@ export function EpisodeSheet({
   const transcribing = n.transcribing.get(e.id);
   const bookmarkCount = notes.bookmarks(n, e.id).length;
   return (
-    <div className="scrim" onClick={onClose}>
-      <div className="sheet" onClick={(ev) => ev.stopPropagation()}>
+    <Sheet label={e.title} onClose={onClose}>
         <div className="sheet-title">{e.title}</div>
         <div className="meta">
           {podcastTitle ? (
@@ -249,9 +248,87 @@ export function EpisodeSheet({
           </div>
         )}
         <div className="notes" dangerouslySetInnerHTML={{ __html: safeHtml(e.description) }} />
+    </Sheet>
+  );
+}
+
+// ---------------------------------------------------------------- dialogs (row 31, G7)
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+/** Open sheets, newest last: Escape and Tab belong to the top one only. */
+const openSheets: HTMLElement[] = [];
+
+/**
+ * A sheet that behaves as a proper dialog: aria-modal, focus moves in when it opens (to the first
+ * control, or an autoFocus field), Tab stays inside, Escape or a click on the dimmed area closes it,
+ * and focus returns to whatever opened it.
+ */
+export function Sheet({ label, className, onClose, children }: { label: string; className?: string; onClose: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  // What had focus before the sheet: read while rendering, before an autoFocus field inside takes it.
+  const openerRef = useRef<HTMLElement | null | undefined>(undefined);
+  if (openerRef.current === undefined) openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const opener = openerRef.current;
+    openSheets.push(el);
+    if (!el.contains(document.activeElement)) (el.querySelector<HTMLElement>(FOCUSABLE) ?? el).focus({ preventScroll: true });
+    const onKey = (ev: KeyboardEvent) => {
+      if (openSheets[openSheets.length - 1] !== el) return;
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        closeRef.current();
+      } else if (ev.key === "Tab") {
+        const items = Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((x) => x.offsetParent !== null || x === document.activeElement);
+        if (!items.length) {
+          ev.preventDefault();
+          el.focus();
+          return;
+        }
+        const first = items[0];
+        const last = items[items.length - 1];
+        const at = document.activeElement;
+        if (ev.shiftKey && (at === first || at === el)) {
+          ev.preventDefault();
+          last.focus();
+        } else if (!ev.shiftKey && (at === last || !el.contains(at))) {
+          ev.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      const i = openSheets.indexOf(el);
+      if (i >= 0) openSheets.splice(i, 1);
+      if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, []);
+  return (
+    <div className="scrim" role="presentation" onMouseDown={(ev) => ev.target === ev.currentTarget && onClose()}>
+      <div ref={ref} className={`sheet ${className ?? ""}`} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>
+        {children}
       </div>
     </div>
   );
+}
+
+/** Copies text to the clipboard (with a fallback for older browsers). */
+export async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const t = document.createElement("textarea");
+    t.value = text;
+    document.body.appendChild(t);
+    t.select();
+    document.execCommand("copy");
+    t.remove();
+  }
 }
 
 /** A player error, with a button that copies everything needed to look into it (plus recent errors). */
@@ -262,17 +339,7 @@ export function PlayerError({ className }: { className?: string }) {
   const copy = async () => {
     const earlier = player.errorLog().slice(1, 6);
     const text = [p.errorDetails ?? p.error, ...(earlier.length ? ["", "Earlier errors in this browser:", ...earlier.map((e) => "---\n" + e)] : [])].join("\n");
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      // Older browsers: copy through a hidden text box.
-      const t = document.createElement("textarea");
-      t.value = text;
-      document.body.appendChild(t);
-      t.select();
-      document.execCommand("copy");
-      t.remove();
-    }
+    await copyText(text);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 2000);
   };
