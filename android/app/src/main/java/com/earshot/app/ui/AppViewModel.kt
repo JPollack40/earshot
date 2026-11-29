@@ -153,6 +153,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Phase 13: Browse Podcasts. */
     val browse = BrowseModel(app, viewModelScope) { say(it) }
 
+    /** Row 38: links coming in (Add by link, subscribe links, OPML files, earshot:// links) and their confirm sheet. */
+    val links = LinkModel(this, app, viewModelScope) { say(it) }
+
     // ---- Data ----
     val library = repo.observeLibrary().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val inbox = repo.observeInbox().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
