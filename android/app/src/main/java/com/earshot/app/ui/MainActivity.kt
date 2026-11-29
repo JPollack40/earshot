@@ -249,6 +249,7 @@ fun EarshotRoot(vm: AppViewModel) {
                     Screen.BrowseList -> com.earshot.app.ui.screens.BrowseListScreen(vm)
                     Screen.BrowseCategories -> com.earshot.app.ui.screens.BrowseCategoriesScreen(vm)
                     Screen.BrowseSettings -> com.earshot.app.ui.screens.BrowseSettingsScreen(vm)
+                    Screen.Activity -> com.earshot.app.ui.screens.ActivityScreen(vm)
                 }
             }
             ImportBanner(vm)
