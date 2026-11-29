@@ -8,7 +8,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(entities = [Podcast::class, Episode::class, Transcript::class, Bookmark::class, Playlist::class, Listen::class,
-    EpisodeAi::class],
+    EpisodeAi::class, ActivityEntry::class],
     // Row 25 (A3): the layout of each version is exported to android/app/schemas/ (see app/build.gradle.kts).
     version = AppDatabase.VERSION, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
@@ -19,10 +19,11 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun playlists(): PlaylistDao
     abstract fun listens(): ListenDao
     abstract fun episodeAi(): EpisodeAiDao
+    abstract fun activity(): ActivityDao
 
     companion object {
         /** The database version. Backups use it too, so a new version can't be forgotten there (phase 15). */
-        const val VERSION = 13
+        const val VERSION = 16
 
         /** v2: episodes.downloadedAt, used to expire old downloads. Existing downloads are backfilled by the cleanup. */
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -196,10 +197,29 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v16 (row 35): the activity log of automatic actions (D1, this phone only) and each show's own
+         * "counts as finished" threshold (B4; null = the app-wide setting). A new table and one nullable
+         * column; nothing existing changes. (v14 and v15 are rows 33 and 34.)
+         */
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `activity` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`at` INTEGER NOT NULL, `kind` TEXT NOT NULL, `text` TEXT NOT NULL, `detail` TEXT, " +
+                        "`episodeIds` TEXT NOT NULL, `undo` TEXT, `undoneAt` INTEGER NOT NULL)",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_activity_at` ON `activity` (`at`)")
+                db.execSQL("ALTER TABLE podcasts ADD COLUMN finishThresholdMs INTEGER")
+            }
+        }
+
         /** Every migration, oldest first (a test checks they join up to [VERSION]). */
         val ALL_MIGRATIONS: Array<Migration> get() = arrayOf(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
             MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
+            // Rows 33 and 34 add MIGRATION_13_14 and MIGRATION_14_15 here (merged before the VM build).
+            MIGRATION_15_16,
         )
 
         /** Episodes published within this window are uploaded even without listening state. */

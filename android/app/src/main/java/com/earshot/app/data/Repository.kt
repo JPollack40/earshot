@@ -60,6 +60,105 @@ private const val DAY_MS = 24L * 60 * 60 * 1000
 class Repository(private val context: Context, private val db: AppDatabase) {
     val podcasts = db.podcasts()
     val episodes = db.episodes()
+    val activity = db.activity()
+
+    // ---- Row 35 (D1): the activity log of automatic actions ----
+
+    fun observeActivity(): Flow<List<com.earshot.app.data.db.ActivityEntry>> = activity.observeRecent(2000)
+
+    /**
+     * Adds a line to the activity log (and drops lines older than [ActivityLog.KEEP_DAYS] days). Never
+     * fails the action it records: a write error is only logged.
+     */
+    suspend fun logActivity(
+        kind: ActivityLog.Kind,
+        text: String,
+        detail: String? = null,
+        ids: List<String> = emptyList(),
+        undo: ActivityLog.Undo? = null,
+    ) {
+        val now = System.currentTimeMillis()
+        try {
+            activity.insert(
+                com.earshot.app.data.db.ActivityEntry(
+                    at = now, kind = kind.key, text = text, detail = detail,
+                    episodeIds = ids.joinToString(","), undo = undo?.let(ActivityLog::encode),
+                ),
+            )
+            activity.deleteBefore(now - ActivityLog.KEEP_MS)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Activity log: couldn't save \"$text\"", e)
+        }
+    }
+
+    /**
+     * Undoes activity line [id]: puts its episodes back as they were, or downloads them again. False
+     * when it can't be undone (no undo, already undone, older than 30 days, or its episodes are gone).
+     */
+    suspend fun undoActivity(id: Long, syncNow: suspend () -> Unit): Boolean {
+        val e = activity.get(id) ?: return false
+        val now = System.currentTimeMillis()
+        if (!ActivityLog.canUndo(e, now)) return false
+        when (val u = ActivityLog.decode(e.undo)) {
+            is ActivityLog.Undo.Restore -> {
+                val present = u.snaps.filter { episodes.get(it.id) != null }
+                if (present.isEmpty()) return false
+                restoreEpisodes(present.map { EpisodeSnapshot(it.id, it.played, it.positionMs, it.inInbox, it.queueIndex) }, syncNow)
+            }
+            is ActivityLog.Undo.Download -> {
+                val present = u.ids.filter { episodes.get(it) != null }
+                if (present.isEmpty()) return false
+                var any = false
+                for (eid in present) if (download(eid)) any = true
+                if (!any) return false
+            }
+            null -> return false
+        }
+        activity.markUndone(id, now)
+        return true
+    }
+
+    /** One episode as it is now, for an activity line's Undo; [queueIndex] overrides its place in the queue. */
+    private suspend fun snap(id: String, inInbox: Boolean? = null, queueIndex: Int? = null, keepQueue: Boolean = false): ActivityLog.Snap? {
+        val e = episodes.get(id) ?: return null
+        val index = if (keepQueue) episodes.queueIds().indexOf(id).takeIf { it >= 0 } else queueIndex
+        return ActivityLog.Snap(id, e.played, e.positionMs, inInbox ?: e.inInbox, index)
+    }
+
+    // ---- Row 35 (B4): "Counts as finished" ----
+
+    /** The threshold for [podcastId]'s episodes: the show's own, else the app-wide one. */
+    suspend fun finishThresholdMs(podcastId: Long): Long =
+        FinishRule.effectiveMs(Settings.playbackDefaults(context).value.finishThresholdMs, podcasts.get(podcastId)?.finishThresholdMs)
+
+    suspend fun setFinishThreshold(podcastId: Long, ms: Long?) = podcasts.setFinishThreshold(podcastId, ms)
+
+    /**
+     * The player is leaving episode [id] at [positionMs] for another one: saves the place and, when that
+     * is within the "counts as finished" threshold of the end, marks it played and logs it (with Undo).
+     * Returns true when it was counted as finished.
+     */
+    suspend fun leaveEpisode(id: String, positionMs: Long): Boolean {
+        episodes.savePosition(id, positionMs, System.currentTimeMillis())
+        val e = episodes.get(id) ?: return false
+        if (e.played) return false
+        val threshold = finishThresholdMs(e.podcastId)
+        if (!FinishRule.countsAsFinished(positionMs, e.durationMs, threshold)) return false
+        // Undo puts it back unplayed at this place, right after what is playing now if it was queued.
+        val wasQueued = e.queuePosition != null
+        val before = ActivityLog.Snap(id, false, positionMs, e.inInbox, if (wasQueued) 1 else null)
+        setPlayed(id, true)
+        Log.i(TAG, "Counted as finished on leaving: \"${e.title}\" (${e.durationMs - positionMs} ms left)")
+        logActivity(
+            ActivityLog.Kind.COUNTED_FINISHED,
+            "Counted \u201C${e.title.take(80)}\u201D as finished: ${FinishRule.clock(e.durationMs - positionMs)} left (${FinishRule.label(threshold)})",
+            ids = listOf(id),
+            undo = ActivityLog.Undo.Restore(listOf(before)),
+        )
+        return true
+    }
 
     fun observeLibrary() = podcasts.observeAllWithCounts()
     fun observeLatest() = episodes.observeLatest(300)
@@ -299,6 +398,11 @@ class Repository(private val context: Context, private val db: AppDatabase) {
         val e = episodes.get(id) ?: return
         if (overStorageCap()) {
             Log.i(TAG, "Not downloading \"${e.title}\" automatically: downloads are at the storage limit")
+            logActivity(
+                ActivityLog.Kind.DOWNLOAD_HELD,
+                "Didn't download \u201C${e.title.take(80)}\u201D: downloads are at the storage limit (Settings > Downloads)",
+                ids = listOf(id),
+            )
             return
         }
         if (e.played) return
@@ -414,6 +518,8 @@ class Repository(private val context: Context, private val db: AppDatabase) {
         podcasts.updatePlayback(id, n.speed, n.smartSpeed, n.voiceBoost, n.skipBackMs, n.skipForwardMs)
         // Row 28 (B11): this phone only (not synced), so it doesn't touch the sync stamp.
         if (n.smartSpeedStrength != p.smartSpeedStrength) podcasts.setSmartSpeedStrength(id, n.smartSpeedStrength)
+        // Row 35 (B4): this phone only too.
+        if (n.finishThresholdMs != p.finishThresholdMs) podcasts.setFinishThreshold(id, n.finishThresholdMs)
     }
 
     // ---- Refresh ----
@@ -463,6 +569,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
      */
     private suspend fun refetchReplacedAudio(e: Episode, oldPath: String?) {
         Log.i(TAG, "Audio replaced by the show: \"${e.title}\", downloading it again")
+        logActivity(ActivityLog.Kind.AUDIO_REPLACED, "The show replaced the audio of \u201C${e.title.take(80)}\u201D: downloading it again", ids = listOf(e.id))
         val playing = e.id == com.earshot.app.playback.PlaybackService.protectedEpisodeId
         if (!playing) oldPath?.let { runCatching { File(it).delete() } }
         episodes.clearDownload(e.id)
@@ -617,13 +724,40 @@ class Repository(private val context: Context, private val db: AppDatabase) {
         }
         for (e in replacedDownloads) refetchReplacedAudio(e, before[e.id]?.localPath)
         // Rules that queue: oldest first, so the newest ends up first (play next) or last (end of queue).
+        val queuedByRule = mutableListOf<Episode>()
+        val skippedByRule = mutableListOf<Episode>()
         for (e in newest.sortedBy { it.pubDate }) {
             when (actions[e.id]) {
-                Automation.NewEpisodeAction.QUEUE_NEXT -> queueNext(e.id)
-                Automation.NewEpisodeAction.QUEUE_LAST -> queueLast(e.id)
-                Automation.NewEpisodeAction.SKIP -> Log.i(TAG, "Rule skipped new episode \"${e.title}\"")
+                Automation.NewEpisodeAction.QUEUE_NEXT -> { queueNext(e.id); queuedByRule.add(e) }
+                Automation.NewEpisodeAction.QUEUE_LAST -> { queueLast(e.id); queuedByRule.add(e) }
+                Automation.NewEpisodeAction.SKIP -> {
+                    Log.i(TAG, "Rule skipped new episode \"${e.title}\"")
+                    skippedByRule.add(e)
+                }
                 else -> Unit
             }
+        }
+        // Row 35 (D1): what the rules did, with Undo putting the episodes in New Episodes instead.
+        val show = rules?.title
+        if (queuedByRule.isNotEmpty()) {
+            val titles = queuedByRule.reversed().map { it.title }
+            logActivity(
+                ActivityLog.Kind.RULE_QUEUED,
+                ActivityLog.episodesText("Rule queued", titles, show),
+                detail = ActivityLog.detailFor(titles),
+                ids = queuedByRule.map { it.id },
+                undo = ActivityLog.Undo.Restore(queuedByRule.map { ActivityLog.Snap(it.id, false, 0, true, null) }),
+            )
+        }
+        if (skippedByRule.isNotEmpty()) {
+            val titles = skippedByRule.reversed().map { it.title }
+            logActivity(
+                ActivityLog.Kind.RULE_SKIPPED,
+                ActivityLog.episodesText("Rule skipped", titles, show),
+                detail = ActivityLog.detailFor(titles),
+                ids = skippedByRule.map { it.id },
+                undo = ActivityLog.Undo.Restore(skippedByRule.map { ActivityLog.Snap(it.id, false, 0, true, null) }),
+            )
         }
         return fresh.size
     }
@@ -663,8 +797,18 @@ class Repository(private val context: Context, private val db: AppDatabase) {
                 keep = { byId[it]?.inboxKeep ?: d.inboxKeep },
             )
             if (ids.isNotEmpty()) {
+                val before = ids.mapNotNull { episodes.get(it) }
                 db.withTransaction { for (id in ids) episodes.setInInbox(id, false) }
                 Log.i(TAG, "Tidy-up archived ${ids.size} episode(s) from New Episodes")
+                val titles = before.map { it.title }
+                logActivity(
+                    ActivityLog.Kind.TIDY_ARCHIVED,
+                    if (titles.size == 1) "Tidy-up archived \u201C${titles[0].take(80)}\u201D from New Episodes"
+                    else "Tidy-up archived ${titles.size} episodes from New Episodes",
+                    detail = ActivityLog.detailFor(titles),
+                    ids = before.map { it.id },
+                    undo = ActivityLog.Undo.Restore(before.map { ActivityLog.Snap(it.id, it.played, it.positionMs, true, null) }),
+                )
             }
             ids.size
         }
@@ -717,7 +861,14 @@ class Repository(private val context: Context, private val db: AppDatabase) {
         val done = episodes.get(finishedId) ?: return null
         val podcast = podcasts.get(done.podcastId)?.takeIf { it.drip && it.subscribed } ?: return null
         val next = CatchUpDrip.next(episodes.allForPodcast(podcast.id), finishedId) ?: return null
+        val before = snap(next.id, keepQueue = true)
         queueAt(next.id) { 0 }
+        logActivity(
+            ActivityLog.Kind.DRIP_QUEUED,
+            "Catch-up drip queued \u201C${next.title.take(80)}\u201D after \u201C${done.title.take(80)}\u201D",
+            ids = listOf(next.id),
+            undo = before?.let { ActivityLog.Undo.Restore(listOf(it)) },
+        )
         Log.i(TAG, "Catch-up drip: \"${next.title}\" joins the queue after \"${done.title}\"")
         return next.title
     }
@@ -736,7 +887,14 @@ class Repository(private val context: Context, private val db: AppDatabase) {
         val next = playlistEpisodes(PlaylistJson.parse(p.filtersJson))
             // Row 25 (A17): episodes waiting for "Did you hear the end?" aren't picked again meanwhile.
             .firstOrNull { it.episode.id != finishedId && !it.episode.played && it.episode.id !in held } ?: return null
+        val before = snap(next.episode.id, keepQueue = true)
         queueLast(next.episode.id)
+        logActivity(
+            ActivityLog.Kind.PLAYLIST_QUEUED,
+            "The queue ended: \u201C${next.episode.title.take(80)}\u201D joined it from the playlist ${p.name}",
+            ids = listOf(next.episode.id),
+            undo = before?.let { ActivityLog.Undo.Restore(listOf(it)) },
+        )
         Log.i(TAG, "Queue ended: carrying on from \"${p.name}\" with \"${next.episode.title}\"")
         return episodes.getQueue().firstOrNull { it.episode.id == next.episode.id } ?: next
     }
@@ -979,6 +1137,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
             val deleteFinished = Settings.deleteWhenFinished(context)
             val days = Settings.expireDays(context)
             var deleted = 0
+            val byReason = linkedMapOf<String, MutableList<Episode>>()
             for (e in episodes.completedDownloads()) {
                 if (e.id == protectedId) continue
                 // Queued episodes never expire; finished ones have already left the queue.
@@ -1000,7 +1159,9 @@ class Repository(private val context: Context, private val db: AppDatabase) {
                 episodes.clearDownload(e.id)
                 deleted++
                 Log.i(TAG, "Deleted download of \"${e.title}\" ($reason)")
+                byReason.getOrPut(reason) { mutableListOf() }.add(e)
             }
+            for ((reason, list) in byReason) logDeletedDownloads(list, reason)
             deleted += deleteOverCap(protectedId, now)
             deleted + deleteOrphanFiles(now)
         }
@@ -1022,12 +1183,26 @@ class Repository(private val context: Context, private val db: AppDatabase) {
             )
         }
         val ids = StorageCap.toDelete(items, cap, protectedId, now).toSet()
-        for (e in done.filter { it.id in ids }) {
+        val gone = done.filter { it.id in ids }
+        for (e in gone) {
             e.localPath?.let { File(it).delete() }
             episodes.clearDownload(e.id)
             Log.i(TAG, "Deleted download of \"${e.title}\" (over the ${Settings.storageCapGb(context)} GB storage limit)")
         }
+        if (gone.isNotEmpty()) logDeletedDownloads(gone, "over the ${Settings.storageCapGb(context)} GB storage limit")
         return ids.size
+    }
+
+    /** Row 35 (D1): one activity line for downloads the tidy-up deleted for one [reason], with Download again. */
+    private suspend fun logDeletedDownloads(list: List<Episode>, reason: String) {
+        val titles = list.map { it.title }
+        logActivity(
+            ActivityLog.Kind.DOWNLOAD_DELETED,
+            (if (titles.size == 1) "Deleted the download of \u201C${titles[0].take(80)}\u201D" else "Deleted ${titles.size} downloads") + " ($reason)",
+            detail = ActivityLog.detailFor(titles),
+            ids = list.map { it.id },
+            undo = ActivityLog.Undo.Download(list.map { it.id }),
+        )
     }
 
     /** Phase 17: true when downloads already take the storage limit (automatic downloads wait). */

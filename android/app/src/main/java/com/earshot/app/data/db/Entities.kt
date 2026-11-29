@@ -69,6 +69,11 @@ data class Podcast(
     /** Row 28 (v13, K2): the feed's ETag and Last-Modified from the last full fetch, sent back to ask "anything new?". */
     val feedEtag: String? = null,
     val feedLastModified: String? = null,
+    /**
+     * Row 35 (v16, B4), this phone only: with this little left (ms), the episode counts as finished when
+     * she leaves it. 0 = only at the very end; null = the app-wide setting.
+     */
+    val finishThresholdMs: Long? = null,
 )
 
 @Entity(
