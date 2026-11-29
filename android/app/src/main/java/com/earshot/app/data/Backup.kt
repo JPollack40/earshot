@@ -208,7 +208,7 @@ object Backup {
             // Pull everything again on the next sync (changed_at decides which side's change wins).
             app.getSharedPreferences("sync_state", Context.MODE_PRIVATE).edit()
                 .remove("rev_podcasts").remove("rev_episodes").remove("rev_settings").remove("rev_transcripts")
-                .remove("rev_bookmarks").remove("rev_playlists").remove("rev_episode_ai")
+                .remove("rev_bookmarks").remove("rev_playlists").remove("rev_episode_ai").remove("rev_podcast_terms")
                 .commit()
             Log.i(TAG, "Restored a backup; restarting")
         } else {

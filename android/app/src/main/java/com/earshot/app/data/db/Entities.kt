@@ -289,3 +289,19 @@ data class EpisodeAi(
     @ColumnInfo(defaultValue = "0") val createdAt: Long = 0,
     @ColumnInfo(defaultValue = "0") val changedAt: Long = 0,
 )
+
+/**
+ * Row 33 (v14, E1 and E2), synced (podcast_terms, supabase/migrations/021_podcast_terms.sql): a show's
+ * "Names and terms" list, sent to Deepgram as key terms, and its word fixes, applied when a transcript
+ * is shown. Keyed by feed address so it can arrive before the podcast does. [termsJson] null = never
+ * edited: the list suggested from the show's title, author and people is used (see Spelling.suggest).
+ * [fixesJson]: [{"from":"Ruse","to":"Roose"}].
+ */
+@Entity(tableName = "podcast_terms")
+data class PodcastTerms(
+    @PrimaryKey val feedUrl: String,
+    val termsJson: String? = null,
+    val fixesJson: String,
+    @ColumnInfo(defaultValue = "1") val dirty: Boolean = true,
+    @ColumnInfo(defaultValue = "0") val changedAt: Long = System.currentTimeMillis(),
+)

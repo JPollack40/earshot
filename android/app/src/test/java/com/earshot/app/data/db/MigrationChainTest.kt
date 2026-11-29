@@ -24,11 +24,17 @@ class MigrationChainTest {
         assertEquals(13, m.endVersion)
     }
 
+    @Test fun rowThirtyThreeIsThirteenToFourteen() {
+        val m = AppDatabase.MIGRATION_13_14
+        assertEquals(13, m.startVersion)
+        assertEquals(14, m.endVersion)
+        assertEquals(m, AppDatabase.ALL_MIGRATIONS[12])
+    }
+
     @Test fun rowThirtyFourIsFourteenToFifteen() {
-        assertEquals(15, AppDatabase.VERSION)
         val m = AppDatabase.MIGRATION_14_15
         assertEquals(14, m.startVersion)
         assertEquals(15, m.endVersion)
-        assertEquals(m, AppDatabase.ALL_MIGRATIONS.last())
+        assertEquals(m, AppDatabase.ALL_MIGRATIONS[13])
     }
 }

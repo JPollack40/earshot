@@ -1,6 +1,7 @@
 package com.earshot.app.data
 
 import com.earshot.app.data.db.Episode
+import com.earshot.app.data.transcript.Spelling
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -88,6 +89,28 @@ class SharedVectorsTest {
             val filters = PlaylistJson.parse(c.getJSONObject("filters").toString())
             val ids = SmartPlaylists.select(filters, candidates, v.getLong("now"), Repository::feedKey)
             assertEquals(c.getString("name"), c.getJSONArray("ids").strings(), ids)
+        }
+    }
+
+    @Test
+    fun spelling() {
+        val v = vectors("spelling.json")
+        fun fixes(a: JSONArray) = a.objects().map { Spelling.Fix(it.getString("from"), it.getString("to")) }
+        for (c in v.getJSONArray("cleanWord").objects()) assertEquals(c.getString("in"), c.getString("out"), Spelling.cleanWord(c.getString("in")))
+        for (c in v.getJSONArray("count").objects()) {
+            assertEquals("${c.getString("from")} in ${c.getString("text")}", c.getInt("n"), Spelling.count(c.getString("text"), c.getString("from")))
+        }
+        for (c in v.getJSONArray("apply").objects()) {
+            val want = c.getJSONArray("pieces").objects().map { Spelling.Piece(it.getString("t"), if (it.isNull("o")) null else it.getString("o")) }
+            assertEquals(c.getString("name"), want, Spelling.apply(c.getString("text"), fixes(c.getJSONArray("fixes"))))
+        }
+        for (c in v.getJSONArray("suggest").objects()) {
+            assertEquals(c.getString("title"), c.getJSONArray("out").strings(),
+                Spelling.suggest(c.getString("title"), c.getString("author"), c.getJSONArray("people").strings()))
+        }
+        for (c in v.getJSONArray("keyterms").objects()) {
+            assertEquals(c.getJSONArray("out").strings(),
+                Spelling.keyterms(c.getJSONArray("terms").strings(), fixes(c.getJSONArray("fixes")), c.getJSONArray("people").strings()))
         }
     }
 }
