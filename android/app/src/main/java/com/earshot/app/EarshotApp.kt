@@ -74,6 +74,7 @@ class EarshotApp : Application() {
         cleanupDownloads("app start")
         transcripts.fetchMissingInBackground("app start")
         checkSerialShowsOnce()
+        com.earshot.app.data.notes.NotesFolder.watch(this) // row 38 (H6): keep the notes folder up to date
         com.earshot.app.push.Push.init(this)
         // Row 26 (A9): earbuds may start a closed Earshot only when the queue has something to resume.
         appScope.launch {

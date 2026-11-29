@@ -56,7 +56,64 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <!-- Row 38 (H2): a podcast site's "Subscribe" button (pcast:, itpc:, feed:, podcast:) offers Earshot.
+                 A confirm sheet shows the show before anything is added. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="pcast" />
+                <data android:scheme="itpc" />
+                <data android:scheme="feed" />
+                <data android:scheme="podcast" />
+            </intent-filter>
+            <!-- Row 38 (H4): earshot://play, earshot://queue, earshot://add?url=..., earshot://episode/<id>?t=...
+                 (NFC tags, QR codes, Home Assistant, Tasker). Links that change data ask first. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="earshot" />
+            </intent-filter>
+            <!-- Row 38 (H2): opening an OPML file (Files, Gmail, Drive) offers Earshot, then asks before importing. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="text/x-opml" />
+                <data android:mimeType="text/x-opml+xml" />
+                <data android:mimeType="application/x-opml" />
+                <data android:mimeType="application/opml" />
+            </intent-filter>
+            <!-- Files apps that don't know .opml call it a generic file; match it by name instead. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.opml" />
+                <data android:pathPattern=".*\\..*\\.opml" />
+                <data android:pathPattern=".*\\..*\\..*\\.opml" />
+                <data android:pathPattern=".*\\.OPML" />
+            </intent-filter>
         </activity>
+
+        <!-- Row 38 (H1): "Add to Earshot" in the share sheet, for a link from another podcast app (Apple
+             Podcasts, Spotify, Pocket Casts, Overcast...). Same screen; MainActivity tells it apart by name. -->
+        <activity-alias
+            android:name=".ui.AddByLink"
+            android:exported="true"
+            android:label="Add to Earshot"
+            android:targetActivity=".ui.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
 
         <!-- Phase 20 (C6): the Earshot tile in Quick Settings (play / pause). -->
         <service

@@ -422,6 +422,10 @@ fun SettingsScreen(vm: AppViewModel) {
                 divider()
             }
 
+            if (show("Notes folder")) {
+                NotesFolderSettings(divider) // row 38 (H6)
+            }
+
             if (show("Car, backup and updates")) {
                 ShareSettings(vm, divider)
             }
