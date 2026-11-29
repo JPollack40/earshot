@@ -74,7 +74,9 @@ class PodcastTermsStore(private val app: EarshotApp) {
 
     /** "37 places in this episode, 212 in this show": the show's count covers every saved transcript of it. */
     suspend fun countInShow(podcastId: Long, from: String): Int = withContext(Dispatchers.Default) {
-        dao.transcriptTexts(podcastId).sumOf { Spelling.count(it, from) }
+        // The stored text has straight quotes (TranscriptFormat.plain), so the word is matched the same way.
+        val word = from.replace('’', '\'').replace('‘', '\'').replace('“', '"').replace('”', '"')
+        dao.transcriptTexts(podcastId).sumOf { Spelling.count(it, word) }
     }
 
     /** The key terms to send to Deepgram for [episode]: the show's list, its fixes and the episode's people. */
