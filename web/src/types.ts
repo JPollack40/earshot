@@ -24,6 +24,8 @@ export interface PodcastRow {
   inbox_keep?: number | null;
   /** Phase 10 (004_listening_upgrades.sql): trim ads stitched onto episodes, "start" | "end" | null. */
   ad_trim?: string | null;
+  /** Row 36 (026_triage.sql, D16): place among the pinned shows (lower first); null = by title. */
+  pin_order?: number | null;
   changed_at: number;
   rev?: number;
 }
@@ -66,6 +68,8 @@ export interface EpisodeRow {
   skipped_chapters?: number[] | null;
   season?: number | null;
   episode_no?: number | null;
+  /** Row 36 (026_triage.sql, D10): starred, a keep-flag (never tidied away, download kept on the phone). */
+  starred?: boolean;
   changed_at: number;
   rev?: number;
 }

@@ -294,6 +294,17 @@ class Repository(private val context: Context, private val db: AppDatabase) {
 
     suspend fun setPinned(podcastId: Long, pinned: Boolean) = podcasts.setPinned(podcastId, pinned)
 
+    /** Row 36 (D16): the pinned shows in the order given (also the car's Podcasts order). */
+    suspend fun setPinnedOrder(ids: List<Long>) {
+        db.withTransaction { ids.forEachIndexed { i, id -> podcasts.setPinOrder(id, i) } }
+    }
+
+    /** Row 36 (D10): star or unstar an episode (synced). */
+    suspend fun setStarred(id: String, starred: Boolean) = episodes.setStarred(id, starred)
+
+    /** Row 36: every episode of the shows with something in New Episodes. */
+    fun observeInboxShowRows() = episodes.observeInboxShowRows()
+
     private suspend fun autoDownload(id: String) {
         if (!Settings.autoDownloadQueued(context)) return
         val e = episodes.get(id) ?: return
@@ -691,6 +702,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
                     positionMs = it.positionMs,
                     played = it.played,
                     downloaded = it.downloadState == DownloadState.DONE,
+                    starred = it.starred,
                 )
             },
             System.currentTimeMillis(),
@@ -983,6 +995,8 @@ class Repository(private val context: Context, private val db: AppDatabase) {
                 if (e.id == protectedId) continue
                 // Queued episodes never expire; finished ones have already left the queue.
                 if (e.queuePosition != null && !e.played) continue
+                // Row 36 (D10): a starred episode keeps its download.
+                if (e.starred) continue
                 val file = e.localPath?.let { File(it) }
                 var downloadedAt = e.downloadedAt
                 if (downloadedAt == 0L) {
@@ -1016,7 +1030,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
             StorageCap.Item(
                 id = e.id,
                 bytes = f.length(),
-                keep = e.queuePosition != null && !e.played,
+                keep = (e.queuePosition != null && !e.played) || e.starred, // row 36: starred keeps its download
                 lastUsedAt = maxOf(e.downloadedAt, e.lastPlayedAt),
                 downloadedAt = e.downloadedAt,
             )

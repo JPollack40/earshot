@@ -47,8 +47,8 @@ describe("shared test vectors", () => {
     const v = vectors("playlists.json");
     const podcasts = new Map<string, PodcastRow>();
     for (const url of v.subscribed as string[]) podcasts.set(url, { feed_url: url, subscribed: true } as PodcastRow);
-    const all: EpisodeRow[] = v.episodes.map((o: { id: string; feed: string; title: string; pub: number; durationMs: number; positionMs: number; played?: boolean }) =>
-      episode({ id: o.id, feed_url: o.feed, title: o.title, pub_date: o.pub, duration_ms: o.durationMs, position_ms: o.positionMs, played: !!o.played }));
+    const all: EpisodeRow[] = v.episodes.map((o: { id: string; feed: string; title: string; pub: number; durationMs: number; positionMs: number; played?: boolean; starred?: boolean }) =>
+      episode({ id: o.id, feed_url: o.feed, title: o.title, pub_date: o.pub, duration_ms: o.durationMs, position_ms: o.positionMs, played: !!o.played, starred: !!o.starred }));
     for (const c of v.cases) {
       const f = filtersOf({ filters: c.filters } as PlaylistRow);
       expect(select(f, all, podcasts, v.now).map((e) => e.id), c.name).toEqual(c.ids);

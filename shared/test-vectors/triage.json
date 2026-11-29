@@ -1,0 +1,1123 @@
+{
+ "_note": "Row 36. Times in ms. 'today' is local midnight for the date-heading cases (day = 86400000). Phone: TriageVectorsTest.kt; web: tests/triage.test.ts.",
+ "parts": [
+  {
+   "title": "The Fall of Rome, Part 2 of 3",
+   "n": 2,
+   "total": 3,
+   "base": "the fall of rome"
+  },
+  {
+   "title": "Part 2: The Fall of Rome",
+   "n": 2,
+   "total": null,
+   "base": "the fall of rome"
+  },
+  {
+   "title": "The Fall of Rome (Part Two)",
+   "n": 2,
+   "total": null,
+   "base": "the fall of rome"
+  },
+  {
+   "title": "Ep 123: The Fall of Rome Pt. 3",
+   "n": 3,
+   "total": null,
+   "base": "the fall of rome"
+  },
+  {
+   "title": "The Fall of Rome (2/3)",
+   "n": 2,
+   "total": 3,
+   "base": "the fall of rome"
+  },
+  {
+   "title": "The Fall of Rome, Part II",
+   "n": 2,
+   "total": null,
+   "base": "the fall of rome"
+  },
+  {
+   "title": "#45 Rome, part 1/2",
+   "n": 1,
+   "total": 2,
+   "base": "rome"
+  },
+  {
+   "title": "Part of the problem",
+   "n": null
+  },
+  {
+   "title": "Part-time jobs",
+   "n": null
+  },
+  {
+   "title": "24/7 news",
+   "n": null
+  },
+  {
+   "title": "Partying in Rome",
+   "n": null
+  },
+  {
+   "title": "Rome (3/2)",
+   "n": null
+  }
+ ],
+ "partInfo": {
+  "episodes": [
+   {
+    "id": "r1",
+    "show": "a",
+    "title": "The Fall of Rome, Part 1",
+    "pubDate": 100
+   },
+   {
+    "id": "r2",
+    "show": "a",
+    "title": "The Fall of Rome, Part 2",
+    "pubDate": 200
+   },
+   {
+    "id": "r3",
+    "show": "a",
+    "title": "The Fall of Rome, Part 3",
+    "pubDate": 300
+   },
+   {
+    "id": "x1",
+    "show": "a",
+    "title": "Something else, Part 1",
+    "pubDate": 150,
+    "played": true
+   },
+   {
+    "id": "x2",
+    "show": "a",
+    "title": "Something else, Part 2",
+    "pubDate": 250
+   },
+   {
+    "id": "o1",
+    "show": "b",
+    "title": "The Fall of Rome, Part 1",
+    "pubDate": 90
+   },
+   {
+    "id": "n1",
+    "show": "a",
+    "title": "No parts here",
+    "pubDate": 400
+   }
+  ],
+  "cases": [
+   {
+    "id": "r1",
+    "label": "Part 1 of 3",
+    "earlier": [],
+    "button": null
+   },
+   {
+    "id": "r2",
+    "label": "Part 2 of 3",
+    "earlier": [
+     "r1"
+    ],
+    "button": "Queue part 1 first"
+   },
+   {
+    "id": "r3",
+    "label": "Part 3",
+    "earlier": [
+     "r1",
+     "r2"
+    ],
+    "button": "Queue parts 1–2 first"
+   },
+   {
+    "id": "x2",
+    "label": "Part 2",
+    "earlier": [],
+    "button": null
+   },
+   {
+    "id": "n1",
+    "label": null
+   }
+  ]
+ },
+ "queueEarlierFirst": [
+  {
+   "queue": [
+    "q1",
+    "r3",
+    "q2"
+   ],
+   "id": "r3",
+   "earlier": [
+    "r1",
+    "r2"
+   ],
+   "out": [
+    "q1",
+    "r1",
+    "r2",
+    "r3",
+    "q2"
+   ]
+  },
+  {
+   "queue": [
+    "q1",
+    "q2"
+   ],
+   "id": "r3",
+   "earlier": [
+    "r1",
+    "r2"
+   ],
+   "out": [
+    "q1",
+    "q2",
+    "r1",
+    "r2",
+    "r3"
+   ]
+  },
+  {
+   "queue": [
+    "r2",
+    "q1",
+    "r3"
+   ],
+   "id": "r3",
+   "earlier": [
+    "r1",
+    "r2"
+   ],
+   "out": [
+    "q1",
+    "r1",
+    "r2",
+    "r3"
+   ]
+  }
+ ],
+ "reruns": {
+  "episodes": [
+   {
+    "id": "orig",
+    "show": "a",
+    "title": "How Bees Talk to Each Other",
+    "pubDate": 1000000000,
+    "durationMs": 1800000,
+    "played": true,
+    "lastPlayedAt": 1000500000
+   },
+   {
+    "id": "words",
+    "show": "a",
+    "title": "Encore: A Night at the Opera",
+    "pubDate": 2000000000,
+    "durationMs": 2400000
+   },
+   {
+    "id": "same",
+    "show": "a",
+    "title": "How Bees Talk to Each Other (Rebroadcast)",
+    "pubDate": 3000000000,
+    "durationMs": 1700000
+   },
+   {
+    "id": "plain",
+    "show": "a",
+    "title": "How Bees Talk to Each Other",
+    "pubDate": 3100000000,
+    "durationMs": 1000000
+   },
+   {
+    "id": "len",
+    "show": "a",
+    "title": "Bees Talk: How They Each Do It",
+    "pubDate": 3200000000,
+    "durationMs": 1801500
+   },
+   {
+    "id": "lenOther",
+    "show": "a",
+    "title": "Whales and their songs",
+    "pubDate": 3300000000,
+    "durationMs": 1800500
+   },
+   {
+    "id": "w1",
+    "show": "w",
+    "title": "The Weekly Roundup",
+    "pubDate": 1000000000
+   },
+   {
+    "id": "w2",
+    "show": "w",
+    "title": "The Weekly Roundup",
+    "pubDate": 2000000000
+   },
+   {
+    "id": "w3",
+    "show": "w",
+    "title": "The Weekly Roundup",
+    "pubDate": 3000000000
+   },
+   {
+    "id": "fresh",
+    "show": "a",
+    "title": "Brand new episode",
+    "pubDate": 3400000000,
+    "durationMs": 1234000
+   }
+  ],
+  "cases": [
+   {
+    "id": "words",
+    "rerun": true,
+    "byWords": true,
+    "original": null
+   },
+   {
+    "id": "same",
+    "rerun": true,
+    "byWords": true,
+    "original": "orig"
+   },
+   {
+    "id": "plain",
+    "rerun": true,
+    "byWords": false,
+    "original": "orig"
+   },
+   {
+    "id": "len",
+    "rerun": true,
+    "byWords": false,
+    "original": "orig"
+   },
+   {
+    "id": "lenOther",
+    "rerun": false
+   },
+   {
+    "id": "w3",
+    "rerun": false
+   },
+   {
+    "id": "fresh",
+    "rerun": false
+   },
+   {
+    "id": "orig",
+    "rerun": false
+   }
+  ]
+ },
+ "whyHere": {
+  "cases": [
+   {
+    "name": "finished 9 of the last 10",
+    "ep": {
+     "id": "new",
+     "show": "a",
+     "pubDate": 2000
+    },
+    "siblings": [
+     {
+      "id": "a1",
+      "show": "a",
+      "pubDate": 1900,
+      "played": true,
+      "lastPlayedAt": 5
+     },
+     {
+      "id": "a2",
+      "show": "a",
+      "pubDate": 1800,
+      "played": true,
+      "lastPlayedAt": 5
+     },
+     {
+      "id": "a3",
+      "show": "a",
+      "pubDate": 1700,
+      "played": true,
+      "lastPlayedAt": 5
+     },
+     {
+      "id": "a4",
+      "show": "a",
+      "pubDate": 1600,
+      "played": true,
+      "lastPlayedAt": 5
+     },
+     {
+      "id": "a5",
+      "show": "a",
+      "pubDate": 1500,
+      "played": false
+     },
+     {
+      "id": "a6",
+      "show": "a",
+      "pubDate": 1400,
+      "played": true,
+      "lastPlayedAt": 5
+     },
+     {
+      "id": "a7",
+      "show": "a",
+      "pubDate": 1300,
+      "played": true,
+      "lastPlayedAt": 5
+     },
+     {
+      "id": "a8",
+      "show": "a",
+      "pubDate": 1200,
+      "played": true,
+      "lastPlayedAt": 5
+     },
+     {
+      "id": "a9",
+      "show": "a",
+      "pubDate": 1100,
+      "played": true,
+      "lastPlayedAt": 5
+     },
+     {
+      "id": "a10",
+      "show": "a",
+      "pubDate": 1000,
+      "played": true,
+      "lastPlayedAt": 5
+     },
+     {
+      "id": "a11",
+      "show": "a",
+      "pubDate": 900,
+      "played": false
+     },
+     {
+      "id": "later",
+      "show": "a",
+      "pubDate": 2100,
+      "played": false
+     },
+     {
+      "id": "b1",
+      "show": "b",
+      "pubDate": 1950,
+      "played": false
+     }
+    ],
+    "line": "You finished 9 of the last 10 from this show"
+   },
+   {
+    "name": "marked played without listening doesn't count",
+    "ep": {
+     "id": "new",
+     "show": "a",
+     "pubDate": 2000
+    },
+    "siblings": [
+     {
+      "id": "a1",
+      "show": "a",
+      "pubDate": 1900,
+      "played": true
+     },
+     {
+      "id": "a2",
+      "show": "a",
+      "pubDate": 1800,
+      "played": true
+     },
+     {
+      "id": "a3",
+      "show": "a",
+      "pubDate": 1700,
+      "played": true
+     },
+     {
+      "id": "a4",
+      "show": "a",
+      "pubDate": 1600,
+      "played": true
+     },
+     {
+      "id": "a5",
+      "show": "a",
+      "pubDate": 1500,
+      "played": true
+     }
+    ],
+    "line": null
+   },
+   {
+    "name": "archived the last 6 unplayed",
+    "ep": {
+     "id": "new",
+     "show": "a",
+     "pubDate": 864000000
+    },
+    "siblings": [
+     {
+      "id": "a1",
+      "show": "a",
+      "pubDate": 777600000,
+      "changedAt": 781200000
+     },
+     {
+      "id": "a2",
+      "show": "a",
+      "pubDate": 691200000,
+      "changedAt": 694800000
+     },
+     {
+      "id": "a3",
+      "show": "a",
+      "pubDate": 604800000,
+      "changedAt": 608400000
+     },
+     {
+      "id": "a4",
+      "show": "a",
+      "pubDate": 518400000,
+      "changedAt": 522000000
+     },
+     {
+      "id": "a5",
+      "show": "a",
+      "pubDate": 432000000,
+      "changedAt": 435600000
+     },
+     {
+      "id": "a6",
+      "show": "a",
+      "pubDate": 345600000,
+      "changedAt": 349200000
+     },
+     {
+      "id": "a7",
+      "show": "a",
+      "pubDate": 259200000,
+      "played": true,
+      "lastPlayedAt": 5
+     }
+    ],
+    "line": "You archived the last 6 unplayed"
+   },
+   {
+    "name": "touched together (subscribing uploads recent episodes) is not archiving",
+    "ep": {
+     "id": "new",
+     "show": "a",
+     "pubDate": 864000000
+    },
+    "siblings": [
+     {
+      "id": "a1",
+      "show": "a",
+      "pubDate": 777600000,
+      "changedAt": 863999001
+     },
+     {
+      "id": "a2",
+      "show": "a",
+      "pubDate": 691200000,
+      "changedAt": 863999002
+     },
+     {
+      "id": "a3",
+      "show": "a",
+      "pubDate": 604800000,
+      "changedAt": 863999003
+     },
+     {
+      "id": "a4",
+      "show": "a",
+      "pubDate": 518400000,
+      "changedAt": 863999004
+     },
+     {
+      "id": "a5",
+      "show": "a",
+      "pubDate": 432000000,
+      "changedAt": 863999005
+     },
+     {
+      "id": "a6",
+      "show": "a",
+      "pubDate": 345600000,
+      "changedAt": 863999006
+     }
+    ],
+    "line": null
+   },
+   {
+    "name": "back catalogue never touched is not archived",
+    "ep": {
+     "id": "new",
+     "show": "a",
+     "pubDate": 2000
+    },
+    "siblings": [
+     {
+      "id": "a1",
+      "show": "a",
+      "pubDate": 1900
+     },
+     {
+      "id": "a2",
+      "show": "a",
+      "pubDate": 1800
+     },
+     {
+      "id": "a3",
+      "show": "a",
+      "pubDate": 1700
+     },
+     {
+      "id": "a4",
+      "show": "a",
+      "pubDate": 1600
+     },
+     {
+      "id": "a5",
+      "show": "a",
+      "pubDate": 1500
+     }
+    ],
+    "line": null
+   },
+   {
+    "name": "too few earlier episodes",
+    "ep": {
+     "id": "new",
+     "show": "a",
+     "pubDate": 2000
+    },
+    "siblings": [
+     {
+      "id": "a1",
+      "show": "a",
+      "pubDate": 1900,
+      "played": true,
+      "lastPlayedAt": 5
+     },
+     {
+      "id": "a2",
+      "show": "a",
+      "pubDate": 1800,
+      "played": true,
+      "lastPlayedAt": 5
+     },
+     {
+      "id": "a3",
+      "show": "a",
+      "pubDate": 1700,
+      "played": true,
+      "lastPlayedAt": 5
+     },
+     {
+      "id": "a4",
+      "show": "a",
+      "pubDate": 1600,
+      "played": true,
+      "lastPlayedAt": 5
+     }
+    ],
+    "line": null
+   }
+  ]
+ },
+ "looseEnds": {
+  "now": 1000000000,
+  "letGo": [
+   "gone"
+  ],
+  "episodes": [
+   {
+    "id": "le1",
+    "durationMs": 4000000,
+    "positionMs": 3500000,
+    "lastPlayedAt": 500000000
+   },
+   {
+    "id": "le2",
+    "durationMs": 4000000,
+    "positionMs": 3100000,
+    "lastPlayedAt": 700000000
+   },
+   {
+    "id": "recent",
+    "durationMs": 4000000,
+    "positionMs": 3500000,
+    "lastPlayedAt": 900000000
+   },
+   {
+    "id": "half",
+    "durationMs": 4000000,
+    "positionMs": 2000000,
+    "lastPlayedAt": 500000000
+   },
+   {
+    "id": "exact",
+    "durationMs": 4000000,
+    "positionMs": 3000000,
+    "lastPlayedAt": 500000000
+   },
+   {
+    "id": "queued",
+    "durationMs": 4000000,
+    "positionMs": 3500000,
+    "lastPlayedAt": 500000000,
+    "queued": true
+   },
+   {
+    "id": "played",
+    "durationMs": 4000000,
+    "positionMs": 3500000,
+    "lastPlayedAt": 500000000,
+    "played": true
+   },
+   {
+    "id": "gone",
+    "durationMs": 4000000,
+    "positionMs": 3500000,
+    "lastPlayedAt": 500000000
+   },
+   {
+    "id": "nolen",
+    "durationMs": 0,
+    "positionMs": 3500000,
+    "lastPlayedAt": 500000000
+   }
+  ],
+  "ids": [
+   "le1",
+   "le2"
+  ]
+ },
+ "queueSort": {
+  "queue": [
+   {
+    "id": "q1",
+    "show": "s1",
+    "showTitle": "Radiolab",
+    "pubDate": 500,
+    "durationMs": 3000000,
+    "positionMs": 0
+   },
+   {
+    "id": "q2",
+    "show": "s1",
+    "showTitle": "Radiolab",
+    "pubDate": 100,
+    "durationMs": 1000000,
+    "positionMs": 0
+   },
+   {
+    "id": "q3",
+    "show": "s2",
+    "showTitle": "Hard Fork",
+    "pubDate": 300,
+    "durationMs": 0,
+    "positionMs": 0
+   },
+   {
+    "id": "q4",
+    "show": "s1",
+    "showTitle": "Radiolab",
+    "pubDate": 200,
+    "durationMs": 2000000,
+    "positionMs": 1900000
+   },
+   {
+    "id": "q5",
+    "show": "s3",
+    "showTitle": "99% Invisible",
+    "pubDate": 400,
+    "durationMs": 1500000,
+    "positionMs": 0
+   },
+   {
+    "id": "q6",
+    "show": "s1",
+    "showTitle": "Radiolab",
+    "pubDate": 600,
+    "durationMs": 1200000,
+    "positionMs": 0
+   }
+  ],
+  "cases": [
+   {
+    "sort": "oldest",
+    "keepTop": 0,
+    "ids": [
+     "q2",
+     "q4",
+     "q3",
+     "q5",
+     "q1",
+     "q6"
+    ]
+   },
+   {
+    "sort": "newest",
+    "keepTop": 1,
+    "ids": [
+     "q1",
+     "q6",
+     "q5",
+     "q3",
+     "q4",
+     "q2"
+    ]
+   },
+   {
+    "sort": "shortest",
+    "keepTop": 0,
+    "ids": [
+     "q2",
+     "q6",
+     "q5",
+     "q4",
+     "q1",
+     "q3"
+    ]
+   },
+   {
+    "sort": "time_left",
+    "keepTop": 0,
+    "ids": [
+     "q4",
+     "q2",
+     "q6",
+     "q5",
+     "q1",
+     "q3"
+    ]
+   },
+   {
+    "sort": "by_show",
+    "keepTop": 0,
+    "ids": [
+     "q5",
+     "q3",
+     "q2",
+     "q4",
+     "q1",
+     "q6"
+    ]
+   },
+   {
+    "sort": "interleave",
+    "keepTop": 0,
+    "ids": [
+     "q1",
+     "q3",
+     "q2",
+     "q5",
+     "q4",
+     "q6"
+    ]
+   },
+   {
+    "sort": "interleave",
+    "keepTop": 1,
+    "ids": [
+     "q1",
+     "q3",
+     "q2",
+     "q5",
+     "q4",
+     "q6"
+    ]
+   }
+  ]
+ },
+ "inboxEntries": {
+  "today": 8640000000,
+  "episodes": [
+   {
+    "id": "t1",
+    "pubDate": 8640100000
+   },
+   {
+    "id": "t2",
+    "pubDate": 8640050000
+   },
+   {
+    "id": "y1",
+    "pubDate": 8600000000
+   },
+   {
+    "id": "w1",
+    "pubDate": 8200000000
+   },
+   {
+    "id": "o1",
+    "pubDate": 1000000
+   }
+  ],
+  "cases": [
+   {
+    "lastLooked": 8640000000,
+    "headings": true,
+    "entries": [
+     "h:Today",
+     "e:t1",
+     "e:t2",
+     "new:2",
+     "h:Yesterday",
+     "e:y1",
+     "h:This week",
+     "e:w1",
+     "h:Older",
+     "e:o1"
+    ]
+   },
+   {
+    "lastLooked": 8640060000,
+    "headings": true,
+    "entries": [
+     "h:Today",
+     "e:t1",
+     "new:1",
+     "e:t2",
+     "h:Yesterday",
+     "e:y1",
+     "h:This week",
+     "e:w1",
+     "h:Older",
+     "e:o1"
+    ]
+   },
+   {
+    "lastLooked": 0,
+    "headings": false,
+    "entries": [
+     "e:t1",
+     "e:t2",
+     "e:y1",
+     "e:w1",
+     "e:o1"
+    ]
+   },
+   {
+    "lastLooked": 5000,
+    "headings": false,
+    "entries": [
+     "e:t1",
+     "e:t2",
+     "e:y1",
+     "e:w1",
+     "e:o1"
+    ]
+   },
+   {
+    "lastLooked": 9000000000,
+    "headings": false,
+    "entries": [
+     "e:t1",
+     "e:t2",
+     "e:y1",
+     "e:w1",
+     "e:o1"
+    ]
+   }
+  ]
+ },
+ "advance": [
+  {
+   "ids": [
+    "a",
+    "b",
+    "c"
+   ],
+   "current": "b",
+   "next": "c"
+  },
+  {
+   "ids": [
+    "a",
+    "b",
+    "c"
+   ],
+   "current": "c",
+   "next": "b"
+  },
+  {
+   "ids": [
+    "a"
+   ],
+   "current": "a",
+   "next": null
+  },
+  {
+   "ids": [
+    "a",
+    "b"
+   ],
+   "current": "z",
+   "next": null
+  }
+ ],
+ "pageFilter": {
+  "episodes": [
+   {
+    "id": "p1",
+    "played": true
+   },
+   {
+    "id": "p2",
+    "played": true,
+    "starred": true
+   },
+   {
+    "id": "u1"
+   },
+   {
+    "id": "i1",
+    "positionMs": 5000,
+    "bookmarked": true
+   },
+   {
+    "id": "d1",
+    "downloaded": true
+   }
+  ],
+  "cases": [
+   {
+    "filter": "all",
+    "ids": [
+     "p1",
+     "p2",
+     "u1",
+     "i1",
+     "d1"
+    ],
+    "text": ""
+   },
+   {
+    "filter": "unplayed",
+    "ids": [
+     "u1",
+     "i1",
+     "d1"
+    ],
+    "text": "2 played hidden"
+   },
+   {
+    "filter": "in_progress",
+    "ids": [
+     "i1"
+    ],
+    "text": "4 not in progress hidden"
+   },
+   {
+    "filter": "downloaded",
+    "ids": [
+     "d1"
+    ],
+    "text": "4 not downloaded hidden"
+   },
+   {
+    "filter": "bookmarked",
+    "ids": [
+     "i1"
+    ],
+    "text": "4 without bookmarks hidden"
+   },
+   {
+    "filter": "starred",
+    "ids": [
+     "p2"
+    ],
+    "text": "4 not starred hidden"
+   }
+  ]
+ },
+ "inboxFilter": {
+  "episodes": [
+   {
+    "id": "a",
+    "pinned": true,
+    "durationMs": 1200000
+   },
+   {
+    "id": "b",
+    "pinned": true,
+    "durationMs": 3600000,
+    "downloaded": true
+   },
+   {
+    "id": "c",
+    "durationMs": 600000
+   },
+   {
+    "id": "d",
+    "durationMs": 0
+   }
+  ],
+  "cases": [
+   {
+    "pinned": false,
+    "short": false,
+    "downloaded": false,
+    "ids": [
+     "a",
+     "b",
+     "c",
+     "d"
+    ],
+    "text": ""
+   },
+   {
+    "pinned": true,
+    "short": false,
+    "downloaded": false,
+    "ids": [
+     "a",
+     "b"
+    ],
+    "text": "2 hidden by Pinned"
+   },
+   {
+    "pinned": true,
+    "short": true,
+    "downloaded": false,
+    "ids": [
+     "a"
+    ],
+    "text": "3 hidden by Pinned + Short"
+   },
+   {
+    "pinned": false,
+    "short": true,
+    "downloaded": false,
+    "ids": [
+     "a",
+     "c"
+    ],
+    "text": "2 hidden by Short"
+   },
+   {
+    "pinned": true,
+    "short": false,
+    "downloaded": true,
+    "ids": [
+     "b"
+    ],
+    "text": "3 hidden by Pinned + Downloaded"
+   }
+  ]
+ }
+}
