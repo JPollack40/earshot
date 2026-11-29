@@ -313,3 +313,10 @@ input.search.global-search { flex: 0 1 260px; min-width: 120px; }
 @media (max-width: 760px) {
   .bar input.search.global-search { flex-basis: 140px; }
 }
+
+/* Row 31 (G7): dialogs and the error screen. */
+.sheet:focus { outline: none; }
+.screen-error { margin: 16px 14px; padding: 16px 0; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.screen-error > p { padding: 0 14px; margin: 6px 0 10px; font-size: 14px; }
+.screen-error .actions { padding: 0 14px; }
+.screen-error-details { margin: 0 14px; padding: 10px; max-height: 40vh; overflow: auto; background: var(--surface2); border-radius: 8px; font-size: 12px; white-space: pre-wrap; word-break: break-word; }

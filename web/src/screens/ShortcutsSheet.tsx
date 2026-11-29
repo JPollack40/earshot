@@ -1,10 +1,10 @@
 import { SHORTCUTS } from "../shortcuts";
+import { Sheet } from "./common";
 
 // Phase 22: the "?" sheet.
 export function ShortcutsSheet({ onClose }: { onClose: () => void }) {
   return (
-    <div className="scrim" role="presentation" onClick={onClose}>
-      <div className="sheet shortcuts" role="dialog" aria-label="Keyboard shortcuts" onClick={(e) => e.stopPropagation()}>
+    <Sheet className="shortcuts" label="Keyboard shortcuts" onClose={onClose}>
         <div className="sheet-title">Keyboard shortcuts</div>
         <table>
           <tbody>
@@ -23,7 +23,6 @@ export function ShortcutsSheet({ onClose }: { onClose: () => void }) {
         <button className="text" onClick={onClose}>
           Close
         </button>
-      </div>
-    </div>
+    </Sheet>
   );
 }

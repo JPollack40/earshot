@@ -18,7 +18,7 @@ import {
 } from "../transcript";
 import type { EpisodeRow } from "../types";
 import { formatClock, searchTerms } from "../util";
-import { Art, ArtLink, PodcastLink, type Nav } from "./common";
+import { Art, ArtLink, PodcastLink, Sheet, type Nav } from "./common";
 import { Glyph } from "./Icons";
 import * as terms from "../terms";
 import { CorrectWordSheet, FixedText, FixedWordSheet } from "./Spelling";
@@ -432,8 +432,7 @@ export function BookmarkDialog({ bookmark, transcript, onClose }: { bookmark: Bo
     return <SendDialog e={sendEp} podcastTitle={bookmark.podcast_title} imageUrl={bookmark.image_url} startMs={start} endMs={end} onClose={() => setSending(false)} />;
   }
   return (
-    <div className="scrim" onClick={onClose}>
-      <div className="sheet" role="dialog" aria-label="Bookmark" onClick={(ev) => ev.stopPropagation()}>
+    <Sheet label="Bookmark" onClose={onClose}>
         <div className="sheet-title">{bookmark.title || `Bookmark at ${formatClock(bookmark.position_ms)}`}</div>
         <div className="meta">
           {bookmark.episode_title}
@@ -496,8 +495,7 @@ export function BookmarkDialog({ bookmark, transcript, onClose }: { bookmark: Bo
             <button onClick={() => setConfirmDelete(true)}>Delete</button>
           )}
         </div>
-      </div>
-    </div>
+    </Sheet>
   );
 }
 

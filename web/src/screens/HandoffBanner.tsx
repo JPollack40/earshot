@@ -1,5 +1,7 @@
 import { continueHere, dismissOffer, holderLabel, useHandoffOffer } from "../handoff";
 import { formatClock } from "../util";
+import * as player from "../player";
+import { usePlayingElsewhere } from "../singleTab";
 
 // Phase 20 (C5): "Playing on Galaxy Z Fold6: <episode> · 12:34. Continue here".
 export function HandoffBanner() {
@@ -17,6 +19,19 @@ export function HandoffBanner() {
       <button aria-label="Dismiss" onClick={dismissOffer}>
         ×
       </button>
+    </div>
+  );
+}
+
+// Row 31 (G2): another Earshot tab started playing, so this one paused.
+export function ElsewhereBanner() {
+  const elsewhere = usePlayingElsewhere();
+  const p = player.usePlayer();
+  if (!elsewhere || p.playing || !p.episode) return null;
+  return (
+    <div className="config-banner" role="status">
+      <span>Playing in another tab.</span>
+      <button onClick={() => player.play()}>Play here instead</button>
     </div>
   );
 }

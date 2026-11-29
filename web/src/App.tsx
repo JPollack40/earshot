@@ -5,7 +5,7 @@ import { supabase } from "./supabase";
 import * as store from "./store";
 import * as player from "./player";
 import { useAppearance } from "./appearance";
-import { Library, type Tab } from "./screens/Library";
+import { Library } from "./screens/Library";
 import { NowPanel } from "./screens/NowPanel";
 import { BottomTabs, Sidebar } from "./screens/Sidebar";
 import { PodcastPage } from "./screens/PodcastPage";
@@ -15,11 +15,9 @@ import { SignIn } from "./screens/SignIn";
 import { resolvePlayback } from "./util";
 import { BookmarksPage, TranscriptPage, TranscriptSearchPage } from "./screens/Notes";
 import { RecentlyPlayedPage } from "./screens/History";
-import { navHolder } from "./screens/common";
+import { navHolder, type Nav } from "./screens/common";
 import { PlaylistPage } from "./screens/Playlists";
 import { startListenLog } from "./listens";
-import type { ReviewKind } from "./stats";
-import type { BrowseCard } from "./browse";
 import { BrowseCategoriesPage, BrowseListPage, BrowsePage, BrowseSettingsPage } from "./screens/Browse";
 import { WhatsNew } from "./screens/WhatsNew";
 import { ConfigBanner } from "./screens/ConfigBanner";
@@ -35,54 +33,33 @@ import { ForYouPage } from "./screens/ForYou";
 import { shareIdIn } from "./social";
 import { GlobalSearchPage } from "./screens/GlobalSearch";
 import { OPEN_SHORTCUTS } from "./globalSearch";
+import { formatHash, goBack, goHome, navigate, useLocation } from "./router";
+import { useTabChrome } from "./tabChrome";
+import { ElsewhereBanner } from "./screens/HandoffBanner";
+import { ScreenErrorBoundary } from "./screens/ErrorBoundary";
 
 // Phase 15: the Stats pages load only when opened (their charts and maths aren't needed at start).
 const StatsPage = lazy(() => import("./screens/Stats").then((m) => ({ default: m.StatsPage })));
 const StatsReviewPage = lazy(() => import("./screens/Stats").then((m) => ({ default: m.StatsReviewPage })));
 
-export type Route =
-  | { name: "library" }
-  | { name: "podcast"; feedUrl: string }
-  | { name: "add" }
-  | { name: "transcript"; episodeId: string; focusMs?: number }
-  | { name: "bookmarks" }
-  | { name: "search" }
-  | { name: "playlist"; id: string }
-  | { name: "stats" }
-  | { name: "history" }
-  | { name: "statsReview"; kind: ReviewKind; from: number }
-  | { name: "browse" }
-  | { name: "browseList"; title: string; category?: string; items?: BrowseCard[] }
-  | { name: "browseCategories" }
-  | { name: "browseSettings" }
-  | { name: "owner" }
-  | { name: "forYou"; shareId?: string }
-  | { name: "account" }
-  | { name: "privacy" }
-  | { name: "find" };
+// Row 31 (G1): screens have addresses; see router.ts.
+export type { Route } from "./router";
 
 export function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
-  const [stack, setStack] = useState<Route[]>([{ name: "library" }]);
-  // Phase 7: the app opens on Podcasts (as on the phone).
-  const [tab, setTab] = useState<Tab>("podcasts");
+  // Phase 7: the app opens on Podcasts (as on the phone), unless the address names another screen.
+  const { route, tab } = useLocation();
   const look = useAppearance();
   // Row 33b: an Earshot link (?share=<id>) opens Friends and alerts once signed in. Read once, then
   // taken out of the address so a reload doesn't open it again.
   const [linkId] = useState<string | null>(() => {
     const id = shareIdIn(window.location.search);
-    if (id) window.history.replaceState(null, "", window.location.pathname);
+    if (id) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.hash);
     return id;
   });
   const s = store.useStore();
   const p = player.usePlayer();
-  // Row 30 (I1): the privacy page opens at #privacy, signed in or not (linked from the phone and sign-in).
-  const [privacyLink, setPrivacyLink] = useState(() => window.location.hash === "#privacy");
-  useEffect(() => {
-    const onHash = () => setPrivacyLink(window.location.hash === "#privacy");
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
+  useTabChrome(); // row 31 (G3)
 
   useEffect(() => {
     void supabase.auth.getSession().then(({ data }) => setSession(data.session));
@@ -92,7 +69,7 @@ export function App() {
 
   const userId = session?.user.id;
   useEffect(() => {
-    if (userId && linkId) setStack([{ name: "library" }, { name: "forYou", shareId: linkId }]);
+    if (userId && linkId) navigate({ name: "forYou", shareId: linkId });
   }, [userId, linkId]);
   useEffect(() => {
     if (!userId) return;
@@ -173,7 +150,7 @@ export function App() {
           break;
         }
         case "search":
-          setStack((st2) => [...st2, { name: "search" }]);
+          navigate({ name: "search" });
           break;
         case "help":
           setShortcutsOpen(true);
@@ -193,16 +170,9 @@ export function App() {
     };
   }, []);
 
-  if (privacyLink) {
-    return (
-      <PrivacyPage
-        onBack={() => {
-          history.replaceState(null, "", window.location.pathname + window.location.search);
-          setPrivacyLink(false);
-        }}
-      />
-    );
-  }
+  // Row 30 (I1): the privacy page opens at #privacy (now also #/privacy), signed in or not (linked from
+  // the phone and the sign-in page). Signed in, it shows inside the app below.
+  if (route.name === "privacy" && !session) return <PrivacyPage onBack={() => goHome()} />;
   if (session === undefined) return <div className="center muted">Loading…</div>;
   if (!session)
     return (
@@ -212,22 +182,19 @@ export function App() {
       </>
     );
 
-  const route = stack[stack.length - 1];
-  const nav = {
-    open: (r: Route) => setStack((st) => [...st, r]),
-    back: () => setStack((st) => (st.length > 1 ? st.slice(0, -1) : st)),
-    home: () => setStack([{ name: "library" }]),
-    showTab: (t: Tab) => {
-      setTab(t);
-      setStack([{ name: "library" }]);
-    },
+  const nav: Nav = {
+    open: (r) => navigate(r),
+    back: goBack,
+    home: () => goHome(),
+    showTab: (t) => goHome(t),
   };
   navHolder.current = nav;
 
   const page = (
-    <>
+    <ScreenErrorBoundary resetKey={formatHash(route)} onHome={() => goHome()}>
       <ConfigBanner />
       <HandoffBanner />
+      <ElsewhereBanner />
       {route.name === "library" && <Library nav={nav} tab={tab} />}
       {route.name === "podcast" && <PodcastPage key={route.feedUrl} feedUrl={route.feedUrl} nav={nav} />}
       {route.name === "add" && <AddPage nav={nav} />}
@@ -251,7 +218,7 @@ export function App() {
       {route.name === "find" && <GlobalSearchPage nav={nav} />}
       <WhatsNew />
       {shortcutsOpen && <ShortcutsSheet onClose={() => setShortcutsOpen(false)} />}
-    </>
+    </ScreenErrorBoundary>
   );
 
   if (look.theme === "glow") {
