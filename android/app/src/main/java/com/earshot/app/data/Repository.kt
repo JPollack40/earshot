@@ -416,6 +416,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
 
     /** Returns the number of new episodes found. */
     suspend fun refresh(podcast: Podcast, inbox: InboxMode = InboxMode.ALL_NEW): Int = withContext(Dispatchers.IO) {
+        if (com.earshot.app.data.articles.Articles.isLocalFeed(podcast.feedUrl)) return@withContext 0 // phase 23: made on this phone
         val feed = fetchFeed(podcast.feedUrl)
         // Only the feed's fields: [podcast] may be stale, and its settings may have changed since.
         podcasts.updateMeta(
@@ -832,6 +833,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
 
     /** Starts a download. Phase 17: refused (false) while downloads are at the storage limit. */
     suspend fun download(id: String): Boolean {
+        if (com.earshot.app.data.articles.Articles.isArticle(id)) return true // phase 23: already on the phone
         if (overStorageCap()) {
             Log.i(TAG, "Not downloading $id: downloads are at the storage limit")
             return false
