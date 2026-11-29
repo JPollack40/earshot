@@ -322,6 +322,83 @@ object Settings {
         prefs(context).edit { putString("text_size", value) }
     }
 
+    // ---- Row 36: triage extras (this phone only) ----
+
+    /** D7: when New Episodes was last left (ms); rows released after it are "new since you last looked". 0 = never. */
+    fun inboxLastLooked(context: Context): Long = prefs(context).getLong("inbox_last_looked", 0)
+
+    fun setInboxLastLooked(context: Context, at: Long) = prefs(context).edit { putLong("inbox_last_looked", at) }
+
+    private var autoAdvance: MutableStateFlow<Boolean>? = null
+
+    /** D8: Queue or Archive in an episode's details (opened from New Episodes) moves on to the next one. */
+    fun autoAdvance(context: Context): StateFlow<Boolean> = synchronized(this) {
+        autoAdvance ?: MutableStateFlow(prefs(context).getBoolean("auto_advance", true)).also { autoAdvance = it }
+    }.asStateFlow()
+
+    fun setAutoAdvance(context: Context, on: Boolean) {
+        autoAdvance(context)
+        autoAdvance?.value = on
+        prefs(context).edit { putBoolean("auto_advance", on) }
+    }
+
+    private var whyHere: MutableStateFlow<Boolean>? = null
+
+    /** D13: the quiet "why it's here" line under New Episodes rows. */
+    fun whyHere(context: Context): StateFlow<Boolean> = synchronized(this) {
+        whyHere ?: MutableStateFlow(prefs(context).getBoolean("why_here", true)).also { whyHere = it }
+    }.asStateFlow()
+
+    fun setWhyHere(context: Context, on: Boolean) {
+        whyHere(context)
+        whyHere?.value = on
+        prefs(context).edit { putBoolean("why_here", on) }
+    }
+
+    /** D6: how New Episodes is shown. */
+    data class InboxView(val byShow: Boolean = false, val pinned: Boolean = false, val short: Boolean = false, val downloaded: Boolean = false)
+
+    private var inboxView: MutableStateFlow<InboxView>? = null
+
+    fun inboxView(context: Context): StateFlow<InboxView> = synchronized(this) {
+        inboxView ?: MutableStateFlow(
+            prefs(context).let {
+                InboxView(it.getBoolean("inbox_by_show", false), it.getBoolean("inbox_f_pinned", false), it.getBoolean("inbox_f_short", false), it.getBoolean("inbox_f_downloaded", false))
+            },
+        ).also { inboxView = it }
+    }.asStateFlow()
+
+    fun setInboxView(context: Context, v: InboxView) {
+        inboxView(context)
+        inboxView?.value = v
+        prefs(context).edit {
+            putBoolean("inbox_by_show", v.byShow).putBoolean("inbox_f_pinned", v.pinned)
+                .putBoolean("inbox_f_short", v.short).putBoolean("inbox_f_downloaded", v.downloaded)
+        }
+    }
+
+    /** D9: the filter chip last chosen on each podcast's page, by feed address. */
+    fun podcastFilter(context: Context, feedUrl: String): String? = prefs(context).getString("pf_" + feedUrl, null)
+
+    fun setPodcastFilter(context: Context, feedUrl: String, key: String) = prefs(context).edit {
+        if (key == Triage.PageFilter.ALL.key) remove("pf_$feedUrl") else putString("pf_$feedUrl", key)
+    }
+
+    private var letGo: MutableStateFlow<Set<String>>? = null
+
+    /** D14: loose ends she let go (episode ids), no longer offered in Continue listening's Loose ends row. */
+    fun looseEndsLetGo(context: Context): StateFlow<Set<String>> = synchronized(this) {
+        letGo ?: MutableStateFlow(prefs(context).getStringSet("loose_ends_let_go", emptySet())!!.toSet()).also { letGo = it }
+    }.asStateFlow()
+
+    fun setLooseEndsLetGo(context: Context, ids: Set<String>) {
+        looseEndsLetGo(context)
+        // Kept short: only the newest 200 (older ones have long left Continue listening).
+        val kept = ids.toList().takeLast(200).toSet()
+        letGo?.value = kept
+        prefs(context).edit { putStringSet("loose_ends_let_go", kept) }
+    }
+
     // ---- Downloads ----
 
     /** Choices offered for [expireDays]; 0 means never. */

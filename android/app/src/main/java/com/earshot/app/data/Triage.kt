@@ -232,6 +232,17 @@ object Triage {
         return PartInfo(me.n, total, earlier.map { it.first.id })
     }
 
+    /** [partInfo] for every episode of [items] that names a part, parsing each title once. */
+    fun partInfos(items: List<TriageEp>): Map<String, PartInfo> {
+        val parsed = items.mapNotNull { e -> parsePart(e.title)?.let { e to it } }
+        val out = HashMap<String, PartInfo>()
+        for (group in parsed.groupBy { it.first.show to it.second.base }.values) {
+            val siblings = group.map { it.first }
+            for ((e, _) in group) partInfo(e, siblings)?.let { out[e.id] = it }
+        }
+        return out
+    }
+
     /** The part numbers of [ids] (as [partInfo] returned them), for the button's label. */
     fun partNumbers(ids: List<String>, siblings: List<TriageEp>): List<Int> =
         ids.mapNotNull { id -> siblings.firstOrNull { it.id == id }?.let { parsePart(it.title)?.n } }

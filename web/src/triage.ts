@@ -282,6 +282,25 @@ export function partInfo(ep: TriageEp, siblings: TriageEp[]): PartInfo | null {
   return { n: me.n, total, earlierUnplayed: earlier.map((x) => x[0].id) };
 }
 
+/** partInfo for every episode of [items] that names a part, parsing each title once. */
+export function partInfos(items: TriageEp[]): Map<string, PartInfo> {
+  const groups = new Map<string, TriageEp[]>();
+  for (const e of items) {
+    const p = parsePart(e.title ?? "");
+    if (!p) continue;
+    const key = `${e.show}\n${p.base}`;
+    const list = groups.get(key) ?? [];
+    list.push(e);
+    groups.set(key, list);
+  }
+  const out = new Map<string, PartInfo>();
+  for (const g of groups.values()) for (const e of g) {
+    const info = partInfo(e, g);
+    if (info) out.set(e.id, info);
+  }
+  return out;
+}
+
 export function partNumbers(ids: string[], siblings: TriageEp[]): number[] {
   return ids
     .map((id) => siblings.find((s) => s.id === id))

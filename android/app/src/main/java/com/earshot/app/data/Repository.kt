@@ -270,6 +270,22 @@ class Repository(private val context: Context, private val db: AppDatabase) {
         }
     }
 
+    suspend fun queueIdsNow(): List<String> = episodes.queueIds()
+
+    /**
+     * Row 36 (D12): the queue exactly in [order] ("Queue part 1 first"). [newlyQueued] leave New
+     * Episodes and are downloaded per the setting, as any queued episode.
+     */
+    suspend fun setQueueOrder(order: List<String>, newlyQueued: List<String>) {
+        queueLock.withLock {
+            db.withTransaction {
+                writeQueue(order)
+                for (id in newlyQueued) episodes.setInInbox(id, false)
+            }
+        }
+        for (id in newlyQueued) autoDownload(id)
+    }
+
     /** Saves a new order after a drag; ids not in [ordered] (changed meanwhile) keep their relative order at the end. */
     suspend fun reorderQueue(ordered: List<String>) {
         queueLock.withLock {

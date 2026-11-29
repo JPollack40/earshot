@@ -169,3 +169,18 @@ class TriageVectorsTest {
         assertEquals(listOf("a1", "a3"), g[1].allButNewest)
     }
 }
+
+class TriagePartInfosTest {
+    @Test
+    fun partInfosMatchesPartInfo() {
+        val all = listOf(
+            TriageEp("r1", show = "a", title = "The Fall of Rome, Part 1", pubDate = 1),
+            TriageEp("r2", show = "a", title = "The Fall of Rome, Part 2", pubDate = 2),
+            TriageEp("x", show = "a", title = "Unrelated", pubDate = 3),
+            TriageEp("o2", show = "b", title = "The Fall of Rome, Part 2", pubDate = 4),
+        )
+        val m = Triage.partInfos(all)
+        assertEquals(setOf("r1", "r2", "o2"), m.keys)
+        for (id in m.keys) assertEquals(id, Triage.partInfo(all.first { it.id == id }, all), m[id])
+    }
+}
