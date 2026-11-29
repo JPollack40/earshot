@@ -8,7 +8,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(entities = [Podcast::class, Episode::class, Transcript::class, Bookmark::class, Playlist::class, Listen::class,
-    EpisodeAi::class],
+    EpisodeAi::class, PodcastTerms::class],
     // Row 25 (A3): the layout of each version is exported to android/app/schemas/ (see app/build.gradle.kts).
     version = AppDatabase.VERSION, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
@@ -19,10 +19,11 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun playlists(): PlaylistDao
     abstract fun listens(): ListenDao
     abstract fun episodeAi(): EpisodeAiDao
+    abstract fun podcastTerms(): PodcastTermsDao
 
     companion object {
         /** The database version. Backups use it too, so a new version can't be forgotten there (phase 15). */
-        const val VERSION = 13
+        const val VERSION = 14
 
         /** v2: episodes.downloadedAt, used to expire old downloads. Existing downloads are backfilled by the cleanup. */
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -196,10 +197,25 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v14 (row 33, E1 and E2): a new table for each show's Names and terms and word fixes. Nothing
+         * existing changes.
+         */
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `podcast_terms` (`feedUrl` TEXT NOT NULL, `termsJson` TEXT, " +
+                        "`fixesJson` TEXT NOT NULL, `dirty` INTEGER NOT NULL DEFAULT 1, " +
+                        "`changedAt` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`feedUrl`))",
+                )
+            }
+        }
+
         /** Every migration, oldest first (a test checks they join up to [VERSION]). */
         val ALL_MIGRATIONS: Array<Migration> get() = arrayOf(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
             MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
+            MIGRATION_13_14,
         )
 
         /** Episodes published within this window are uploaded even without listening state. */

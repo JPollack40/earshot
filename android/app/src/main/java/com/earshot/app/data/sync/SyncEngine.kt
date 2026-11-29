@@ -66,6 +66,7 @@ class SyncEngine(private val app: EarshotApp) {
                     app.db.bookmarks().observeDirtyCount(),
                     app.db.playlists().observeDirtyCount(),
                     app.db.listens().observeDirtyCount(),
+                    app.db.podcastTerms().observeDirtyCount(),
                 ),
             ) { counts -> counts.sum() }
                 .distinctUntilChanged() // playback saves positions every 5 s; react to new dirty rows, not each save
@@ -108,7 +109,8 @@ class SyncEngine(private val app: EarshotApp) {
     /** After signing in on this phone: everything is uploaded again and everything pulled from the start. */
     suspend fun resetForNewAccount() {
         prefs.edit().remove("rev_podcasts").remove("rev_episodes").remove("rev_settings")
-            .remove("rev_transcripts").remove("rev_bookmarks").remove("rev_playlists").remove("rev_episode_ai").apply()
+            .remove("rev_transcripts").remove("rev_bookmarks").remove("rev_playlists").remove("rev_episode_ai")
+            .remove("rev_podcast_terms").apply()
     }
 
     // ---------------------------------------------------------------- push
@@ -143,7 +145,27 @@ class SyncEngine(private val app: EarshotApp) {
             if (batch.size < 500) break
         }
         return n + pushSettings() + phase6 { pushTranscripts() } + phase6 { pushBookmarks() } +
-            phase7 { pushPlaylists() } + phase7 { pushListens() }
+            phase7 { pushPlaylists() } + phase7 { pushListens() } + row33 { pushPodcastTerms() }
+    }
+
+    /** Like [phase6], for the podcast_terms table (021_podcast_terms.sql, row 33). */
+    private suspend fun row33(block: suspend () -> Int): Int = try {
+        block()
+    } catch (e: SupabaseException) {
+        if (!missingSchema(e)) throw e
+        Log.w(TAG, "Sync: podcast_terms table missing (run 021_podcast_terms.sql)")
+        0
+    }
+
+    /** Row 33: each show's Names and terms and word fixes. */
+    private suspend fun pushPodcastTerms(): Int {
+        val store = app.podcastTerms
+        val batch = store.dirty(500)
+        // Phase 23: the Articles show lives on this phone only.
+        val up = batch.filter { !com.earshot.app.data.articles.Articles.isLocalFeed(it.feedUrl) }
+        if (up.isNotEmpty()) supabase.upsert("podcast_terms", "user_id,feed_url", JSONArray(up.map(store::toJson)))
+        for (t in batch) store.markClean(t.feedUrl, t.changedAt)
+        return batch.size
     }
 
     /**
@@ -377,6 +399,7 @@ class SyncEngine(private val app: EarshotApp) {
         n += pullTable("settings", "rev_settings") { if (applySettings(it)) rulesChanged = true }
         n += phase7 { pullTable("playlists", "rev_playlists") { applyPlaylist(it) } }
         n += phase7 { pullTable("listens", "rev_listens") { applyListen(it) } }
+        n += row33 { pullTable("podcast_terms", "rev_podcast_terms") { app.podcastTerms.applyRemote(it) } }
         // Tidy-up rules changed elsewhere (e.g. in the web player): apply them here now.
         if (rulesChanged) runCatching { repo.tidyInbox() }
         n += phase6 { pullTable("transcripts", "rev_transcripts", pageSize = 10) { o ->
