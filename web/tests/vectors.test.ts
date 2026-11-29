@@ -6,6 +6,7 @@ import type { EpisodeRow, PodcastRow } from "../src/types";
 import { feedKey } from "../src/util";
 import { pickRange } from "../src/markRange";
 import { filtersOf, normalize, select, words, type PlaylistRow } from "../src/playlists";
+import { groupByDay, howFar, openByDefault, trail, type HistoryListen } from "../src/history";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const vectors = (name: string): any => JSON.parse(readFileSync(new URL(`../../shared/test-vectors/${name}`, import.meta.url), "utf8"));
@@ -52,6 +53,37 @@ describe("shared test vectors", () => {
     for (const c of v.cases) {
       const f = filtersOf({ filters: c.filters } as PlaylistRow);
       expect(select(f, all, podcasts, v.now).map((e) => e.id), c.name).toEqual(c.ids);
+    }
+  });
+
+  // Row 34 (D2 and B1).
+  test("recently played", () => {
+    const v = vectors("recentlyPlayed.json");
+    const utcDay = (ms: number) => Math.floor(ms / 86_400_000) * 86_400_000;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const listens: HistoryListen[] = v.listens.map((o: any) => ({
+      episode_id: o.episode, episode_title: o.title, podcast_title: o.podcast, feed_url: o.feed, started_at: o.started, ended_at: o.ended,
+      listened_ms: o.listened, from_ms: o.from, to_ms: o.to, device: o.device,
+    }));
+    for (const c of v.cases) {
+      const got = groupByDay(listens, c.query, utcDay).map((d) => ({
+        day: d.dayStart,
+        episodes: d.episodes.map((e) => ({ id: e.episodeId, last: e.lastAt, position: e.lastPositionMs, furthest: e.furthestMs, listened: e.listenedMs, devices: e.devices })),
+      }));
+      expect(got, `query "${c.query}"`).toEqual(c.days);
+    }
+    for (const c of v.howFar) expect(howFar(c.position, c.duration, c.played)).toBe(c.out);
+    for (const c of v.open) expect(openByDefault(c.index, c.day, c.yesterday)).toBe(c.out);
+  });
+
+  test("trail", () => {
+    const v = vectors("trail.json");
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const listens = v.listens.map((o: any) => ({ started_at: o.started, ended_at: o.ended, from_ms: o.from, to_ms: o.to, device: o.device }));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const jumps = v.jumps.map((o: any) => ({ at: o.at, from_ms: o.from, to_ms: o.to, cause: o.cause }));
+    for (const c of v.cases) {
+      expect(trail(listens, jumps, c.current, c.limit).map((p) => [p.kind, p.positionMs]), c.name).toEqual(c.out);
     }
   });
 });
