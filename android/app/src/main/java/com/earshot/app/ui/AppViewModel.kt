@@ -1407,6 +1407,43 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---- Row 33 (E1, E2): Names and terms, word fixes ----
+    val podcastTerms = app.podcastTerms
+
+    /** The show's saved list and fixes (null until one is saved; then [podcastTerms].showTerms fills in). */
+    fun podcastTermsRow(feedUrl: String) = podcastTerms.observe(feedUrl)
+
+    fun saveTerms(podcastId: Long, terms: List<String>) {
+        viewModelScope.launch {
+            val p = app.db.podcasts().get(podcastId) ?: return@launch
+            podcastTerms.setTerms(p, terms)
+            say("Names and terms saved")
+        }
+    }
+
+    fun resetTerms(podcastId: Long) {
+        viewModelScope.launch {
+            val p = app.db.podcasts().get(podcastId) ?: return@launch
+            podcastTerms.resetTerms(p)
+        }
+    }
+
+    /** "Correct to…": fixes [from] everywhere in the show's transcripts (shown, not rewritten). */
+    fun addWordFix(podcastId: Long, from: String, to: String) {
+        viewModelScope.launch {
+            val p = app.db.podcasts().get(podcastId) ?: return@launch
+            podcastTerms.addFix(p, from, to)
+            say("\"$from\" now shows as \"$to\" in ${p.title}")
+        }
+    }
+
+    fun removeWordFix(podcastId: Long, from: String) {
+        viewModelScope.launch {
+            val p = app.db.podcasts().get(podcastId) ?: return@launch
+            podcastTerms.removeFix(p, from)
+        }
+    }
+
     /** Phase 19: through the service, so a timed transcript lets it land on a sentence start. */
     fun skipBack() = player.skipBackSnapped()
     /** Phase 14: during a found ad (Found ads = Show a Skip ad button), forward skips the ad, as in the car. */

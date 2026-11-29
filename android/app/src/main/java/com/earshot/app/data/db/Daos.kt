@@ -664,3 +664,29 @@ interface EpisodeAiDao {
 
 /** An episode's id and length (Stats page). */
 data class EpisodeLength(val id: String, val durationMs: Long)
+
+/** Row 33 (v14): per-show Names and terms and word fixes. */
+@Dao
+interface PodcastTermsDao {
+    @Query("SELECT * FROM podcast_terms WHERE feedUrl = :feedUrl")
+    suspend fun get(feedUrl: String): PodcastTerms?
+
+    @Query("SELECT * FROM podcast_terms WHERE feedUrl = :feedUrl")
+    fun observe(feedUrl: String): Flow<PodcastTerms?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(t: PodcastTerms)
+
+    @Query("SELECT * FROM podcast_terms WHERE dirty = 1 LIMIT :limit")
+    suspend fun dirty(limit: Int): List<PodcastTerms>
+
+    @Query("SELECT COUNT(*) FROM podcast_terms WHERE dirty = 1")
+    fun observeDirtyCount(): Flow<Int>
+
+    @Query("UPDATE podcast_terms SET dirty = 0 WHERE feedUrl = :feedUrl AND changedAt = :changedAt")
+    suspend fun markClean(feedUrl: String, changedAt: Long)
+
+    /** The saved transcripts of one show (lower-cased text), to count a word fix across the show. */
+    @Query("SELECT t.plain FROM transcripts t JOIN episodes e ON e.id = t.episodeId WHERE e.podcastId = :podcastId")
+    suspend fun transcriptTexts(podcastId: Long): List<String>
+}

@@ -5,6 +5,7 @@ import { describe, expect, test } from "vitest";
 import type { EpisodeRow, PodcastRow } from "../src/types";
 import { feedKey } from "../src/util";
 import { pickRange } from "../src/markRange";
+import * as spelling from "../src/spelling";
 import { filtersOf, normalize, select, words, type PlaylistRow } from "../src/playlists";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -53,5 +54,14 @@ describe("shared test vectors", () => {
       const f = filtersOf({ filters: c.filters } as PlaylistRow);
       expect(select(f, all, podcasts, v.now).map((e) => e.id), c.name).toEqual(c.ids);
     }
+  });
+
+  test("spelling", () => {
+    const v = vectors("spelling.json");
+    for (const c of v.cleanWord) expect(spelling.cleanWord(c.in), c.in).toBe(c.out);
+    for (const c of v.count) expect(spelling.count(c.text, c.from), `${c.from} in ${c.text}`).toBe(c.n);
+    for (const c of v.apply) expect(spelling.apply(c.text, c.fixes), c.name).toEqual(c.pieces);
+    for (const c of v.suggest) expect(spelling.suggest(c.title, c.author, c.people), c.title).toEqual(c.out);
+    for (const c of v.keyterms) expect(spelling.keyterms(c.terms, c.fixes, c.people)).toEqual(c.out);
   });
 });

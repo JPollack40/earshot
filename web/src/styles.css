@@ -221,3 +221,10 @@ mark { background: none; color: var(--accent); font-weight: 700; }
 .shortcuts td { padding: 4px 12px 4px 0; vertical-align: top; }
 .shortcuts kbd { display: inline-block; min-width: 22px; text-align: center; padding: 1px 6px; margin-right: 4px; border-radius: 5px; border: 1px solid var(--line); background: var(--surface2); font: inherit; font-size: 12px; }
 .shortcuts > button { margin-left: 14px; }
+
+/* Row 33 (E2): transcript word fixes. */
+.t-text { display: flex; flex-direction: column; min-width: 0; }
+.t-fix { color: var(--accent); text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 2px; }
+.t-orig { font-size: 11px; margin-top: 2px; }
+.fix-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+.sheet .bm-note input { width: 100%; }

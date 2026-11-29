@@ -8,6 +8,8 @@ import { Art, EpisodeItem, type Nav } from "./common";
 import { SimilarList } from "./Browse";
 import { Glyph } from "./Icons";
 import { RulesPanel } from "./Playlists";
+import { NamesAndTermsSheet } from "./Spelling";
+import * as podcastTerms from "../terms";
 
 export function PodcastPage({ feedUrl, nav }: { feedUrl: string; nav: Nav }) {
   const s = store.useStore();
@@ -19,6 +21,7 @@ export function PodcastPage({ feedUrl, nav }: { feedUrl: string; nav: Nav }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showRules, setShowRules] = useState(false);
+  const [showTerms, setShowTerms] = useState(false); // row 33 (E1)
   const [descOpen, setDescOpen] = useState(false);
   const [sort, setSort] = useState<"newest" | "oldest" | "number">("newest");
   const [podTab, setPodTab] = useState<"episodes" | "similar">("episodes");
@@ -26,7 +29,11 @@ export function PodcastPage({ feedUrl, nav }: { feedUrl: string; nav: Nav }) {
   useEffect(() => {
     let cancelled = false;
     fetchFeed(url)
-      .then((f) => !cancelled && setFeed(f))
+      .then((f) => {
+        if (cancelled) return;
+        podcastTerms.rememberPeople(url, (f.persons ?? []).map((p) => p.name)); // row 33: for the suggested Names and terms
+        setFeed(f);
+      })
       .catch((e) => !cancelled && setError(e instanceof Error ? e.message : String(e)));
     return () => {
       cancelled = true;
@@ -129,6 +136,7 @@ export function PodcastPage({ feedUrl, nav }: { feedUrl: string; nav: Nav }) {
               </select>
               {subscribed ? (
                 <>
+                  <button title="Names and terms: spell names right in new transcripts" onClick={() => setShowTerms(true)}>Names and terms</button>
                   <button aria-pressed={podcast!.pinned} onClick={() => store.setPinned(podcast!.feed_url, !podcast!.pinned)}>{podcast!.pinned ? "Unpin" : "Pin to top"}</button>
                   <button onClick={() => confirm(`Unsubscribe from ${title}? Episodes in your queue stay until you play or remove them.`) && (store.unsubscribe(podcast!.feed_url), nav.back())}>
                     Unsubscribe
@@ -197,6 +205,7 @@ export function PodcastPage({ feedUrl, nav }: { feedUrl: string; nav: Nav }) {
       )}
 
       {showRules && podcast && !terms.length && <RulesPanel key={podcast.feed_url} podcast={podcast} />}
+      {showTerms && podcast && <NamesAndTermsSheet feedUrl={podcast.feed_url} title={title} onClose={() => setShowTerms(false)} />}
 
       {!terms.length && feed?.description && (
         <div className={`notes podcast-desc ${descOpen ? "open" : ""}`} onClick={() => setDescOpen(!descOpen)} dangerouslySetInnerHTML={{ __html: safeHtml(feed.description) }} />

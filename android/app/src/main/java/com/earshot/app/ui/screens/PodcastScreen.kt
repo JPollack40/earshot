@@ -96,6 +96,7 @@ fun PodcastScreen(vm: AppViewModel, podcastId: Long) {
     var showPlayback by remember { mutableStateOf(false) }
     var showRules by remember { mutableStateOf(false) }
     var showAdTrim by remember { mutableStateOf(false) }
+    var showTerms by remember { mutableStateOf(false) } // row 33 (E1)
     var sortMode by rememberSaveable(podcastId) { mutableStateOf(EpisodeSort.NEWEST) }
     // Phase 20 (B3): a serial show's page starts oldest first, until the sort is changed here.
     var sortTouched by rememberSaveable(podcastId) { mutableStateOf(false) }
@@ -243,6 +244,13 @@ fun PodcastScreen(vm: AppViewModel, podcastId: Long) {
                                         },
                                     )
                                 }
+                                DropdownMenuItem(
+                                    text = { Text("Names and terms (transcripts)") },
+                                    onClick = {
+                                        menuOpen = false
+                                        showTerms = true
+                                    },
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Skip chapters named…") },
                                     onClick = {
@@ -483,6 +491,10 @@ fun PodcastScreen(vm: AppViewModel, podcastId: Long) {
             onSave = { change -> vm.updateRules(podcastId, change) },
             onDismiss = { showRules = false },
         )
+    }
+
+    if (showTerms && pod != null) {
+        NamesAndTermsDialog(vm, pod) { showTerms = false }
     }
 
     if (showAdTrim && pod != null) {
