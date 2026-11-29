@@ -16,6 +16,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FastForward
+import com.earshot.app.data.ai.AnswerQuote
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.draw.alpha
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -121,7 +125,7 @@ fun AiDialog(vm: AppViewModel, item: EpisodeWithPodcast, onDismiss: () -> Unit) 
                     a.answer.split("\n").filter { it.isNotBlank() }.forEach {
                         Text(it.trim(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 6.dp))
                     }
-                    a.quotes.forEach { q -> TimeRow(q.atMs, "\u201C${q.text}\u201D", jump) }
+                    a.quotes.forEach { q -> QuoteRow(q, jump) }
                 }
 
                 // ---- Summary ----
@@ -208,6 +212,42 @@ private fun TimeRow(atMs: Long, text: String, onJump: (Long) -> Unit) {
     ) {
         Text(formatClock(atMs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.width(56.dp))
         Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+    }
+}
+
+/**
+ * Row 27 (A12): a quote from an answer, with a tick when the "ai" function found its words in the transcript near
+ * its time, or greyed with "not found in the transcript" when it didn't. No mark from a function older than row 27.
+ */
+@Composable
+private fun QuoteRow(q: AnswerQuote, onJump: (Long) -> Unit) {
+    val missing = q.found == false
+    Row(
+        Modifier.fillMaxWidth().clickable { onJump(q.atMs) }.padding(vertical = 4.dp).alpha(if (missing) 0.5f else 1f),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(formatClock(q.atMs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.width(56.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.Top) {
+                if (q.found == true) {
+                    Icon(
+                        Icons.Filled.Check,
+                        contentDescription = "Found in the transcript",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp).padding(end = 4.dp),
+                    )
+                }
+                Text("\u201C${q.text}\u201D", style = MaterialTheme.typography.bodySmall)
+            }
+            if (missing) {
+                Text(
+                    "Not found in the transcript",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontStyle = FontStyle.Italic,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
