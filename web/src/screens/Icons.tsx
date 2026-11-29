@@ -106,6 +106,7 @@ const paths: Record<string, React.ReactNode> = {
     </>
   ),
   signOut: <path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10" />,
+  account: <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20c1.5-4 4.5-6 8-6s6.5 2 8 6" />,
   bookmark: <path d="M7 4h10v16l-5-4-5 4z" />,
   stats: <path d="M5 20V12M10 20V6M15 20v-9M20 20V4" />,
   bookmarkOn: <path d="M7 4h10v16l-5-4-5 4z" fill="currentColor" />,
