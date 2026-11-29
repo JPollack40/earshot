@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -34,7 +35,12 @@ class EpisodeAiStore(private val app: EarshotApp) {
     private val _running = MutableStateFlow<Set<String>>(emptySet())
     val running: StateFlow<Set<String>> = _running.asStateFlow()
 
-    fun observe(episodeId: String): Flow<EpisodeAiState> = dao.observe(episodeId).map { rows -> stateOf(rows) }
+    /** Row 39 (J2): the ads she marked herself (lab) join the found ads. */
+    fun observe(episodeId: String): Flow<EpisodeAiState> =
+        dao.observe(episodeId).combine(com.earshot.app.data.labs.AdQuestions.markedAds(app)) { rows, marked ->
+            val s = stateOf(rows)
+            s.copy(ads = com.earshot.app.data.labs.AdQuestions.merge(s.ads, marked.filter { it.episodeId == episodeId }))
+        }
 
     suspend fun ads(episodeId: String): List<AdSpan> = dao.get(episodeId, AiKinds.ADS)?.let { parseAds(it.dataJson) }.orEmpty()
 

@@ -73,6 +73,9 @@ object OutputProfiles {
         prefs(context).edit { putBoolean(KEY_ON, value) }
     }
 
+    /** Row 39 (J5): sets [output]'s profile (after she said Yes to a level memory suggestion). */
+    fun setProfile(context: Context, output: Output, profile: AudioProfile) = saveProfiles(context, profileFlow(context).value + (output to profile))
+
     fun forget(context: Context, output: Output) = saveProfiles(context, profileFlow(context).value - output)
 
     /** Marks a Bluetooth device (by name) as earbuds, a speaker or a car. */

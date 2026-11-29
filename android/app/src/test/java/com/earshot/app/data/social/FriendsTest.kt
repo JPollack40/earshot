@@ -44,6 +44,19 @@ class FriendsTest {
         assertNull(s.episode.imageUrl)
         assertEquals(0L, s.openedAt)
         assertEquals("Radiolab", s.episode.podcastTitle)
+        assertEquals(0L, s.finishedAt) // before 027 there's no finished_at at all
+        assertEquals(true, Friends.parse(o.put("finished_at", "2026-11-28T10:00:00+00:00"))!!.finishedAt > 0)
+    }
+
+    @Test fun ticksOnlyFinishedSendsToMeNotTickedYet() = kotlinx.coroutines.runBlocking {
+        fun share(i: String, to: String? = "me", finishedAt: Long = 0) = Share(
+            i, "serena", to, "Serena", EpisodeRef("ep$i", "f", "", "", "", null, "", null, 0, 0), 0, null, "", 0, 0, finishedAt,
+        )
+        val got = FinishedTick.toTick(
+            listOf(share("1"), share("2"), share("3", finishedAt = 5), share("4", to = "someone"), share("5", to = null)),
+            "me",
+        ) { ref -> ref.episodeId != "ep2" }
+        assertEquals(listOf("1"), got)
     }
 
     @Test fun personKeyMatchesTheServer() {

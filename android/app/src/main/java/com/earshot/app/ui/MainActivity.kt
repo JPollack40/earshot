@@ -343,6 +343,48 @@ fun EarshotRoot(vm: AppViewModel) {
         )
     }
 
+    // Row 39 (J2, lab): after an episode finished, one question about a skip that looked like an ad.
+    val adQuestion by vm.adQuestion.collectAsStateWithLifecycle()
+    val labCtx = androidx.compose.ui.platform.LocalContext.current
+    val adLabSwitch by com.earshot.app.data.labs.Labs.switch(labCtx, com.earshot.app.data.labs.Labs.AD_QUESTIONS).collectAsStateWithLifecycle()
+    val labsOwner by vm.labsOwner.collectAsStateWithLifecycle()
+    adQuestion?.takeIf { adLabSwitch && com.earshot.app.data.labs.Labs.visible(com.earshot.app.BuildConfig.DEBUG, labsOwner) }
+        ?.takeIf { vm.whatsNew == null && heldAfterSleep.none { it.id !in vm.heldAskLater } }
+        ?.let { q ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { vm.answerAdQuestion(q, false) },
+                title = { androidx.compose.material3.Text("Was that an ad?") },
+                text = {
+                    androidx.compose.material3.Text(
+                        "In \"${q.episodeTitle.ifBlank { "the episode you just finished" }}\"" +
+                            (if (q.podcastTitle.isNotBlank()) " (${q.podcastTitle})" else "") + ": " +
+                            com.earshot.app.data.labs.AdQuestions.question(q) +
+                            " Yes adds it to the found ads for this episode, so Skip ad and automatic skipping use it." +
+                            (q.hint?.let { " $it" } ?: ""),
+                        style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                    )
+                },
+                confirmButton = { androidx.compose.material3.TextButton(onClick = { vm.answerAdQuestion(q, true) }) { androidx.compose.material3.Text("Yes, an ad") } },
+                dismissButton = { androidx.compose.material3.TextButton(onClick = { vm.answerAdQuestion(q, false) }) { androidx.compose.material3.Text("No") } },
+            )
+        }
+
+    // Row 39 (J5, lab): a level memory suggestion, at most once a month. Nothing changes unless she says Yes.
+    vm.levelSuggestion?.takeIf { vm.whatsNew == null && adQuestion == null }?.let { (_, text) ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { vm.answerLevel(null) },
+            title = { androidx.compose.material3.Text("Level memory") },
+            text = { androidx.compose.material3.Text(text, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { vm.answerLevel(true) }) { androidx.compose.material3.Text("Yes") } },
+            dismissButton = {
+                androidx.compose.foundation.layout.Row {
+                    androidx.compose.material3.TextButton(onClick = { vm.answerLevel(null) }) { androidx.compose.material3.Text("Not now") }
+                    androidx.compose.material3.TextButton(onClick = { vm.answerLevel(false) }) { androidx.compose.material3.Text("No") }
+                }
+            },
+        )
+    }
+
     // Phase 13: this version's release notes, once after an update (or from Settings > About).
     vm.whatsNew?.let { notes ->
         val uri = androidx.compose.ui.platform.LocalUriHandler.current

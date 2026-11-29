@@ -726,6 +726,10 @@ interface JumpDao {
     @Query("SELECT * FROM jumps WHERE episodeId = :episodeId ORDER BY at DESC LIMIT 200")
     fun observeForEpisode(episodeId: String): Flow<List<Jump>>
 
+    /** Row 39 (J2): one episode's jumps, oldest first. */
+    @Query("SELECT * FROM jumps WHERE episodeId = :episodeId ORDER BY at ASC LIMIT 500")
+    suspend fun forEpisode(episodeId: String): List<Jump>
+
     @Query("DELETE FROM jumps WHERE at < :cutoff")
     suspend fun deleteOlderThan(cutoff: Long): Int
 

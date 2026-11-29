@@ -407,6 +407,10 @@ fun SettingsScreen(vm: AppViewModel) {
                 ShareSettings(vm, divider)
             }
 
+            if (show("Labs")) {
+                LabsSettings(vm, divider) // row 39: owner only
+            }
+
             if (show("About")) {
                 SectionHeader("About")
                 Text(
