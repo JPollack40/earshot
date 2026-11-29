@@ -237,6 +237,17 @@ interface EpisodeDao {
     )
     suspend fun search(pattern: String, limit: Int): List<EpisodeWithPodcast>
 
+    /**
+     * Row 32 (D3): episodes of followed podcasts, and queued ones, whose title or show notes contain
+     * [pattern] (LIKE, escaped with a backslash), newest first. The one search field then checks every word.
+     */
+    @Query(
+        "$EPISODE_JOIN WHERE (p.subscribed = 1 OR e.queuePosition IS NOT NULL) AND " +
+            "(e.title LIKE :pattern ESCAPE '\\' OR e.description LIKE :pattern ESCAPE '\\') " +
+            "ORDER BY e.pubDate DESC LIMIT :limit",
+    )
+    suspend fun searchText(pattern: String, limit: Int): List<EpisodeWithPodcast>
+
     // ---- Inbox ----
 
     @Query("$EPISODE_JOIN WHERE e.inInbox = 1 ORDER BY e.pubDate DESC")

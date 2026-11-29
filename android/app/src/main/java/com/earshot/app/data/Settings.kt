@@ -303,6 +303,19 @@ object Settings {
         prefs(context).edit { putString("text_size", value) }
     }
 
+    // ---- Row 32: the one search field's recent searches (this phone only, newest first) ----
+
+    fun recentSearches(context: Context): List<String> = runCatching {
+        val a = org.json.JSONArray(prefs(context).getString("recent_searches", "[]") ?: "[]")
+        (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotBlank() } }.take(GlobalSearch.RECENT_MAX)
+    }.getOrDefault(emptyList())
+
+    fun setRecentSearches(context: Context, list: List<String>) {
+        prefs(context).edit {
+            if (list.isEmpty()) remove("recent_searches") else putString("recent_searches", org.json.JSONArray(list).toString())
+        }
+    }
+
     // ---- Downloads ----
 
     /** Choices offered for [expireDays]; 0 means never. */

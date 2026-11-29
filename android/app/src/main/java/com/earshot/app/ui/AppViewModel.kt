@@ -79,6 +79,8 @@ sealed interface Screen {
     data object BrowseSettings : Screen
     /** A week, month or year in review, for the calendar period starting at [from]. */
     data class StatsReview(val kind: com.earshot.app.data.stats.ReviewKind, val from: Long) : Screen
+    /** Row 32 (D3): the one search field. */
+    data object GlobalSearch : Screen
 }
 
 /** Library tabs. Phase 7: Playlists added; the app opens on Podcasts. Phase 13: Browse replaced Latest. */
@@ -143,6 +145,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun back(): Boolean {
         if (backStack.size <= 1) return false
         val left = backStack.removeAt(backStack.lastIndex)
+        sheetEpisodeId = null
         // Leaving a previewed podcast without subscribing: keep only what was queued or is playing.
         if (left is Screen.PodcastDetail && left !in backStack) {
             viewModelScope.launch { repo.closePreview(left.podcastId, keepId = nowPlaying.value.episodeId) }
@@ -152,6 +155,52 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Phase 13: Browse Podcasts. */
     val browse = BrowseModel(app, viewModelScope) { say(it) }
+
+    // ---- Row 32 (D3/D4): one search field ----
+    val globalSearch = GlobalSearchModel(app, viewModelScope)
+
+    /** The episode whose detail sheet shows over any screen (search results open it). */
+    var sheetEpisodeId by mutableStateOf<String?>(null)
+
+    /** A Settings group to show on its own when Settings next opens (a setting found by search). */
+    var settingsFocus: String? = null
+
+    fun openSetting(entry: SettingEntry) {
+        when (val t = entry.target) {
+            is SettingTarget.Group -> {
+                settingsFocus = t.name
+                navigate(Screen.Settings)
+            }
+            is SettingTarget.Page -> navigate(t.screen)
+            is SettingTarget.LibraryTab -> showTab(t.tab)
+        }
+    }
+
+    /**
+     * D4: an episode of a show she doesn't follow. Opens the show's page as a preview (nothing is
+     * subscribed) with that episode's sheet on top, so she can play or queue it from there.
+     */
+    fun openDirectoryEpisode(ep: com.earshot.app.data.search.DirectoryEpisode) {
+        if (openingUrl != null) return
+        viewModelScope.launch {
+            openingUrl = ep.feedUrl
+            try {
+                val podcast = repo.preview(ep.feedUrl)
+                navigate(Screen.PodcastDetail(podcast.id))
+                val found = repo.episodes.getWithPodcast(com.earshot.app.data.Repository.episodeId(podcast.feedUrl, ep.guid))
+                    ?: repo.episodes.getForPodcast(podcast.id, 5000).firstOrNull {
+                        it.episode.audioUrl == ep.audioUrl || it.episode.title.equals(ep.title, ignoreCase = true)
+                    }
+                if (found != null) sheetEpisodeId = found.episode.id else say("Couldn't find that episode in the show's feed any more")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say("Couldn't open that podcast: ${e.message}")
+            } finally {
+                openingUrl = null
+            }
+        }
+    }
 
     // ---- Data ----
     val library = repo.observeLibrary().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())

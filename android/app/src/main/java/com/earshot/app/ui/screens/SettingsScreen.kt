@@ -55,7 +55,11 @@ fun SettingsScreen(vm: AppViewModel) {
     // Phase 22: Settings search (shows only the groups that match).
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
-    val shown = remember(query) { com.earshot.app.ui.SettingsSearch.groups(query) }
+    // Row 32: a setting found by the one search field opens Settings showing only its group.
+    var focusGroup by remember { mutableStateOf(vm.settingsFocus.also { vm.settingsFocus = null }) }
+    val shown = remember(query, focusGroup) {
+        focusGroup?.takeIf { query.isBlank() }?.let { setOf(it) } ?: com.earshot.app.ui.SettingsSearch.groups(query)
+    }
     val show = { group: String -> group in shown }
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -96,6 +100,20 @@ fun SettingsScreen(vm: AppViewModel) {
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
             val divider = @Composable { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp) }
+            focusGroup?.takeIf { query.isBlank() }?.let { group ->
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Showing $group only",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    androidx.compose.material3.TextButton(onClick = { focusGroup = null }) { Text("Show all settings") }
+                }
+            }
             if (shown.isEmpty()) {
                 Text(
                     "No settings match \"$query\".",
