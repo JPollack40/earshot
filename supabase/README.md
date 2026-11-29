@@ -56,6 +56,13 @@ Edge Functions > the function > Code, paste the file, Deploy updates. Secrets li
   `person_checks` (service role only).
 - Tests: `tests/friends_alerts.test.mjs`.
 
+### Row 39: the Listened tick
+
+- `027_listened_tick.sql` (after 023): `friend_profiles.tell_finished` (the recipient's opt-in, off by default;
+  turning it off clears the ticks they gave) and `sends.finished_at`, set only by the recipient through
+  `share_finished(ids)`, and only when they opted in. The sender sees a tick; no push.
+- Tests: `tests/listened_tick.test.mjs`.
+
 ## Tests
 
 `tests/` checks the sync rules in an in-memory Postgres (PGlite), no Supabase project needed:
