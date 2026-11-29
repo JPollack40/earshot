@@ -68,6 +68,7 @@ import com.earshot.app.ui.theme.rememberArtColor
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import sh.calvin.reorderable.ReorderableItem
 
 @Composable
 fun LibraryScreen(vm: AppViewModel) {
@@ -361,7 +362,7 @@ private fun PinnedOrderDialog(pinned: List<PodcastWithCount>, onDismiss: () -> U
         text = {
             LazyColumn(state = listState, modifier = Modifier.heightIn(max = 420.dp)) {
                 items(order, key = { it.id }) { p ->
-                    sh.calvin.reorderable.ReorderableItem(reorder, key = p.id) {
+                    ReorderableItem(reorder, key = p.id) {
                         val i = order.indexOf(p)
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
                             Icon(
