@@ -361,6 +361,8 @@ fun PlayerSheet(vm: AppViewModel, onDismiss: () -> Unit) {
                     label = { Text(if (episodeBookmarks.isEmpty()) "Bookmark" else "Bookmark (${episodeBookmarks.size})") },
                     leadingIcon = { Icon(Icons.Outlined.BookmarkAdd, null, Modifier.size(18.dp)) },
                 )
+                // Row 34 (B1): this episode's recent positions.
+                now.episodeId?.let { id -> HistoryChip(vm, id) }
                 now.episodeId?.let { id ->
                     AssistChip(
                         onClick = {
@@ -427,7 +429,7 @@ fun PlayerSheet(vm: AppViewModel, onDismiss: () -> Unit) {
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clickable { vm.player.seekTo(ch.startMs) }
+                            .clickable { vm.player.seekTo(ch.startMs, com.earshot.app.data.history.JumpCause.CHAPTER) }
                             .background(if (active) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
                             .padding(vertical = 2.dp, horizontal = 0.dp),
                         verticalAlignment = Alignment.CenterVertically,

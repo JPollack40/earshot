@@ -13,6 +13,7 @@ import { PlayerBar } from "./screens/PlayerBar";
 import { SignIn } from "./screens/SignIn";
 import { resolvePlayback } from "./util";
 import { BookmarksPage, TranscriptPage, TranscriptSearchPage } from "./screens/Notes";
+import { RecentlyPlayedPage } from "./screens/History";
 import { navHolder } from "./screens/common";
 import { PlaylistPage } from "./screens/Playlists";
 import { startListenLog } from "./listens";
@@ -41,6 +42,7 @@ export type Route =
   | { name: "search" }
   | { name: "playlist"; id: string }
   | { name: "stats" }
+  | { name: "history" }
   | { name: "statsReview"; kind: ReviewKind; from: number }
   | { name: "browse" }
   | { name: "browseList"; title: string; category?: string; items?: BrowseCard[] }
@@ -175,6 +177,7 @@ export function App() {
       {route.name === "add" && <AddPage nav={nav} />}
       {route.name === "transcript" && <TranscriptPage key={`${route.episodeId}-${route.focusMs ?? ""}`} episodeId={route.episodeId} focusMs={route.focusMs} nav={nav} />}
       {route.name === "bookmarks" && <BookmarksPage nav={nav} />}
+      {route.name === "history" && <RecentlyPlayedPage nav={nav} />}
       {route.name === "search" && <TranscriptSearchPage nav={nav} />}
       {route.name === "playlist" && <PlaylistPage key={route.id} id={route.id} nav={nav} />}
       <Suspense fallback={null}>

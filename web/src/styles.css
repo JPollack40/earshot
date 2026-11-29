@@ -228,3 +228,16 @@ mark { background: none; color: var(--accent); font-weight: 700; }
 .t-orig { font-size: 11px; margin-top: 2px; }
 .fix-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
 .sheet .bm-note input { width: 100%; }
+
+/* Row 34: Recently played and the player's History sheet. */
+.history-head { width: 100%; text-align: left; background: var(--surface); }
+.history-head .title { font-weight: 600; }
+.history-caret { font-size: 18px; color: var(--muted); transition: transform 0.15s; }
+.history-caret.open { transform: rotate(90deg); }
+.history-row { padding-left: 26px; flex-wrap: wrap; row-gap: 0; }
+.history-row .row-main { flex-basis: 60%; }
+.history-pod { flex-shrink: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-sheet .meta { padding: 4px 14px; }
+.history-point { width: 100%; text-align: left; gap: 12px; }
+.history-point .time { min-width: 64px; font-variant-numeric: tabular-nums; color: var(--accent, inherit); font-weight: 600; }
+.history-point .row-main { display: flex; flex-direction: column; }

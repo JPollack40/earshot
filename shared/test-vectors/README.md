@@ -15,3 +15,5 @@ When a rule changes, change it in both places and add a case here.
 | `markRange.json` | `MarkRange.pick` | `markRange.ts pickRange` |
 | `playlists.json` | `SmartPlaylists.select` | `playlists.ts select` |
 | `spelling.json` | `transcript/Spelling` (row 33) | `spelling.ts` |
+| `recentlyPlayed.json` | `RecentlyPlayed.group` / `howFar` / `openByDefault` (in `data/history/WhereWasITest.kt`) | `history.ts groupByDay` / `howFar` / `openByDefault` |
+| `trail.json` | `EpisodeTrail.points` (in `data/history/WhereWasITest.kt`) | `history.ts trail` |

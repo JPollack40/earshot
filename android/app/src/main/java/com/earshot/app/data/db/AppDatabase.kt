@@ -8,7 +8,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(entities = [Podcast::class, Episode::class, Transcript::class, Bookmark::class, Playlist::class, Listen::class,
-    EpisodeAi::class, PodcastTerms::class],
+    EpisodeAi::class, PodcastTerms::class, Jump::class],
     // Row 25 (A3): the layout of each version is exported to android/app/schemas/ (see app/build.gradle.kts).
     version = AppDatabase.VERSION, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
@@ -20,10 +20,11 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun listens(): ListenDao
     abstract fun episodeAi(): EpisodeAiDao
     abstract fun podcastTerms(): PodcastTermsDao
+    abstract fun jumps(): JumpDao
 
     companion object {
         /** The database version. Backups use it too, so a new version can't be forgotten there (phase 15). */
-        const val VERSION = 14
+        const val VERSION = 15
 
         /** v2: episodes.downloadedAt, used to expire old downloads. Existing downloads are backfilled by the cleanup. */
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -211,11 +212,27 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v15 (row 34, B2): the jump record, a new table `jumps` on the phone only. Nothing existing
+         * changes.
+         */
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `jumps` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`episodeId` TEXT NOT NULL, `at` INTEGER NOT NULL, `fromMs` INTEGER NOT NULL, " +
+                        "`toMs` INTEGER NOT NULL, `cause` TEXT NOT NULL, `device` TEXT NOT NULL)",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_jumps_episodeId` ON `jumps` (`episodeId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_jumps_at` ON `jumps` (`at`)")
+            }
+        }
+
         /** Every migration, oldest first (a test checks they join up to [VERSION]). */
         val ALL_MIGRATIONS: Array<Migration> get() = arrayOf(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
             MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
-            MIGRATION_13_14,
+            MIGRATION_13_14, MIGRATION_14_15,
         )
 
         /** Episodes published within this window are uploaded even without listening state. */

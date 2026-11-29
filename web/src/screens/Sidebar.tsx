@@ -80,6 +80,10 @@ export function Sidebar({ tab, nav, activeFeed, page }: { tab: Tab | null; nav: 
           <span>Bookmarks</span>
           <span className="count">{bookmarkCount || ""}</span>
         </button>
+        <button className={`nav-item ${page === "history" ? "on" : ""}`} aria-current={page === "history" ? "page" : undefined} onClick={() => nav.open({ name: "history" })}>
+          <Icon name="history" />
+          <span>Recently played</span>
+        </button>
         <button className={`nav-item ${page === "stats" || page === "statsReview" ? "on" : ""}`} aria-current={page === "stats" ? "page" : undefined} onClick={() => nav.open({ name: "stats" })}>
           <Icon name="stats" />
           <span>Stats</span>

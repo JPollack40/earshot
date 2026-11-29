@@ -1,0 +1,105 @@
+{
+ "note": "Row 34 (B1). One episode's listening stretches and jumps; out is [kind, positionMs], newest first. Jumps of under a minute and Earshot's own jumps (ad, chapter_skip, resume, say_again) are not places.",
+ "listens": [
+  {
+   "started": 1795809600000,
+   "ended": 1795810200000,
+   "from": 0,
+   "to": 600000,
+   "device": "phone"
+  },
+  {
+   "started": 1795813200000,
+   "ended": 1795814100000,
+   "from": 600000,
+   "to": 1500000,
+   "device": "car"
+  }
+ ],
+ "jumps": [
+  {
+   "at": 1795813500000,
+   "from": 900000,
+   "to": 1200000,
+   "cause": "seek"
+  },
+  {
+   "at": 1795813600000,
+   "from": 1300000,
+   "to": 1285000,
+   "cause": "skip"
+  },
+  {
+   "at": 1795813700000,
+   "from": 1320000,
+   "to": 1410000,
+   "cause": "ad"
+  }
+ ],
+ "cases": [
+  {
+   "name": "paused near the last stop",
+   "current": 1510000,
+   "limit": 10,
+   "out": [
+    [
+     "LEFT",
+     900000
+    ],
+    [
+     "STARTED",
+     600000
+    ]
+   ]
+  },
+  {
+   "name": "nothing playing, two at most",
+   "current": null,
+   "limit": 2,
+   "out": [
+    [
+     "STOPPED",
+     1500000
+    ],
+    [
+     "LEFT",
+     900000
+    ]
+   ]
+  },
+  {
+   "name": "nothing playing",
+   "current": null,
+   "limit": 10,
+   "out": [
+    [
+     "STOPPED",
+     1500000
+    ],
+    [
+     "LEFT",
+     900000
+    ],
+    [
+     "STARTED",
+     600000
+    ]
+   ]
+  },
+  {
+   "name": "playing at 15:00",
+   "current": 905000,
+   "limit": 10,
+   "out": [
+    [
+     "STOPPED",
+     1500000
+    ],
+    [
+     "STARTED",
+     600000
+    ]
+   ]
+  }
+ ]
+}

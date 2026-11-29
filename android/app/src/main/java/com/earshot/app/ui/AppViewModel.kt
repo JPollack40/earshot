@@ -71,6 +71,8 @@ sealed interface Screen {
     data object CarSetup : Screen
     /** Listening stats (Stats phase). */
     data object Stats : Screen
+    /** Row 34 (D2): Recently played. */
+    data object RecentlyPlayed : Screen
     /** Phase 13: a Browse row's "See all", or one category's shows (see [BrowseModel.list]). */
     data object BrowseList : Screen
     /** Phase 13: every category. */
@@ -302,7 +304,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // Back-to-back ads are skipped together; an ad that runs to the end goes to the end.
         var to = AdSkip.skipTarget(ai.value.ads.orEmpty(), np.positionMs) ?: ad.endMs
         if (np.durationMs > 0) to = minOf(to, np.durationMs)
-        player.skipBy(to - np.positionMs)
+        player.skipBy(to - np.positionMs, com.earshot.app.data.history.JumpCause.AD)
     }
 
     /** Makes chapters, a summary or the ad list for an episode from its transcript (Gemini, on the server). */
@@ -1312,14 +1314,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         handoffOffer = null
     }
 
-    fun playAt(episodeId: String, positionMs: Long) {
+    /** Row 34 (D2): a tap in Recently played resumes the episode from its saved place. */
+    fun playFromHistory(episodeId: String) {
         viewModelScope.launch {
             val item = repo.episodes.getWithPodcast(episodeId)
             if (item == null) {
                 say("That episode isn't in your library any more")
                 return@launch
             }
-            player.playAt(item, positionMs)
+            player.play(item)
+        }
+    }
+
+    /** [cause]: why, for the jump record (row 34, B2) when the episode is already playing. */
+    fun playAt(episodeId: String, positionMs: Long, cause: String = com.earshot.app.data.history.JumpCause.SEEK) {
+        viewModelScope.launch {
+            val item = repo.episodes.getWithPodcast(episodeId)
+            if (item == null) {
+                say("That episode isn't in your library any more")
+                return@launch
+            }
+            player.playAt(item, positionMs, cause)
         }
     }
 

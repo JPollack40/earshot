@@ -266,7 +266,7 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
                                     else -> MaterialTheme.colorScheme.surface
                                 },
                             )
-                            .then(if (t.timed) Modifier.clickable { follow = true; vm.playAt(episodeId, seg.startMs) } else Modifier)
+                            .then(if (t.timed) Modifier.clickable { follow = true; vm.playAt(episodeId, seg.startMs, com.earshot.app.data.history.JumpCause.TRANSCRIPT) } else Modifier)
                             .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
@@ -295,7 +295,7 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
                                 text = seg.text,
                                 fixes = fixes,
                                 color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.87f),
-                                onTap = if (t.timed) ({ follow = true; vm.playAt(episodeId, seg.startMs) }) else null,
+                                onTap = if (t.timed) ({ follow = true; vm.playAt(episodeId, seg.startMs, com.earshot.app.data.history.JumpCause.TRANSCRIPT) }) else null,
                                 onLongPressWord = if (podcastId != null) ({ w -> correcting = w }) else null,
                                 onLongPressFixed = { original, shown -> fixedWord = original to shown },
                             )
