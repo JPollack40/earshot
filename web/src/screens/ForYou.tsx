@@ -59,6 +59,7 @@ function ShareItem({ sh, incoming, onError }: { sh: social.ShareRow; incoming: b
       <div className="grow">
         <div className={incoming && !sh.opened_at ? "strong" : ""}>{sh.episode_title}</div>
         <div className="muted small">
+          {!incoming && sh.finished_at && <span title="They finished it">✓ Listened · </span>}
           {who} · {sh.podcast_title} · {moment(sh)}
         </div>
         {sh.note && <div className="small">“{sh.note}”</div>}
@@ -225,6 +226,15 @@ function ProfileForm({ onError }: { onError: (m: string) => void }) {
           Save
         </button>
       </div>
+      {/* Row 39 (I7) */}
+      <label className="small">
+        <input
+          type="checkbox"
+          checked={soc.profile?.tell_finished === true}
+          onChange={(ev) => void social.saveTellFinished(ev.target.checked).catch((e) => onError(errText(e)))}
+        />{" "}
+        Let senders see when I finish: a quiet tick in their Sent list once you finish an episode they sent. No message, no time. Off takes the ticks back.
+      </label>
     </>
   );
 }

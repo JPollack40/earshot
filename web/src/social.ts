@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { callFunction, supabase } from "./supabase";
 import type { ParsedFeed } from "./feed";
 import type { EpisodeRow } from "./types";
+import { getState } from "./store";
 
 // Row 33b: Send to a friend, shareable moments (023_friends_sends.sql), topic alerts and Follow a person
 // (024_alerts_people.sql). All online; the server keeps everything behind sign-in and row-level security.
@@ -10,6 +11,8 @@ import type { EpisodeRow } from "./types";
 export interface FriendProfile {
   display_name: string;
   sends_on: boolean;
+  /** Row 39 (I7): senders see a tick once you finish what they sent (027; missing before it runs). */
+  tell_finished?: boolean;
 }
 export interface Friend {
   user_id: string;
@@ -35,6 +38,8 @@ export interface ShareRow {
   note: string;
   created_at: string;
   opened_at: string | null;
+  /** Row 39 (I7): the recipient finished it and opted in to say so (027). */
+  finished_at?: string | null;
 }
 export interface TopicAlert {
   id: string;
@@ -140,7 +145,7 @@ export async function loadSocial(force = false) {
   try {
     const uid = await me();
     const [profile, received, sent, alerts, hits, people, personEpisodes] = await Promise.all([
-      supabase.from("friend_profiles").select("display_name, sends_on").limit(1).then(check<FriendProfile[]>),
+      supabase.from("friend_profiles").select("*").limit(1).then(check<FriendProfile[]>),
       supabase.from("sends").select("*").eq("recipient_id", uid).eq("recipient_hidden", false).order("created_at", { ascending: false }).limit(100).then(check<ShareRow[]>),
       supabase.from("sends").select("*").eq("sender_id", uid).eq("sender_hidden", false).order("created_at", { ascending: false }).limit(100).then(check<ShareRow[]>),
       supabase.from("topic_alerts").select("id, query, push").order("created_at").then(check<TopicAlert[]>),
@@ -150,6 +155,14 @@ export async function loadSocial(force = false) {
     ]);
     const friends = await supabase.rpc("friend_list").then((r) => (r.error ? [] : (r.data as Friend[])));
     set({ profile: profile[0] ?? { display_name: "", sends_on: false }, friends, received, sent, alerts, hits, people, personEpisodes, loaded: true, error: null });
+    // Row 39 (I7): tick the sends to me I've finished (only when I opted in; quiet on any error).
+    if (profile[0]?.tell_finished) {
+      const ids = sendsToTick(received, uid, getState().episodes.values());
+      if (ids.length) {
+        const r = await supabase.rpc("share_finished", { p_ids: ids });
+        if (!r.error && Number(r.data) > 0) set({ received: received.map((x) => (ids.includes(x.id) ? { ...x, finished_at: new Date().toISOString() } : x)) });
+      }
+    }
   } catch (e) {
     set({ loaded: true, error: e instanceof Error ? e.message : String(e) });
   }
@@ -162,6 +175,31 @@ async function sure<T>(p: PromiseLike<{ data: T | null; error: { message: string
 export async function saveProfile(name: string, on: boolean) {
   await sure(supabase.from("friend_profiles").upsert({ display_name: name.trim().slice(0, 40), sends_on: on, updated_at: new Date().toISOString() }, { onConflict: "user_id" }));
   await loadSocial(true);
+}
+
+/** Row 39 (I7): let senders see a tick when I finish what they sent. Off takes back the ticks already given. */
+export async function saveTellFinished(on: boolean) {
+  const r = await supabase.from("friend_profiles").upsert({ tell_finished: on, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
+  if (r.error) throw new Error(/does not exist|could not find|schema cache/i.test(r.error.message) ? "Not set up on the server yet: run 027_listened_tick.sql" : r.error.message);
+  await loadSocial(true);
+}
+
+/**
+ * Row 39 (I7): the sends to [me] not ticked yet whose episode is played in [episodes] (this library), matched on
+ * the episode id, else the show's feed plus the guid or the audio address. Pure.
+ */
+export function sendsToTick(received: ShareRow[], me: string, episodes: Iterable<EpisodeRow>): string[] {
+  const list = [...episodes];
+  const byId = new Map(list.map((e) => [e.id, e]));
+  return received
+    .filter((r) => r.recipient_id === me && !r.finished_at)
+    .filter((r) => {
+      const e =
+        byId.get(r.episode_id) ??
+        list.find((x) => x.feed_url === r.feed_url && ((r.guid !== "" && x.guid === r.guid) || (r.audio_url !== "" && x.audio_url === r.audio_url)));
+      return e?.played === true;
+    })
+    .map((r) => r.id);
 }
 
 /** Sends [e] from [startMs] (to [endMs]) to [to], or makes a link when [to] is null. Returns the new row. */
