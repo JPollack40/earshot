@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.earshot.app.data.Settings
 import com.earshot.app.data.StorageCap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.earshot.app.playback.SmartSpeedStrength
 import com.earshot.app.playback.skipLengthName
 import com.earshot.app.ui.AppViewModel
 import com.earshot.app.ui.formatSaved
@@ -178,6 +179,12 @@ fun SettingsScreen(vm: AppViewModel) {
                 ) {
                     Switch(checked = d.smartSpeed, onCheckedChange = { b -> vm.updatePlaybackDefaults { it.copy(smartSpeed = b) } })
                 }
+                divider()
+                // Row 28 (B11)
+                ChoiceRow(
+                    "Smart Speed strength", d.smartSpeedStrength.blurb + ". At 1.5x and faster, more of each pause is kept.",
+                    d.smartSpeedStrength, SmartSpeedStrength.entries, { it.label },
+                ) { v -> vm.updatePlaybackDefaults { it.copy(smartSpeedStrength = v) } }
                 divider()
                 SettingRow(
                     title = "Voice Boost",

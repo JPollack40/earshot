@@ -106,10 +106,12 @@ object OutputProfiles {
         }
         val n = change(effectiveNow(context))
         saveProfiles(context, profileFlow(context).value + (_current.value to AudioProfile(n.speed, n.smartSpeed, n.voiceBoost)))
-        // Skip lengths aren't per output: those still go to the defaults.
+        // Skip lengths and Smart Speed's strength (row 28) aren't per output: those still go to the defaults.
         val d = Settings.playbackDefaults(context).value
-        if (n.skipBackMs != d.skipBackMs || n.skipForwardMs != d.skipForwardMs) {
-            Settings.updatePlaybackDefaults(context) { it.copy(skipBackMs = n.skipBackMs, skipForwardMs = n.skipForwardMs) }
+        if (n.skipBackMs != d.skipBackMs || n.skipForwardMs != d.skipForwardMs || n.smartSpeedStrength != d.smartSpeedStrength) {
+            Settings.updatePlaybackDefaults(context) {
+                it.copy(skipBackMs = n.skipBackMs, skipForwardMs = n.skipForwardMs, smartSpeedStrength = n.smartSpeedStrength)
+            }
         }
     }
 
