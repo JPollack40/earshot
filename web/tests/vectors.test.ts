@@ -5,6 +5,7 @@ import { describe, expect, test } from "vitest";
 import type { EpisodeRow, PodcastRow } from "../src/types";
 import { feedKey } from "../src/util";
 import { pickRange } from "../src/markRange";
+import { countsAsFinished, effectiveThreshold } from "../src/finish";
 import { filtersOf, normalize, select, words, type PlaylistRow } from "../src/playlists";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -53,5 +54,10 @@ describe("shared test vectors", () => {
       const f = filtersOf({ filters: c.filters } as PlaylistRow);
       expect(select(f, all, podcasts, v.now).map((e) => e.id), c.name).toEqual(c.ids);
     }
+  });
+  test("finishThreshold", () => {
+    const v = vectors("finishThreshold.json");
+    for (const c of v.cases) expect(countsAsFinished(c.positionMs, c.durationMs, c.thresholdMs), c.name).toBe(c.finished);
+    for (const c of v.effective) expect(effectiveThreshold(c.app, c.show)).toBe(c.out);
   });
 });

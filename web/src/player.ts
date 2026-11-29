@@ -74,6 +74,8 @@ export const hooks = {
   onDuration: (_id: string, _ms: number) => {},
   /** [stop]: the sleep timer was set to the end of this episode, so don't start the next one. */
   onEnded: (_e: EpisodeRow, _stop: boolean) => {},
+  /** Row 35 (B4): another episode replaces [e], left at [positionMs] of [durationMs]. */
+  onLeave: (_e: EpisodeRow, _positionMs: number, _durationMs: number) => {},
   /** Phase 20 (C5): a play or pause asked for here (handoff). */
   onPlayStart: () => {},
   onPause: () => {},
@@ -309,6 +311,7 @@ export function load(e: EpisodeRow, autoplay: boolean) {
     return;
   }
   if (state.episode && !audio.paused) hooks.onPosition(state.episode.id, audio.currentTime * 1000, true);
+  if (state.episode) hooks.onLeave(state.episode, audio.currentTime * 1000, state.durationMs || state.episode.duration_ms);
   // Always try the cross-origin element first; its error handler moves to the plain one.
   audio.pause();
   if (audio === plain) {
