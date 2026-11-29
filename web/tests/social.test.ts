@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 // Row 33b: only the pure parts of social.ts and speakers.ts.
 vi.mock("../src/supabase", () => ({ supabase: {}, callFunction: async () => ({}) }));
 
-import { episodeRowOf, newCount, personKey, shareIdIn, type SocialState } from "../src/social";
+import { episodeRowOf, newCount, personKey, sendsToTick, shareIdIn, type ShareRow, type SocialState } from "../src/social";
 import { applyRow } from "../src/speakers";
 
 describe("Earshot links", () => {
@@ -42,5 +42,32 @@ describe("speaker names", () => {
     expect(applyRow(undefined, local)).toBe(true);
     expect(applyRow(local, { ...local, changed_at: 100 })).toBe(false);
     expect(applyRow(local, { ...local, changed_at: 300 })).toBe(true);
+  });
+});
+
+describe("Listened tick (row 39, I7)", () => {
+  const me = "me";
+  const send = (id: string, over: Partial<ShareRow> = {}): ShareRow => ({
+    id, sender_id: "serena", recipient_id: me, sender_name: "Serena", episode_id: `ep-${id}`, feed_url: "https://example.com/hardfork",
+    guid: `g-${id}`, episode_title: "Episode", podcast_title: "Hard Fork", image_url: null, audio_url: `https://example.com/${id}.mp3`,
+    mime_type: null, duration_ms: 0, pub_date: 0, start_ms: 0, end_ms: null, note: "", created_at: "", opened_at: null, finished_at: null, ...over,
+  });
+  const ep = (id: string, played: boolean, over = {}) => ({ ...episodeRowOf({ episode_id: id, feed_url: "https://example.com/hardfork", guid: "", audio_url: "", mime_type: null, duration_ms: 0, pub_date: 0, image_url: null }, "x"), played, ...over });
+
+  it("ticks played episodes sent to me, matched by id, guid or audio address", () => {
+    const received = [send("1"), send("2"), send("3"), send("4"), send("5", { finished_at: "2026-11-28T10:00:00Z" }), send("6", { recipient_id: "someone" })];
+    const episodes = [
+      ep("ep-1", true),
+      ep("other-2", true, { guid: "g-2" }),
+      ep("other-3", true, { audio_url: "https://example.com/3.mp3" }),
+      ep("ep-4", false),
+      ep("ep-5", true),
+      ep("ep-6", true),
+    ];
+    expect(sendsToTick(received, me, episodes)).toEqual(["1", "2", "3"]);
+  });
+
+  it("needs the same show for a guid match", () => {
+    expect(sendsToTick([send("1")], me, [ep("x", true, { guid: "g-1", feed_url: "https://other.example/feed" })])).toEqual([]);
   });
 });

@@ -162,6 +162,107 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Row 33b: Send to a friend, links, topic alerts and Follow a person. */
     val forYou = ForYouModel(app, viewModelScope) { say(it) }
 
+    // ---- Row 39: Settings > Labs (Serena only, both off by default) ----
+
+    /** Labs shows on debug builds and for an owner account (checked on the server once the app opens). */
+    val labsOwner: StateFlow<Boolean> = com.earshot.app.data.labs.Labs.owner(app)
+
+    /** J2: "You skipped 12:10 to 14:05. Was that an ad?", waiting since an episode finished. */
+    val adQuestion: StateFlow<com.earshot.app.data.labs.AdQuestion?> = com.earshot.app.data.labs.AdQuestions.waiting(app)
+
+    /** J2: every ad she marked (Settings > Labs shows the count and the per-show hints). */
+    val markedAds: StateFlow<List<com.earshot.app.data.labs.MarkedAd>> = com.earshot.app.data.labs.AdQuestions.markedAds(app)
+
+    fun answerAdQuestion(q: com.earshot.app.data.labs.AdQuestion, wasAd: Boolean) {
+        com.earshot.app.data.labs.AdQuestions.answer(app, q, wasAd)
+        if (wasAd) say("Marked as an ad: it's skipped like a found ad from now on")
+    }
+
+    fun forgetMarkedAds() {
+        com.earshot.app.data.labs.AdQuestions.forgetMarked(app)
+        say("Forgot the ads you marked")
+    }
+
+    /** J5: the level memory suggestion on screen, with its text. */
+    var levelSuggestion by mutableStateOf<Pair<com.earshot.app.data.labs.LevelSuggestion, String>?>(null)
+        private set
+
+    /** J5: looks for a suggestion (at most one a month). Called when the app opens. */
+    fun checkLevelMemory() {
+        val lm = com.earshot.app.data.labs.LevelMemory
+        if (levelSuggestion != null || !com.earshot.app.data.labs.Labs.on(app, com.earshot.app.data.labs.Labs.LEVEL_MEMORY)) return
+        viewModelScope.launch {
+            try {
+                val podcasts = repo.podcasts.getAll()
+                val own = podcasts.filter { it.speed != null || it.smartSpeed != null || it.voiceBoost != null }.map { it.id }.toSet()
+                val ownBoost = podcasts.filter { it.voiceBoost == true }.map { it.id }.toSet()
+                val car = com.earshot.app.playback.OutputProfiles.apply(
+                    Settings.playbackDefaults(app).value,
+                    com.earshot.app.playback.OutputProfiles.enabled(app).value,
+                    com.earshot.app.playback.OutputProfiles.profiles(app).value,
+                    com.earshot.app.playback.Output.CAR,
+                )
+                val s = lm.suggest(
+                    lm.samples(app), System.currentTimeMillis(), lm.lastSuggestedAt(app), lm.declined(app),
+                    com.earshot.app.playback.AudioProfile(car.speed, car.smartSpeed, car.voiceBoost), own, ownBoost,
+                ) ?: return@launch
+                val title = when (s) {
+                    is com.earshot.app.data.labs.LevelSuggestion.ShowSettings -> podcasts.firstOrNull { it.id == s.podcastId }?.title
+                    is com.earshot.app.data.labs.LevelSuggestion.ShowLouder -> podcasts.firstOrNull { it.id == s.podcastId }?.title
+                    else -> ""
+                } ?: return@launch // the show is gone
+                lm.shown(app)
+                levelSuggestion = s to lm.text(s, title, com.earshot.app.playback.OutputProfiles.enabled(app).value)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("Earshot", "Level memory: couldn't check", e)
+            }
+        }
+    }
+
+    /** J5: Yes applies the suggestion (and only then); No means never this one again; Not now just closes it. */
+    fun answerLevel(yes: Boolean?) {
+        val (s, _) = levelSuggestion ?: return
+        levelSuggestion = null
+        val lm = com.earshot.app.data.labs.LevelMemory
+        when (yes) {
+            null -> Unit
+            false -> lm.decline(app, s)
+            true -> when (s) {
+                is com.earshot.app.data.labs.LevelSuggestion.CarProfile -> {
+                    val op = com.earshot.app.playback.OutputProfiles
+                    op.setProfile(app, com.earshot.app.playback.Output.CAR, s.profile)
+                    if (!op.enabled(app).value) op.setEnabled(app, true)
+                    say("Car profile set: ${lm.describe(s.profile)}")
+                }
+                is com.earshot.app.data.labs.LevelSuggestion.ShowSettings -> {
+                    updatePodcastPlayback(s.podcastId) { it.copy(speed = s.profile.speed, smartSpeed = s.profile.smartSpeed, voiceBoost = s.profile.voiceBoost) }
+                    say("Saved as that show's own setting")
+                }
+                is com.earshot.app.data.labs.LevelSuggestion.ShowLouder -> {
+                    updatePodcastPlayback(s.podcastId) { it.copy(voiceBoost = true) }
+                    say("Voice Boost on for that show")
+                }
+            }
+        }
+    }
+
+    /** Debug builds: three weeks of made-up level history, so the J5 suggestion can be tried now. */
+    fun fakeLevelHistory() {
+        viewModelScope.launch {
+            val shows = repo.podcasts.getAll().filter { it.subscribed }
+            if (shows.size < 2) {
+                say("Follow at least two shows first")
+                return@launch
+            }
+            com.earshot.app.data.labs.LevelMemory.fakeHistory(app, shows[0].id, shows[1].id)
+            levelSuggestion = null
+            say("Added 3 weeks of made-up history (${shows[0].title} louder, at 1.5×)")
+            checkLevelMemory()
+        }
+    }
+
     /** Row 33b: an Earshot link (?share=<id>) opened in the app: show it on Friends and alerts. */
     fun openShareLink(id: String) {
         navigate(Screen.ForYou)
@@ -707,6 +808,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         player.connect()
+        // Row 39: who may see Settings > Labs, then a level memory suggestion if one is due (lab, monthly at most).
+        viewModelScope.launch {
+            com.earshot.app.data.labs.Labs.refreshOwner(app)
+            checkLevelMemory()
+        }
         // Row 26 (A4): a playback error the service couldn't get past, with Retry when it may help.
         viewModelScope.launch {
             player.issues.collect { issue ->

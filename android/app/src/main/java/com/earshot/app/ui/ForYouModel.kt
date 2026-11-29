@@ -67,8 +67,10 @@ class ForYouModel(private val app: EarshotApp, private val scope: CoroutineScope
             loading = true
             loadError = null
             try {
-                profile = Friends.profile(s)
+                profile = Friends.profile(s).also { com.earshot.app.data.social.FinishedTick.remember(app, it.tellFinished) }
                 received = Friends.received(s)
+                // Row 39 (I7): tick the sends already finished here (only when opted in).
+                com.earshot.app.data.social.FinishedTick.sweep(app, received)
                 sent = Friends.sent(s)
                 friends = runCatching { Friends.friends(s) }.getOrDefault(emptyList())
                 alerts = Alerts.alerts(s)
@@ -110,6 +112,17 @@ class ForYouModel(private val app: EarshotApp, private val scope: CoroutineScope
 
     fun saveProfile(name: String, on: Boolean) = act(if (on) "Friends can send you episodes" else "Saved") {
         Friends.saveProfile(s, FriendProfile(name, on))
+    }
+
+    /** Row 39 (I7): let senders see a tick when you finish what they sent. */
+    fun setTellFinished(on: Boolean) = act(if (on) "Senders will see a tick when you finish" else "Senders won't see when you finish") {
+        try {
+            Friends.saveTellFinished(s, on)
+        } catch (e: SupabaseException) {
+            throw IllegalStateException(if (e.status == 400 || e.status == 404) "Not set up on the server yet: run 027_listened_tick.sql" else e.message ?: "Didn't save")
+        }
+        com.earshot.app.data.social.FinishedTick.remember(app, on)
+        if (on) com.earshot.app.data.social.FinishedTick.sweep(app)
     }
 
     /** Sends [item] from [startMs] (to [endMs]) to [to]; with [to] null makes a link and hands it to [onLink]. */

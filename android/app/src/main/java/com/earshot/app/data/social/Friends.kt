@@ -8,8 +8,11 @@ import com.earshot.app.data.sync.Supabase
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Your name for friends and whether you take sends (friend_profiles, 023). */
-data class FriendProfile(val name: String = "", val on: Boolean = false)
+/**
+ * Your name for friends and whether you take sends (friend_profiles, 023). Row 39 (I7): [tellFinished] lets the
+ * people who send you episodes see a tick once you finish them (027; off until you turn it on).
+ */
+data class FriendProfile(val name: String = "", val on: Boolean = false, val tellFinished: Boolean = false)
 
 /** Someone you can send to (they opted in and set a name). */
 data class Friend(val id: String, val name: String)
@@ -52,6 +55,8 @@ data class Share(
     val note: String,
     val createdAt: Long,
     val openedAt: Long,
+    /** Row 39 (I7): when the recipient finished it (0: not yet, or they don't tell). Only a tick is shown. */
+    val finishedAt: Long = 0,
 ) {
     val isLink: Boolean get() = recipientId == null
 }
@@ -108,6 +113,7 @@ object Friends {
             note = o.optString("note"),
             createdAt = Handoff.parseTime(o.optString("created_at")),
             openedAt = if (o.isNull("opened_at")) 0 else Handoff.parseTime(o.optString("opened_at")),
+            finishedAt = if (!o.has("finished_at") || o.isNull("finished_at")) 0 else Handoff.parseTime(o.optString("finished_at")),
         )
     }
 
@@ -116,8 +122,22 @@ object Friends {
     private fun me(s: Supabase): String = s.session.value?.userId ?: throw IllegalStateException("Sign in first (Settings > Sync)")
 
     suspend fun profile(s: Supabase): FriendProfile {
-        val o = s.select("friend_profiles?select=display_name,sends_on&limit=1").optJSONObject(0) ?: return FriendProfile()
-        return FriendProfile(o.optString("display_name"), o.optBoolean("sends_on"))
+        // select=* so this still works before 027 adds tell_finished.
+        val o = s.select("friend_profiles?select=*&limit=1").optJSONObject(0) ?: return FriendProfile()
+        return FriendProfile(o.optString("display_name"), o.optBoolean("sends_on"), o.optBoolean("tell_finished"))
+    }
+
+    /** Row 39 (I7): let senders see a tick when you finish what they sent (027). Off takes back the ticks given. */
+    suspend fun saveTellFinished(s: Supabase, on: Boolean) {
+        val row = JSONObject().put("tell_finished", on).put("updated_at", java.time.Instant.now().toString())
+        s.upsert("friend_profiles", "user_id", JSONArray().put(row))
+    }
+
+    /** Row 39 (I7): ticks the sends [ids] (to you) as finished. The server does nothing unless you opted in. */
+    suspend fun markFinished(s: Supabase, ids: List<String>): Int {
+        if (ids.isEmpty()) return 0
+        val body = s.rpc("share_finished", JSONObject().put("p_ids", JSONArray(ids.take(200))))
+        return body.trim().toIntOrNull() ?: 0
     }
 
     suspend fun saveProfile(s: Supabase, p: FriendProfile) {

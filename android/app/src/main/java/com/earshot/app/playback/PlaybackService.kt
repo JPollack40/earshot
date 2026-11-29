@@ -69,6 +69,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -292,15 +293,14 @@ class PlaybackService : MediaLibraryService() {
             loadedEpisodeId
                 .flatMapLatest<String?, Pair<String?, List<AdSpan>>> { id ->
                     if (id == null) flowOf(null to emptyList())
-                    else app.db.episodeAi().observe(id).map { rows ->
+                    else app.db.episodeAi().observe(id).combine(com.earshot.app.data.labs.AdQuestions.markedAds(app)) { rows, marked ->
                         // Phase 14: Find ads wins; without it, the ad breaks in generated chapters.
-                        id to (
-                            rows.firstOrNull { it.kind == AiKinds.ADS }?.let { EpisodeAiStore.parseAds(it.dataJson) }
-                                ?: rows.firstOrNull { it.kind == AiKinds.CHAPTERS }?.let { r ->
-                                    AdSkip.fromChapters(EpisodeAiStore.parseChapters(r.dataJson).map { it.startMs to it.title })
-                                }
-                                ?: emptyList()
-                            )
+                        val found = rows.firstOrNull { it.kind == AiKinds.ADS }?.let { EpisodeAiStore.parseAds(it.dataJson) }
+                            ?: rows.firstOrNull { it.kind == AiKinds.CHAPTERS }?.let { r ->
+                                AdSkip.fromChapters(EpisodeAiStore.parseChapters(r.dataJson).map { it.startMs to it.title })
+                            }
+                        // Row 39 (J2): ads she confirmed after a skip count as found ads too.
+                        id to (com.earshot.app.data.labs.AdQuestions.merge(found, marked.filter { it.episodeId == id }) ?: emptyList())
                     }
                 }
                 .collect { (id, list) ->
@@ -1133,6 +1133,7 @@ class PlaybackService : MediaLibraryService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying && playingSince == 0L) playingSince = SystemClock.elapsedRealtime()
             watchVolume(isPlaying) // row 35 (B5)
+            levelSession(isPlaying) // row 39 (J5, lab)
             if (!isPlaying) {
                 listening.finish()
                 scope.launch { savePosition() }
@@ -1231,6 +1232,7 @@ class PlaybackService : MediaLibraryService() {
                 SleepHold.hold(app, HeldEpisode(id, meta?.title?.toString().orEmpty(), meta?.artist?.toString().orEmpty(), resumeMs))
             } else {
                 repo.setPlayed(id, true) // also leaves the queue
+                afterFinished(id) // row 39: the ad question (lab) and the Listened tick
             }
             repo.dripNext(id) // phase 20 (B3): a serial's next episode joins the front of the queue
             if (driveSince > 0) player.currentMediaItem?.takeIf { it.mediaId == id }?.mediaMetadata?.title?.toString()?.let { driveFinished += it }
@@ -1253,6 +1255,71 @@ class PlaybackService : MediaLibraryService() {
             }
             updateProtected()
             app.cleanupDownloads("episode finished")
+        }
+    }
+
+    /**
+     * Row 39, after episode [id] finished (never while it plays): J2 (lab) looks for one skip to ask about, and
+     * I7 ticks it in its sender's Sent list when it was sent to her and she opted in.
+     */
+    private fun afterFinished(id: String) {
+        app.appScope.launch {
+            try {
+                if (com.earshot.app.data.labs.Labs.on(app, com.earshot.app.data.labs.Labs.AD_QUESTIONS)) askAboutSkips(id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Ad question: couldn't look at the skips", e)
+            }
+            com.earshot.app.data.social.FinishedTick.sweep(app)
+        }
+    }
+
+    private suspend fun askAboutSkips(id: String) {
+        val q = com.earshot.app.data.labs.AdQuestions
+        if (q.alreadyAsked(app, id)) return
+        val ep = repo.episodes.getWithPodcast(id) ?: return
+        val jumps = app.db.jumps().forEpisode(id).map { com.earshot.app.data.history.JumpEntry(it.at, it.fromMs, it.toMs, it.cause) }
+        val ads = app.ai.observe(id).first().ads.orEmpty() // found and marked
+        val span = q.pick(jumps, ads, q.answered(app, id)) ?: return
+        val podcastId = ep.episode.podcastId
+        val hint = q.hintText(ep.podcastTitle, q.markedAds(app).value.filter { it.podcastId == podcastId })
+        q.ask(app, com.earshot.app.data.labs.AdQuestion(id, podcastId, ep.episode.title, ep.podcastTitle, span.first, span.second, hint))
+        Log.i(TAG, "Ad question: asking about ${span.first}..${span.second} in ${ep.episode.title}")
+    }
+
+    // ---- Row 39 (J5, lab): level memory ----
+
+    private var levelSince = 0L
+
+    /** A stretch of playing of 5 minutes or more is one session: its levels are recorded when it ends. */
+    private fun levelSession(isPlaying: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (isPlaying) {
+            if (levelSince == 0L) levelSince = now
+            return
+        }
+        val since = levelSince
+        levelSince = 0L
+        if (since == 0L || now - since < com.earshot.app.data.labs.LevelMemory.MIN_SESSION_MS) return
+        if (!com.earshot.app.data.labs.Labs.on(app, com.earshot.app.data.labs.Labs.LEVEL_MEMORY) || !::prefs.isInitialized) return
+        val podcastId = loaded?.episode?.podcastId ?: return
+        val p = prefs
+        val output = OutputProfiles.current.value
+        val car = output == Output.CAR
+        val volume = if (car) 0 else runCatching { audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0)
+        val max = if (car) 0 else runCatching { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0)
+        app.appScope.launch {
+            try {
+                val podcast = repo.podcasts.get(podcastId)
+                val own = podcast != null && (podcast.speed != null || podcast.smartSpeed != null || podcast.voiceBoost != null)
+                com.earshot.app.data.labs.LevelMemory.record(
+                    app,
+                    com.earshot.app.data.labs.LevelSample(System.currentTimeMillis(), output, podcastId, own, p.speed, p.smartSpeed, p.voiceBoost, volume, max),
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "Level memory: couldn't record a session", e)
+            }
         }
     }
 

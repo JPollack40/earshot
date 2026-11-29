@@ -16,6 +16,7 @@ object SettingsSearch {
         "Notifications" to listOf("notifications", "new episodes", "push", "pinned"),
         "AI from transcripts" to listOf("ai", "ads", "found ads", "skip ad", "transcripts"),
         "Car, backup and updates" to listOf("android auto", "car", "set up", "backup", "back up", "restore", "updates", "check for updates", "beta"),
+        "Labs" to listOf("labs", "trial", "ad question", "was that an ad", "skipped", "teach", "level memory", "car profile", "trim", "levels"),
         "About" to listOf("version", "what's new", "report a problem", "bug", "log"),
     )
 

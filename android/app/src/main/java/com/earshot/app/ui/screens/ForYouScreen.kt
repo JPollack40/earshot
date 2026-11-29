@@ -159,7 +159,8 @@ private fun ShareRow(vm: AppViewModel, sh: Share, incoming: Boolean) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    "$who · ${sh.episode.podcastTitle} · ${momentLabel(sh)}",
+                    // Row 39 (I7): a quiet tick once the friend finished it (they opted in).
+                    (if (!incoming && sh.finishedAt > 0) "✓ Listened · " else "") + "$who · ${sh.episode.podcastTitle} · ${momentLabel(sh)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -294,6 +295,19 @@ private fun ProfileSection(vm: AppViewModel) {
         Switch(checked = on, onCheckedChange = { on = it })
     }
     TextButton(enabled = !on || name.isNotBlank(), onClick = { m.saveProfile(name, on) }) { Text("Save") }
+    // Row 39 (I7)
+    val tell = p?.tellFinished == true
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Let senders see when I finish")
+            Text(
+                "A quiet tick in their Sent list once you finish an episode they sent. No message, no time. Off takes the ticks back.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = tell, onCheckedChange = { m.setTellFinished(it) })
+    }
 }
 
 /** Hands an Earshot link to the share sheet (it opens only for signed-in Earshot accounts). */
