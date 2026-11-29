@@ -21,7 +21,7 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         /** The database version. Backups use it too, so a new version can't be forgotten there (phase 15). */
-        const val VERSION = 12
+        const val VERSION = 13
 
         /** v2: episodes.downloadedAt, used to expire old downloads. Existing downloads are backfilled by the cleanup. */
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -179,12 +179,34 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v13 (row 28): Smart Speed strength per show (B11), the feed's ETag / Last-Modified (K2), the
+         * enclosure size and "updated audio" time (A19, A6), and the audio length a transcript was made
+         * from (A18). New columns only, all nullable or with a default; nothing existing changes.
+         */
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE podcasts ADD COLUMN smartSpeedStrength TEXT")
+                db.execSQL("ALTER TABLE podcasts ADD COLUMN feedEtag TEXT")
+                db.execSQL("ALTER TABLE podcasts ADD COLUMN feedLastModified TEXT")
+                db.execSQL("ALTER TABLE episodes ADD COLUMN enclosureBytes INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE episodes ADD COLUMN audioUpdatedAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE transcripts ADD COLUMN audioDurationMs INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /** Every migration, oldest first (a test checks they join up to [VERSION]). */
+        val ALL_MIGRATIONS: Array<Migration> get() = arrayOf(
+            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
+            MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
+        )
+
         /** Episodes published within this window are uploaded even without listening state. */
         const val RECENT_MS = 60L * 24 * 60 * 60 * 1000
 
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "earshot.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                .addMigrations(*ALL_MIGRATIONS)
                 // Upgrades must always migrate (subscriptions live here). Only a downgrade, which
                 // only happens when installing an older dev build, may start from scratch.
                 .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
