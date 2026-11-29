@@ -9,6 +9,7 @@ import * as spelling from "../src/spelling";
 import { countsAsFinished, effectiveThreshold } from "../src/finish";
 import { filtersOf, normalize, select, words, type PlaylistRow } from "../src/playlists";
 import { groupByDay, howFar, openByDefault, trail, type HistoryListen } from "../src/history";
+import { afterPull, newCursor, pullFrom } from "../src/syncCursor";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const vectors = (name: string): any => JSON.parse(readFileSync(new URL(`../../shared/test-vectors/${name}`, import.meta.url), "utf8"));
@@ -102,5 +103,17 @@ describe("shared test vectors", () => {
     const v = vectors("finishThreshold.json");
     for (const c of v.cases) expect(countsAsFinished(c.positionMs, c.durationMs, c.thresholdMs), c.name).toBe(c.finished);
     for (const c of v.effective) expect(effectiveThreshold(c.app, c.show)).toBe(c.out);
+  });
+
+  test("pullCursor (row 27)", () => {
+    let c = newCursor();
+    for (const [i, st] of vectors("pullCursor.json").steps.entries()) {
+      if (st.op === "from") {
+        expect(pullFrom(c), `step ${i}`).toBe(st.expect);
+      } else {
+        c = afterPull(c, st.at, st.highest, st.complete);
+        expect(c, `step ${i}`).toEqual({ floor: st.floor, top: st.top, checkpoints: st.checkpoints });
+      }
+    }
   });
 });

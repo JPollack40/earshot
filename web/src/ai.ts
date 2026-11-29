@@ -193,11 +193,27 @@ export const AD_SKIP_LABELS: Record<string, string> = { auto: "Skip automaticall
 export interface EpisodeAnswer {
   question: string;
   answer: string;
-  quotes: SummaryPoint[];
+  quotes: AnswerQuote[];
+}
+
+/**
+ * Row 27 (A12): a supporting quote. found: the "ai" function found its words in the transcript near its time
+ * (shown with a tick), or didn't (greyed, "not found in the transcript"); undefined from a function deployed
+ * before row 27 (shown as before).
+ */
+export interface AnswerQuote extends SummaryPoint {
+  found?: boolean;
+}
+
+/** Reads the function's quotes, keeping its found flag when it sent one. */
+export function answerQuotes(raw: { at?: unknown; text?: unknown; found?: unknown }[] | undefined): AnswerQuote[] {
+  return (raw ?? [])
+    .map((q) => ({ atMs: Number(q.at) || 0, text: String(q.text ?? "").trim(), ...(typeof q.found === "boolean" ? { found: q.found } : {}) }))
+    .filter((q) => q.text);
 }
 
 export async function askEpisode(e: { id: string; title: string }, podcastTitle: string, question: string): Promise<EpisodeAnswer> {
-  const res = await callFunction<{ data?: { answer?: string; quotes?: { at: number; text: string }[] } }>("ai", {
+  const res = await callFunction<{ data?: { answer?: string; quotes?: { at: number; text: string; found?: boolean }[] } }>("ai", {
     episodeId: e.id,
     kind: "ask",
     question,
@@ -207,6 +223,6 @@ export async function askEpisode(e: { id: string; title: string }, podcastTitle:
   return {
     question,
     answer: (res.data?.answer ?? "").trim(),
-    quotes: (res.data?.quotes ?? []).map((q) => ({ atMs: Number(q.at) || 0, text: String(q.text ?? "").trim() })).filter((q) => q.text),
+    quotes: answerQuotes(res.data?.quotes),
   };
 }

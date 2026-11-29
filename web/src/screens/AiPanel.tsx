@@ -76,8 +76,20 @@ export function AiPanel({ episode, podcastTitle, prefs, chapters }: { episode: E
               <p key={i}>{t.trim()}</p>
             ))}
           {answer.quotes.map((q, i) => (
-            <button key={i} className="ai-time" onClick={() => player.seekTo(q.atMs)}>
-              <span className="time">{formatClock(q.atMs)}</span> “{q.text}”
+            <button
+              key={i}
+              className={q.found === false ? "ai-time ai-quote-missing" : "ai-time"}
+              onClick={() => player.seekTo(q.atMs)}
+              title={q.found === true ? "Found in the transcript" : q.found === false ? "Not found in the transcript near this time" : undefined}
+            >
+              <span className="time">{formatClock(q.atMs)}</span>
+              {q.found === true && (
+                <span className="ai-quote-tick" aria-label="Found in the transcript">
+                  ✓{" "}
+                </span>
+              )}
+              “{q.text}”
+              {q.found === false && <span className="ai-quote-note"> not found in the transcript</span>}
             </button>
           ))}
         </>

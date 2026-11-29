@@ -129,4 +129,23 @@ class SharedVectorsTest {
             assertEquals(c.toString(), c.getLong("out"), FinishRule.effectiveMs(c.getLong("app"), show))
         }
     }
+
+    /** Row 27 (A11): where a sync pull starts (web: syncCursor.ts). */
+    @Test
+    fun pullCursor() {
+        var c = com.earshot.app.data.sync.PullCursor()
+        for ((i, st) in vectors("pullCursor.json").getJSONArray("steps").objects().withIndex()) {
+            if (st.getString("op") == "from") {
+                assertEquals("step $i", st.getLong("expect"), c.pullFrom())
+            } else {
+                c = c.afterPull(st.getLong("at"), st.getLong("highest"), st.getBoolean("complete"))
+                val cps = st.getJSONArray("checkpoints").let { a -> (0 until a.length()).map { a.getJSONArray(it).getLong(0) to a.getJSONArray(it).getLong(1) } }
+                assertEquals("step $i floor", st.getLong("floor"), c.floor)
+                assertEquals("step $i top", st.getLong("top"), c.top)
+                assertEquals("step $i checkpoints", cps, c.checkpoints)
+                // What SharedPreferences keeps reads back the same.
+                assertEquals("step $i encoding", c.checkpoints, com.earshot.app.data.sync.PullCursor.decodeCheckpoints(c.encodeCheckpoints()))
+            }
+        }
+    }
 }

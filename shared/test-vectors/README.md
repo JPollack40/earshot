@@ -19,3 +19,5 @@ When a rule changes, change it in both places and add a case here.
 | `trail.json` | `EpisodeTrail.points` (in `data/history/WhereWasITest.kt`) | `history.ts trail` |
 | `finishThreshold.json` | `FinishRule.countsAsFinished` / `effectiveMs` | `finish.ts countsAsFinished` / `effectiveThreshold` |
 | `triage.json` (row 36) | `Triage` (`TriageVectorsTest.kt`) | `triage.ts` (`tests/triage.test.ts`) |
+| `pullCursor.json` | `sync/PullCursor` | `syncCursor.ts` (also used by `supabase/tests/sync_overlap.test.mjs`) |
+| `quoteMatch.json` | none: the `ai` function checks quotes on the server | `supabase/tests/quote_match.test.mjs` runs `supabase/functions/ai/index.ts` `quoteFound` |

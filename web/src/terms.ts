@@ -3,6 +3,7 @@ import { supabase } from "./supabase";
 import * as spelling from "./spelling";
 import type { Fix } from "./spelling";
 import type { PodcastRow } from "./types";
+import { afterPull, newCursor, pullFrom } from "./syncCursor";
 
 // Row 33 (E1, E2): each show's "Names and terms" list (sent to Deepgram as key terms) and its word
 // fixes (shown in transcripts), synced with the phone through public.podcast_terms
@@ -26,7 +27,8 @@ export interface TermsState {
 
 let state: TermsState = { rows: new Map(), available: true, version: 0 };
 const listeners = new Set<() => void>();
-let lastRev = 0;
+// Row 27 (A11): where each pull starts; asks again for the last few minutes (see syncCursor.ts).
+let cursor = newCursor();
 const pending = new Map<string, TermsRow>();
 let flushTimer: number | undefined;
 /** Hosts and guests from feeds read in this tab (podcast:person), by feed address, for the suggestion. */
@@ -55,18 +57,23 @@ function missingTable(message: string) {
 export async function pullTerms() {
   try {
     await flushTerms();
+    const startedAt = Date.now();
+    let last = pullFrom(cursor);
+    let seen = 0;
     for (;;) {
-      const { data, error } = await supabase.from("podcast_terms").select("*").gt("rev", lastRev).order("rev").limit(1000);
+      const { data, error } = await supabase.from("podcast_terms").select("*").gt("rev", last).order("rev").limit(1000);
       if (error) throw new Error(error.message);
       for (const r of data as TermsRow[]) {
         const local = state.rows.get(r.feed_url);
         if (!local || r.changed_at >= local.changed_at) {
           state.rows.set(r.feed_url, { ...r, terms: Array.isArray(r.terms) ? r.terms : null, fixes: Array.isArray(r.fixes) ? r.fixes : [] });
         }
-        lastRev = Math.max(lastRev, r.rev ?? 0);
+        last = Math.max(last, r.rev ?? 0);
+        seen = last;
       }
       if (data.length < 1000) break;
     }
+    cursor = afterPull(cursor, startedAt, seen, true);
     state.available = true;
   } catch (e) {
     if (missingTable(e instanceof Error ? e.message : String(e))) state.available = false;
@@ -98,7 +105,7 @@ export async function flushTerms() {
 
 export function resetTerms() {
   state = { rows: new Map(), available: true, version: state.version + 1 };
-  lastRev = 0;
+  cursor = newCursor();
   pending.clear();
   emit();
 }

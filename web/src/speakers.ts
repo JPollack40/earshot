@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { supabase } from "./supabase";
 import { speakerName } from "./transcript";
+import { afterPull, newCursor, pullFrom } from "./syncCursor";
 
 // Row 33b: the names you gave a transcript's speakers, synced with your phone (speaker_names,
 // supabase/migrations/023_friends_sends.sql; last change wins). Never shared with friends.
@@ -14,7 +15,8 @@ export interface SpeakerNamesRow {
 
 let rows = new Map<string, SpeakerNamesRow>();
 let version = 0;
-let lastRev = 0;
+// Row 27 (A11): where each pull starts; asks again for the last few minutes (see syncCursor.ts).
+let cursor = newCursor();
 /** False until 023 has been run. */
 let available = true;
 const listeners = new Set<() => void>();
@@ -54,8 +56,11 @@ export function applyRow(local: SpeakerNamesRow | undefined, remote: SpeakerName
 /** Pulls changed rows. Called by store.pull; quiet until 023 has been run. */
 export async function pullSpeakerNames() {
   if (!available) return;
+  const startedAt = Date.now();
+  let last = pullFrom(cursor);
+  let seen = 0;
   for (;;) {
-    const { data, error } = await supabase.from("speaker_names").select("episode_id, names, changed_at, rev").gt("rev", lastRev).order("rev").limit(1000);
+    const { data, error } = await supabase.from("speaker_names").select("episode_id, names, changed_at, rev").gt("rev", last).order("rev").limit(1000);
     if (error) {
       if (/does not exist|could not find the table|schema cache/i.test(error.message)) available = false;
       return;
@@ -66,10 +71,14 @@ export async function pullSpeakerNames() {
         rows.set(r.episode_id, { ...r, names: r.names ?? {} });
         changed = true;
       }
-      lastRev = Math.max(lastRev, r.rev ?? 0);
+      last = Math.max(last, r.rev ?? 0);
+      seen = last;
     }
     if (changed) emit();
-    if (data.length < 1000) return;
+    if (data.length < 1000) {
+      cursor = afterPull(cursor, startedAt, seen, true);
+      return;
+    }
   }
 }
 
@@ -88,7 +97,7 @@ export async function setSpeakerName(episodeId: string, sp: string, name: string
 
 export function resetSpeakerNames() {
   rows = new Map();
-  lastRev = 0;
+  cursor = newCursor();
   available = true;
   emit();
 }
