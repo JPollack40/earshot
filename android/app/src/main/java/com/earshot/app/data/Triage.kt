@@ -303,6 +303,18 @@ object Triage {
         return Rerun(byWords, original?.id)
     }
 
+    /** D11's ready-made rule: the words a show's "Skip if the title contains" gets from "Add rerun words". */
+    const val RERUN_RULE_WORDS = "rebroadcast, encore, rerun, from the archive, from the vault"
+
+    /** [current] (comma-separated) plus any rerun words it lacks, in that order. */
+    fun withRerunWords(current: String?): String {
+        val have = (current ?: "").split(",").map {
+            it.lowercase().replace('\u2018', '\'').replace('\u2019', '\'').replace('\u201C', '"').replace('\u201D', '"').trim()
+        }.filter { it.isNotEmpty() }
+        val add = RERUN_RULE_WORDS.split(",").map { it.trim() }.filter { w -> have.none { it == w } }
+        return (listOfNotNull(current?.trim()?.trimEnd(',')?.takeIf { it.isNotEmpty() }) + add).joinToString(", ")
+    }
+
     /** "You played the original on 3 March" applies when the original was really played. */
     fun playedOriginal(original: TriageEp?): Boolean = original != null && original.played && original.lastPlayedAt > 0
 

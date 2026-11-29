@@ -14,3 +14,4 @@ When a rule changes, change it in both places and add a case here.
 | `keywords.json` | `Automation.normalize` / `words` | `playlists.ts normalize` / `words` |
 | `markRange.json` | `MarkRange.pick` | `markRange.ts pickRange` |
 | `playlists.json` | `SmartPlaylists.select` | `playlists.ts select` |
+| `triage.json` (row 36) | `Triage` (`TriageVectorsTest.kt`) | `triage.ts` (`tests/triage.test.ts`) |

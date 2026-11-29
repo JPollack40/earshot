@@ -359,6 +359,16 @@ export function rerun(ep: TriageEp, siblings: TriageEp[]): Rerun | null {
   return { byWords, originalId: original?.id ?? null };
 }
 
+/** D11's ready-made rule: the words a show's "Skip if the title contains" gets from "Add rerun words". */
+export const RERUN_RULE_WORDS = "rebroadcast, encore, rerun, from the archive, from the vault";
+
+export function withRerunWords(current: string | null | undefined): string {
+  const have = (current ?? "").split(",").map((w) => w.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').trim()).filter(Boolean);
+  const add = RERUN_RULE_WORDS.split(",").map((w) => w.trim()).filter((w) => !have.includes(w));
+  const base = (current ?? "").trim().replace(/,+$/, "");
+  return [...(base ? [base] : []), ...add].join(", ");
+}
+
 export const playedOriginal = (o: TriageEp | undefined) => !!o && !!o.played && n0(o.lastPlayedAt) > 0;
 
 // ------------------------------------------------------------------ D13: "why it's here"

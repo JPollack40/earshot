@@ -156,6 +156,11 @@ class TriageVectorsTest {
     }
 
     @Test
+    fun rerunRuleWords() {
+        for (c in v.getJSONArray("rerunRule").objects()) assertEquals(c.getString("in"), c.getString("out"), Triage.withRerunWords(c.getString("in")))
+    }
+
+    @Test
     fun groupByShowKeepsNewest() {
         val g = Triage.groupByShow(
             listOf(

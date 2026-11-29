@@ -1119,5 +1119,19 @@
     "text": "3 hidden by Pinned + Downloaded"
    }
   ]
- }
+ },
+ "rerunRule": [
+  {
+   "in": "",
+   "out": "rebroadcast, encore, rerun, from the archive, from the vault"
+  },
+  {
+   "in": "bonus, Trailer,",
+   "out": "bonus, Trailer, rebroadcast, encore, rerun, from the archive, from the vault"
+  },
+  {
+   "in": "Encore, bonus",
+   "out": "Encore, bonus, rebroadcast, rerun, from the archive, from the vault"
+  }
+ ]
 }

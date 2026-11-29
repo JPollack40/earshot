@@ -1,3 +1,4 @@
+import { withRerunWords } from "../triage";
 import { useMemo, useState } from "react";
 import * as store from "../store";
 import { DAY_CHOICES, DEFAULT_FILTERS, filtersOf, LIMIT_CHOICES, select, SORT_LABELS, STATUS_LABELS, summary, type PlaylistFilters, type PlaylistSort, type PlaylistStatus } from "../playlists";
@@ -320,6 +321,17 @@ export function RulesPanel({ podcast }: { podcast: PodcastRow }) {
         Skip if the title contains{" "}
         <input value={exclude} placeholder="e.g. bonus, trailer" onChange={(e) => setExclude(e.target.value)} onBlur={() => update({ exclude_words: text(exclude) })} />
       </label>
+      {/* Row 36 (D11): the ready-made rule for reruns (the Rerun label itself never hides anything). */}
+      <button
+        className="text"
+        onClick={() => {
+          const v = withRerunWords(exclude);
+          setExclude(v);
+          update({ exclude_words: text(v) });
+        }}
+      >
+        Add rerun words
+      </button>
       <label>
         At least{" "}
         <select value={podcast.min_minutes ?? ""} onChange={(e) => update({ min_minutes: num(e.target.value) })}>

@@ -82,3 +82,7 @@ describe("triage vectors", () => {
     }
   });
 });
+
+test("rerun rule words", () => {
+  for (const c of v.rerunRule) expect(T.withRerunWords(c.in)).toBe(c.out);
+});
