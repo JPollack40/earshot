@@ -27,6 +27,8 @@ import { startHandoff } from "./handoff";
 import { actionFor, stepSpeed } from "./shortcuts";
 import { ShortcutsSheet } from "./screens/ShortcutsSheet";
 import { audioChanger } from "./screens/PlayerBar";
+import { GlobalSearchPage } from "./screens/GlobalSearch";
+import { OPEN_SHORTCUTS } from "./globalSearch";
 
 // Phase 15: the Stats pages load only when opened (their charts and maths aren't needed at start).
 const StatsPage = lazy(() => import("./screens/Stats").then((m) => ({ default: m.StatsPage })));
@@ -46,7 +48,8 @@ export type Route =
   | { name: "browseList"; title: string; category?: string; items?: BrowseCard[] }
   | { name: "browseCategories" }
   | { name: "browseSettings" }
-  | { name: "owner" };
+  | { name: "owner" }
+  | { name: "find" };
 
 export function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
@@ -148,7 +151,12 @@ export function App() {
       ev.preventDefault();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const openShortcuts = () => setShortcutsOpen(true); // row 32: the "Keyboard shortcuts" search result
+    window.addEventListener(OPEN_SHORTCUTS, openShortcuts);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener(OPEN_SHORTCUTS, openShortcuts);
+    };
   }, []);
 
   if (session === undefined) return <div className="center muted">Loading…</div>;
@@ -186,6 +194,7 @@ export function App() {
       {route.name === "browseCategories" && <BrowseCategoriesPage nav={nav} />}
       {route.name === "browseSettings" && <BrowseSettingsPage nav={nav} />}
       {route.name === "owner" && <OwnerPage nav={nav} />}
+      {route.name === "find" && <GlobalSearchPage nav={nav} />}
       <WhatsNew />
       {shortcutsOpen && <ShortcutsSheet onClose={() => setShortcutsOpen(false)} />}
     </>

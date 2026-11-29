@@ -8,6 +8,8 @@ import { Art, type Nav } from "./common";
 import { Icon } from "./Icons";
 import { useIsOwner } from "./Owner";
 import type { Tab } from "./Library";
+import { GlobalSearchField } from "./GlobalSearch";
+import { OPEN_APPEARANCE } from "../globalSearch";
 
 export const TABS: { tab: Tab; label: string; short: string; icon: string }[] = [
   { tab: "queue", label: "Queue", short: "Queue", icon: "queue" },
@@ -51,6 +53,10 @@ export function Sidebar({ tab, nav, activeFeed, page }: { tab: Tab | null; nav: 
       <div className="brand">
         <i aria-hidden="true" />
         Earshot
+      </div>
+      {/* Row 32: the one search field. */}
+      <div className="side-search">
+        <GlobalSearchField nav={nav} onPage={page === "find"} />
       </div>
       <nav className="side-nav" aria-label="Library">
         {TABS.map((t) => (
@@ -174,6 +180,17 @@ export function AppearanceMenu() {
       document.removeEventListener("keydown", close);
     };
   }, [open]);
+  // Row 32: a "Theme" result in the one search field opens this menu (the first one that's on screen).
+  useEffect(() => {
+    const onOpen = (ev: Event) => {
+      const d = (ev as CustomEvent<{ handled: boolean }>).detail;
+      if (!d || d.handled || !ref.current || ref.current.offsetParent === null) return;
+      d.handled = true;
+      setOpen(true);
+    };
+    window.addEventListener(OPEN_APPEARANCE, onOpen);
+    return () => window.removeEventListener(OPEN_APPEARANCE, onOpen);
+  }, []);
   const glow = a.theme === "glow";
   return (
     <div className="appearance" ref={ref}>
