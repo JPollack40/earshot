@@ -4,6 +4,7 @@ import * as spelling from "../spelling";
 import type { Fix } from "../spelling";
 import * as store from "../store";
 import * as terms from "../terms";
+import { Sheet } from "./common";
 
 // Row 33 (E1, E2): the web player's Names and terms sheet, "Correct to…" for a long-pressed word, and
 // transcript text with the show's word fixes shown (the original listed underneath).
@@ -24,55 +25,53 @@ export function NamesAndTermsSheet({ feedUrl, title, onClose }: { feedUrl: strin
     onClose();
   };
   return (
-    <div className="scrim" onClick={onClose}>
-      <div className="sheet" role="dialog" aria-label="Names and terms" onClick={(ev) => ev.stopPropagation()}>
-        <div className="sheet-title">Names and terms</div>
-        <div className="meta small muted">
-          Deepgram uses these to spell names right in new transcripts of {title}. Key terms cost a little more Deepgram credit per
-          transcript; clear the list to send none.
-        </div>
-        {!t.available && <div className="meta small error">Not set up yet: run 021_podcast_terms.sql in the Supabase SQL Editor.</div>}
-        <label className="bm-note">
-          <span className="muted small">One per line · {show.edited ? "your list" : "suggested from the show's title, author and hosts"}</span>
-          <textarea rows={8} value={text} onChange={(ev) => setText(ev.target.value.slice(0, 4000))} />
-        </label>
-        {(show.edited || text !== show.suggested.join("\n")) && (
-          <div className="actions">
-            <button className="text" onClick={() => setText(show.suggested.join("\n"))}>
-              Use the suggested list
-            </button>
-          </div>
-        )}
-        {show.fixes.length > 0 && (
-          <div className="meta">
-            <button className="text" aria-expanded={fixesOpen} onClick={() => setFixesOpen(!fixesOpen)}>
-              Word fixes ({show.fixes.length}) {fixesOpen ? "▴" : "▾"}
-            </button>
-            {fixesOpen && (
-              <>
-                <div className="small muted">Shown in place of the transcript's word in every episode of this show. Long-press (or right-click) a word in a transcript to add one.</div>
-                {show.fixes.map((f) => (
-                  <div key={f.from} className="fix-row">
-                    <span className="grow ellipsis">
-                      {f.from} → {f.to}
-                    </span>
-                    <button className="text" onClick={() => terms.removeFix(feedUrl, f.from)}>
-                      Remove
-                    </button>
-                  </div>
-                ))}
-              </>
-            )}
-          </div>
-        )}
-        <div className="actions">
-          <button className="primary" disabled={!t.available} onClick={save}>
-            Save
-          </button>
-          <button onClick={onClose}>Cancel</button>
-        </div>
+    <Sheet label="Names and terms" onClose={onClose}>
+      <div className="sheet-title">Names and terms</div>
+      <div className="meta small muted">
+        Deepgram uses these to spell names right in new transcripts of {title}. Key terms cost a little more Deepgram credit per
+        transcript; clear the list to send none.
       </div>
-    </div>
+      {!t.available && <div className="meta small error">Not set up yet: run 021_podcast_terms.sql in the Supabase SQL Editor.</div>}
+      <label className="bm-note">
+        <span className="muted small">One per line · {show.edited ? "your list" : "suggested from the show's title, author and hosts"}</span>
+        <textarea rows={8} value={text} onChange={(ev) => setText(ev.target.value.slice(0, 4000))} />
+      </label>
+      {(show.edited || text !== show.suggested.join("\n")) && (
+        <div className="actions">
+          <button className="text" onClick={() => setText(show.suggested.join("\n"))}>
+            Use the suggested list
+          </button>
+        </div>
+      )}
+      {show.fixes.length > 0 && (
+        <div className="meta">
+          <button className="text" aria-expanded={fixesOpen} onClick={() => setFixesOpen(!fixesOpen)}>
+            Word fixes ({show.fixes.length}) {fixesOpen ? "▴" : "▾"}
+          </button>
+          {fixesOpen && (
+            <>
+              <div className="small muted">Shown in place of the transcript's word in every episode of this show. Long-press (or right-click) a word in a transcript to add one.</div>
+              {show.fixes.map((f) => (
+                <div key={f.from} className="fix-row">
+                  <span className="grow ellipsis">
+                    {f.from} → {f.to}
+                  </span>
+                  <button className="text" onClick={() => terms.removeFix(feedUrl, f.from)}>
+                    Remove
+                  </button>
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+      )}
+      <div className="actions">
+        <button className="primary" disabled={!t.available} onClick={save}>
+          Save
+        </button>
+        <button onClick={onClose}>Cancel</button>
+      </div>
+    </Sheet>
   );
 }
 
@@ -106,69 +105,65 @@ export function CorrectWordSheet({ feedUrl, podcastTitle, word, episodeText, onC
   const f = spelling.normalize(from);
   const ok = !!f && !!to.trim() && f !== to.trim() && t.available;
   return (
-    <div className="scrim" onClick={onClose}>
-      <div className="sheet" role="dialog" aria-label="Correct to" onClick={(ev) => ev.stopPropagation()}>
-        <div className="sheet-title">Correct to…</div>
-        <label className="bm-note">
-          <span className="muted small">The transcript says</span>
-          <input value={from} maxLength={60} onChange={(ev) => setFrom(ev.target.value)} />
-        </label>
-        <label className="bm-note">
-          <span className="muted small">Correct to</span>
-          <input autoFocus value={to} maxLength={60} onChange={(ev) => setTo(ev.target.value)} onKeyDown={(ev) => ev.key === "Enter" && ok && (terms.addFix(feedUrl, store.findPodcast(feedUrl), f, to.trim()), onClose())} />
-        </label>
-        {f && (
-          <div className="meta">
-            {places(inEpisode)} in this episode, {inShow == null ? "counting the show…" : `${places(inShow)} in this show`}
-          </div>
-        )}
-        <div className="meta small muted">
-          Whole words only, any capitals. Shown in every transcript of {podcastTitle || "this show"} (the original stays underneath) and added to its
-          Names and terms, so new transcripts spell it right.
+    <Sheet label="Correct to" onClose={onClose}>
+      <div className="sheet-title">Correct to…</div>
+      <label className="bm-note">
+        <span className="muted small">The transcript says</span>
+        <input value={from} maxLength={60} onChange={(ev) => setFrom(ev.target.value)} />
+      </label>
+      <label className="bm-note">
+        <span className="muted small">Correct to</span>
+        <input autoFocus value={to} maxLength={60} onChange={(ev) => setTo(ev.target.value)} onKeyDown={(ev) => ev.key === "Enter" && ok && (terms.addFix(feedUrl, store.findPodcast(feedUrl), f, to.trim()), onClose())} />
+      </label>
+      {f && (
+        <div className="meta">
+          {places(inEpisode)} in this episode, {inShow == null ? "counting the show…" : `${places(inShow)} in this show`}
         </div>
-        {!t.available && <div className="meta small error">Not set up yet: run 021_podcast_terms.sql in the Supabase SQL Editor.</div>}
-        <div className="actions">
-          <button
-            className="primary"
-            disabled={!ok}
-            onClick={() => {
-              terms.addFix(feedUrl, store.findPodcast(feedUrl), f, to.trim());
-              onClose();
-            }}
-          >
-            Correct
-          </button>
-          <button onClick={onClose}>Cancel</button>
-        </div>
+      )}
+      <div className="meta small muted">
+        Whole words only, any capitals. Shown in every transcript of {podcastTitle || "this show"} (the original stays underneath) and added to its
+        Names and terms, so new transcripts spell it right.
       </div>
-    </div>
+      {!t.available && <div className="meta small error">Not set up yet: run 021_podcast_terms.sql in the Supabase SQL Editor.</div>}
+      <div className="actions">
+        <button
+          className="primary"
+          disabled={!ok}
+          onClick={() => {
+            terms.addFix(feedUrl, store.findPodcast(feedUrl), f, to.trim());
+            onClose();
+          }}
+        >
+          Correct
+        </button>
+        <button onClick={onClose}>Cancel</button>
+      </div>
+    </Sheet>
   );
 }
 
 /** A fixed word: what the transcript said, with Remove. */
 export function FixedWordSheet({ feedUrl, podcastTitle, original, shown, onClose }: { feedUrl: string; podcastTitle: string; original: string; shown: string; onClose: () => void }) {
   return (
-    <div className="scrim" onClick={onClose}>
-      <div className="sheet" role="dialog" aria-label="Word fix" onClick={(ev) => ev.stopPropagation()}>
-        <div className="sheet-title">{shown}</div>
-        <div className="meta">
-          The transcript said “{original}”. Your fix shows “{shown}” in every transcript of {podcastTitle || "this show"}.
-        </div>
-        <div className="actions">
-          <button
-            onClick={() => {
-              terms.removeFix(feedUrl, original);
-              onClose();
-            }}
-          >
-            Remove this fix
-          </button>
-          <button className="primary" onClick={onClose}>
-            Close
-          </button>
-        </div>
+    <Sheet label="Word fix" onClose={onClose}>
+      <div className="sheet-title">{shown}</div>
+      <div className="meta">
+        The transcript said “{original}”. Your fix shows “{shown}” in every transcript of {podcastTitle || "this show"}.
       </div>
-    </div>
+      <div className="actions">
+        <button
+          onClick={() => {
+            terms.removeFix(feedUrl, original);
+            onClose();
+          }}
+        >
+          Remove this fix
+        </button>
+        <button className="primary" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </Sheet>
   );
 }
 

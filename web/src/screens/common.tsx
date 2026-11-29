@@ -278,98 +278,98 @@ export function EpisodeSheet({
           </button>
         </div>
       )}
-        <div className="sheet-title">{e.title}</div>
-        {extras?.chips && extras.chips.length > 0 && (
-          <div className="chips">
-            {extras.chips.map((c) => (
-              <span key={c} className="chip">
-                {c}
-              </span>
-            ))}
-            {extras.rerunNote && <span className="muted small">{extras.rerunNote}</span>}
-          </div>
-        )}
-        <div className="meta">
-          {podcastTitle ? (
-            <>
-              <PodcastLink feedUrl={e.feed_url} title={podcastTitle} />
-              {episodeMeta(e) ? ` • ${episodeMeta(e)}` : ""}
-            </>
-          ) : (
-            episodeMeta(e)
-          )}
+      <div className="sheet-title">{e.title}</div>
+      {extras?.chips && extras.chips.length > 0 && (
+        <div className="chips">
+          {extras.chips.map((c) => (
+            <span key={c} className="chip">
+              {c}
+            </span>
+          ))}
+          {extras.rerunNote && <span className="muted small">{extras.rerunNote}</span>}
         </div>
+      )}
+      <div className="meta">
+        {podcastTitle ? (
+          <>
+            <PodcastLink feedUrl={e.feed_url} title={podcastTitle} />
+            {episodeMeta(e) ? ` • ${episodeMeta(e)}` : ""}
+          </>
+        ) : (
+          episodeMeta(e)
+        )}
+      </div>
+      <div className="actions">
+        <button onClick={act(() => playEpisode(e, feed))}>Play</button>
+        {e.queue_position == null ? (
+          <>
+            <button onClick={triage(() => store.queueNext(e, feed))}>Play next</button>
+            <button onClick={triage(() => store.queueLast(e, feed))}>Play last</button>
+          </>
+        ) : (
+          <>
+            <button onClick={act(() => store.moveInQueue(e.id, 0))}>Move to top</button>
+            <button onClick={act(() => store.moveInQueue(e.id, store.queue().length))}>Move to bottom</button>
+            <button onClick={act(() => store.removeFromQueue(e))}>Remove from queue</button>
+          </>
+        )}
+        <button onClick={act(() => store.setPlayed(e, !e.played, feed))}>{e.played ? "Mark unplayed" : "Mark played"}</button>
+        {e.in_inbox && <button onClick={triage(() => store.archive(e))}>Archive</button>}
+        {/* Row 36 (D10): a keep-flag, synced with the phone. */}
+        <button onClick={() => store.setStarred(e, !e.starred, feed)} aria-pressed={!!e.starred}>
+          {e.starred ? "★ Starred" : "☆ Star"}
+        </button>
+        <button onClick={() => setSending(true)}>Send to a friend</button>
+      </div>
+      {people.length > 0 && (
         <div className="actions">
-          <button onClick={act(() => playEpisode(e, feed))}>Play</button>
-          {e.queue_position == null ? (
-            <>
-              <button onClick={triage(() => store.queueNext(e, feed))}>Play next</button>
-              <button onClick={triage(() => store.queueLast(e, feed))}>Play last</button>
-            </>
-          ) : (
-            <>
-              <button onClick={act(() => store.moveInQueue(e.id, 0))}>Move to top</button>
-              <button onClick={act(() => store.moveInQueue(e.id, store.queue().length))}>Move to bottom</button>
-              <button onClick={act(() => store.removeFromQueue(e))}>Remove from queue</button>
-            </>
-          )}
-          <button onClick={act(() => store.setPlayed(e, !e.played, feed))}>{e.played ? "Mark unplayed" : "Mark played"}</button>
-          {e.in_inbox && <button onClick={triage(() => store.archive(e))}>Archive</button>}
-          {/* Row 36 (D10): a keep-flag, synced with the phone. */}
-          <button onClick={() => store.setStarred(e, !e.starred, feed)} aria-pressed={!!e.starred}>
-            {e.starred ? "★ Starred" : "☆ Star"}
-          </button>
-          <button onClick={() => setSending(true)}>Send to a friend</button>
+          {[...new Set(people.map((p) => p.name))].slice(0, 4).map((name) => (
+            <button key={name} title="Their new episodes on other shows show up in Friends and alerts" onClick={act(() => void social.follow(name).catch(() => {}))}>
+              Follow {name}
+            </button>
+          ))}
         </div>
-        {people.length > 0 && (
-          <div className="actions">
-            {[...new Set(people.map((p) => p.name))].slice(0, 4).map((name) => (
-              <button key={name} title="Their new episodes on other shows show up in Friends and alerts" onClick={act(() => void social.follow(name).catch(() => {}))}>
-                Follow {name}
-              </button>
-            ))}
-          </div>
-        )}
-        {extras?.partButton && extras.earlierParts && extras.earlierParts.length > 0 && (
-          <div className="actions">
+      )}
+      {extras?.partButton && extras.earlierParts && extras.earlierParts.length > 0 && (
+        <div className="actions">
+          <button
+            onClick={triage(() => {
+              const all = store.getState().episodes;
+              const order = queueEarlierFirst(store.queue().map((q) => q.id), e.id, extras.earlierParts!);
+              // Earlier parts and this one join the queue (and leave New Episodes) in that order.
+              store.queueManyAt(order, [...extras.earlierParts!, e.id].map((id) => all.get(id) ?? (id === e.id ? e : undefined)).filter((x): x is EpisodeRow => !!x));
+            })}
+          >
+            {extras.partButton}
+          </button>
+        </div>
+      )}
+      {(older?.rows.length || newer?.rows.length) ? (
+        <div className="actions">
+          {/* The list is newest first, so newer episodes are above this one and older below. */}
+          {!!newer?.rows.length && <button onClick={() => markRangePlayed("newer")}>Mark newer played</button>}
+          {!!older?.rows.length && <button onClick={() => markRangePlayed("older")}>Mark older played</button>}
+        </div>
+      ) : null}
+      {n.available && (
+        <div className="actions">
+          <button onClick={act(() => navHolder.current?.open({ name: "transcript", episodeId: e.id }))}>
+            {transcribing?.kind === "running" ? "Transcript (transcribing…)" : bookmarkCount ? `Transcript · ${bookmarkCount} bookmark${bookmarkCount === 1 ? "" : "s"}` : "Transcript"}
+          </button>
+          {!hasTranscript && !e.transcript_url && transcribing?.kind !== "running" && (
             <button
-              onClick={triage(() => {
-                const all = store.getState().episodes;
-                const order = queueEarlierFirst(store.queue().map((q) => q.id), e.id, extras.earlierParts!);
-                // Earlier parts and this one join the queue (and leave New Episodes) in that order.
-                store.queueManyAt(order, [...extras.earlierParts!, e.id].map((id) => all.get(id) ?? (id === e.id ? e : undefined)).filter((x): x is EpisodeRow => !!x));
+              title="Uses your free Deepgram credit; keep the page open while it runs (about a minute)"
+              onClick={act(() => {
+                void notes.transcribeWithGemini(e);
+                navHolder.current?.open({ name: "transcript", episodeId: e.id });
               })}
             >
-              {extras.partButton}
+              Transcribe
             </button>
-          </div>
-        )}
-        {(older?.rows.length || newer?.rows.length) ? (
-          <div className="actions">
-            {/* The list is newest first, so newer episodes are above this one and older below. */}
-            {!!newer?.rows.length && <button onClick={() => markRangePlayed("newer")}>Mark newer played</button>}
-            {!!older?.rows.length && <button onClick={() => markRangePlayed("older")}>Mark older played</button>}
-          </div>
-        ) : null}
-        {n.available && (
-          <div className="actions">
-            <button onClick={act(() => navHolder.current?.open({ name: "transcript", episodeId: e.id }))}>
-              {transcribing?.kind === "running" ? "Transcript (transcribing…)" : bookmarkCount ? `Transcript · ${bookmarkCount} bookmark${bookmarkCount === 1 ? "" : "s"}` : "Transcript"}
-            </button>
-            {!hasTranscript && !e.transcript_url && transcribing?.kind !== "running" && (
-              <button
-                title="Uses your free Deepgram credit; keep the page open while it runs (about a minute)"
-                onClick={act(() => {
-                  void notes.transcribeWithGemini(e);
-                  navHolder.current?.open({ name: "transcript", episodeId: e.id });
-                })}
-              >
-                Transcribe
-              </button>
-            )}
-          </div>
-        )}
-        <div className="notes" dangerouslySetInnerHTML={{ __html: safeHtml(e.description) }} />
+          )}
+        </div>
+      )}
+      <div className="notes" dangerouslySetInnerHTML={{ __html: safeHtml(e.description) }} />
     </Sheet>
   );
 }

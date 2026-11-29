@@ -6,7 +6,7 @@ import * as store from "../store";
 import * as social from "../social";
 import type { EpisodeRow } from "../types";
 import { formatClock } from "../util";
-import { Art, type Nav } from "./common";
+import { Art, Sheet, type Nav } from "./common";
 import { Glyph } from "./Icons";
 
 type Take = "play" | "next" | "last";
@@ -362,61 +362,59 @@ export function SendDialog({ e, podcastTitle, imageUrl, startMs, endMs, onClose 
     }
   };
   return (
-    <div className="scrim" onClick={onClose}>
-      <div className="sheet" role="dialog" aria-label="Send to a friend" onClick={(ev) => ev.stopPropagation()}>
-        <div className="sheet-title">Send to a friend</div>
-        <div className="meta">
-          {e.title}
-          {podcastTitle ? ` · ${podcastTitle}` : ""}
-        </div>
-        <div className="fy-body">
-          {made ? (
-            <>
-              <p className="small">Link copied. It opens only for signed-in Earshot accounts:</p>
-              <input readOnly value={made} onFocus={(ev) => ev.target.select()} />
-            </>
-          ) : (
-            <>
-              {!on && (
-                <div className="fy-add">
-                  <span className="small muted">To send to friends, turn on Send to a friend with the name they'll see:</span>
-                  <input value={myName} maxLength={40} placeholder="Your name" onChange={(ev) => setMyName(ev.target.value)} />
-                  <button disabled={!myName.trim()} onClick={() => void social.saveProfile(myName, true).catch((err) => setMsg(errText(err)))}>
-                    Turn on
-                  </button>
-                </div>
-              )}
-              {on && !soc.friends.length && <p className="small muted">No friends have turned on Send to a friend yet. You can still make a link.</p>}
-              {on &&
-                soc.friends.map((f) => (
-                  <label key={f.user_id} className="fy-row">
-                    <input type="radio" name="to" checked={to === f.user_id} onChange={() => setTo(f.user_id)} /> {f.display_name}
-                  </label>
-                ))}
-              <label className="fy-row">
-                <input type="radio" name="to" checked={to === "link"} onChange={() => setTo("link")} /> A link instead (opens only for Earshot accounts)
-              </label>
-              {startMs > 0 && (
-                <label className="fy-row">
-                  <input type="checkbox" checked={atMoment} onChange={(ev) => setAtMoment(ev.target.checked)} />{" "}
-                  {endMs != null ? `This moment (${formatClock(startMs)} to ${formatClock(endMs)})` : `Start at ${formatClock(startMs)}`}
-                </label>
-              )}
-              <textarea value={note} maxLength={500} rows={2} placeholder="Note (optional)" onChange={(ev) => setNote(ev.target.value)} />
-            </>
-          )}
-          {msg && <p className="error small">{msg}</p>}
-        </div>
-        <div className="actions">
-          {!made && (
-            <button className="primary" disabled={busy || !to} onClick={() => void send()}>
-              {to === "link" ? "Make link" : "Send"}
-            </button>
-          )}
-          <button onClick={onClose}>{made ? "Done" : "Cancel"}</button>
-        </div>
+    <Sheet label="Send to a friend" onClose={onClose}>
+      <div className="sheet-title">Send to a friend</div>
+      <div className="meta">
+        {e.title}
+        {podcastTitle ? ` · ${podcastTitle}` : ""}
       </div>
-    </div>
+      <div className="fy-body">
+        {made ? (
+          <>
+            <p className="small">Link copied. It opens only for signed-in Earshot accounts:</p>
+            <input readOnly value={made} onFocus={(ev) => ev.target.select()} />
+          </>
+        ) : (
+          <>
+            {!on && (
+              <div className="fy-add">
+                <span className="small muted">To send to friends, turn on Send to a friend with the name they'll see:</span>
+                <input value={myName} maxLength={40} placeholder="Your name" onChange={(ev) => setMyName(ev.target.value)} />
+                <button disabled={!myName.trim()} onClick={() => void social.saveProfile(myName, true).catch((err) => setMsg(errText(err)))}>
+                  Turn on
+                </button>
+              </div>
+            )}
+            {on && !soc.friends.length && <p className="small muted">No friends have turned on Send to a friend yet. You can still make a link.</p>}
+            {on &&
+              soc.friends.map((f) => (
+                <label key={f.user_id} className="fy-row">
+                  <input type="radio" name="to" checked={to === f.user_id} onChange={() => setTo(f.user_id)} /> {f.display_name}
+                </label>
+              ))}
+            <label className="fy-row">
+              <input type="radio" name="to" checked={to === "link"} onChange={() => setTo("link")} /> A link instead (opens only for Earshot accounts)
+            </label>
+            {startMs > 0 && (
+              <label className="fy-row">
+                <input type="checkbox" checked={atMoment} onChange={(ev) => setAtMoment(ev.target.checked)} />{" "}
+                {endMs != null ? `This moment (${formatClock(startMs)} to ${formatClock(endMs)})` : `Start at ${formatClock(startMs)}`}
+              </label>
+            )}
+            <textarea value={note} maxLength={500} rows={2} placeholder="Note (optional)" onChange={(ev) => setNote(ev.target.value)} />
+          </>
+        )}
+        {msg && <p className="error small">{msg}</p>}
+      </div>
+      <div className="actions">
+        {!made && (
+          <button className="primary" disabled={busy || !to} onClick={() => void send()}>
+            {to === "link" ? "Make link" : "Send"}
+          </button>
+        )}
+        <button onClick={onClose}>{made ? "Done" : "Cancel"}</button>
+      </div>
+    </Sheet>
   );
 }
 

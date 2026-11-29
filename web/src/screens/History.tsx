@@ -8,7 +8,7 @@ import * as H from "../history";
 import * as player from "../player";
 import * as store from "../store";
 import { formatClock, formatDuration } from "../util";
-import { PodcastLink, playEpisode, type Nav } from "./common";
+import { PodcastLink, Sheet, playEpisode, type Nav } from "./common";
 import { Glyph } from "./Icons";
 
 const time = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
@@ -198,29 +198,27 @@ function HistorySheet({ episodeId, onClose }: { episodeId: string; onClose: () =
   };
 
   return (
-    <div className="scrim" role="presentation" onClick={onClose}>
-      <div className="sheet history-sheet" role="dialog" aria-label="Where was I" onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-title">Where was I</div>
-        {error && <div className="meta error">{error}</div>}
-        {points == null && <div className="meta">Loading…</div>}
-        {points && !points.length && !error && <div className="meta">No earlier places in this episode yet. Places where you stopped or started listening show up here.</div>}
-        {points?.map((pt) => (
-          <button key={`${pt.at}-${pt.kind}-${pt.positionMs}`} className="row history-point" title={`Go to ${formatClock(pt.positionMs)}`} onClick={() => go(pt.positionMs)}>
-            <span className="time">{formatClock(pt.positionMs)}</span>
-            <span className="row-main">
-              <span className="title">
-                {pt.kind === "STOPPED" ? "Stopped here" : pt.kind === "STARTED" ? "Started here" : `Jumped to ${formatClock(pt.toMs ?? 0)}`} ({pt.kind === "LEFT" ? pt.detail : H.deviceLabel(pt.detail).toLowerCase()})
-              </span>
-              <span className="meta">{whenLabel(pt.at)}</span>
+    <Sheet label="Where was I" className="history-sheet" onClose={onClose}>
+      <div className="sheet-title">Where was I</div>
+      {error && <div className="meta error">{error}</div>}
+      {points == null && <div className="meta">Loading…</div>}
+      {points && !points.length && !error && <div className="meta">No earlier places in this episode yet. Places where you stopped or started listening show up here.</div>}
+      {points?.map((pt) => (
+        <button key={`${pt.at}-${pt.kind}-${pt.positionMs}`} className="row history-point" title={`Go to ${formatClock(pt.positionMs)}`} onClick={() => go(pt.positionMs)}>
+          <span className="time">{formatClock(pt.positionMs)}</span>
+          <span className="row-main">
+            <span className="title">
+              {pt.kind === "STOPPED" ? "Stopped here" : pt.kind === "STARTED" ? "Started here" : `Jumped to ${formatClock(pt.toMs ?? 0)}`} ({pt.kind === "LEFT" ? pt.detail : H.deviceLabel(pt.detail).toLowerCase()})
             </span>
-          </button>
-        ))}
-        <div className="actions">
-          <button className="text" onClick={onClose}>
-            Close
-          </button>
-        </div>
+            <span className="meta">{whenLabel(pt.at)}</span>
+          </span>
+        </button>
+      ))}
+      <div className="actions">
+        <button className="text" onClick={onClose}>
+          Close
+        </button>
       </div>
-    </div>
+    </Sheet>
   );
 }
