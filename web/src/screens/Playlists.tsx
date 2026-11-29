@@ -252,6 +252,10 @@ function PlaylistEditor({ title, name: initialName, filters, onSave, onClose }: 
             <input type="checkbox" checked={f.downloaded} onChange={(e) => set({ downloaded: e.target.checked })} />
             Downloaded only (the phone; ignored here)
           </label>
+          <label className="tick">
+            <input type="checkbox" checked={!!f.starred} onChange={(e) => set({ starred: e.target.checked })} />
+            Starred only
+          </label>
           <div>
             <div className="form-label">
               Podcasts <span className="muted small">{f.podcasts.length ? `${f.podcasts.length} chosen` : "none ticked = all"}</span>

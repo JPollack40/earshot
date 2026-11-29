@@ -60,7 +60,7 @@ export function episodeMeta(e: EpisodeRow, podcastTitle?: string): string {
     : e.position_ms > 0 && e.duration_ms > 0
       ? `${formatDuration(e.duration_ms - e.position_ms)} left`
       : formatDuration(e.duration_ms);
-  return [podcastTitle, episodeBadge(e.season, e.episode_no), formatDate(e.pub_date), time].filter(Boolean).join(" • ");
+  return [e.starred ? "★" : "", podcastTitle, episodeBadge(e.season, e.episode_no), formatDate(e.pub_date), time].filter(Boolean).join(" • ");
 }
 
 /** "S2 E14", "E14" or "" (phase 10, as on the phone). */

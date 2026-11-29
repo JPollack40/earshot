@@ -539,6 +539,18 @@ export function setQueueOrder(ids: string[]) {
   emit();
 }
 
+/** D12: "Queue part 1 first": [rows] join the queue (leaving New Episodes), which becomes [order]. */
+export function queueManyAt(order: string[], rows: EpisodeRow[]) {
+  for (const r of rows) {
+    const cur = known(r);
+    ensurePodcastFor(cur);
+    state.episodes.set(cur.id, cur);
+    putEpisode({ ...cur, in_inbox: false, queue_position: order.indexOf(cur.id) });
+  }
+  writeQueue(order.filter((id) => state.episodes.has(id)));
+  emit();
+}
+
 /** D6: archives several New Episodes at once. */
 export function archiveMany(rows: EpisodeRow[]) {
   for (const r of rows) {
