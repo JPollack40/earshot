@@ -333,7 +333,7 @@ fun EpisodeSheet(
     // After Queue / Archive: the next episode (D8), else close.
     val afterTriage: () -> Unit = stepper?.advance ?: onDismiss
     val linkColor = MaterialTheme.colorScheme.primary
-    val notes = remember(e.description, onTimestamp != null) {
+    val showNotes = remember(e.description, onTimestamp != null) {
         val html = AnnotatedString.fromHtml(e.description)
         if (onTimestamp == null) html else com.earshot.app.ui.linkTimestamps(html, e.durationMs, linkColor) { ms -> onDismiss(); onTimestamp(ms) }
     }
@@ -549,7 +549,7 @@ fun EpisodeSheet(
             Spacer(Modifier.height(12.dp))
             HorizontalDivider()
             Spacer(Modifier.height(12.dp))
-            Text(notes, style = MaterialTheme.typography.bodyMedium)
+            Text(showNotes, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
