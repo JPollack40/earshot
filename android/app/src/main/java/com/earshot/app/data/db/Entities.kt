@@ -256,6 +256,23 @@ data class Listen(
 )
 
 /**
+ * Row 34 (B2): the jump record. Every seek of the playing episode on this phone: when, from, to and
+ * why ([com.earshot.app.data.history.JumpCause]); [device] is "car" while Android Auto is connected,
+ * else "phone". Kept on the phone only (never synced: it is a fine-grained attention record), and
+ * trimmed to [com.earshot.app.data.history.JumpKeep.DAYS] days. v15.
+ */
+@Entity(tableName = "jumps", indices = [Index("episodeId"), Index("at")])
+data class Jump(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val episodeId: String,
+    val at: Long,
+    val fromMs: Long,
+    val toMs: Long,
+    val cause: String,
+    val device: String,
+)
+
+/**
  * A result made from an episode's transcript by the "ai" edge function (v9, phase 11), one per
  * episode and [kind]: "chapters", "summary" or "ads". [dataJson] is the stored shape (times in ms):
  *   chapters: {"chapters":[{"start":ms,"title":"..."}]}

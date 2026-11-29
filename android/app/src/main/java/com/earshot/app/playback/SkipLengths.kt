@@ -8,6 +8,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
+import com.earshot.app.data.history.JumpCause
 import com.google.common.collect.ImmutableList
 
 /**
@@ -57,7 +58,10 @@ class SkipLengthPlayer(player: Player) : ForwardingPlayer(player) {
             val same = mediaItems.size == mediaItemCount &&
                 mediaItems.indices.all { mediaItems[it].mediaId == getMediaItemAt(it).mediaId }
             if (same && startIndex == currentMediaItemIndex && state != Player.STATE_IDLE && state != Player.STATE_ENDED) {
-                if (kotlin.math.abs(startPositionMs - currentPosition) > 1_000) super.seekTo(startIndex, startPositionMs)
+                if (kotlin.math.abs(startPositionMs - currentPosition) > 1_000) {
+                    JumpHints.player(JumpCause.CHAPTER) // row 34: a chapter picked from the car's list
+                    super.seekTo(startIndex, startPositionMs)
+                }
                 return
             }
         }
@@ -66,7 +70,18 @@ class SkipLengthPlayer(player: Player) : ForwardingPlayer(player) {
 
     override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
         val jump = onJump
-        if (jump != null && mediaItemIndex != currentMediaItemIndex) jump(mediaItemIndex) else super.seekTo(mediaItemIndex, positionMs)
+        if (jump != null && mediaItemIndex != currentMediaItemIndex) {
+            jump(mediaItemIndex)
+        } else {
+            JumpHints.player(JumpCause.SEEK)
+            super.seekTo(mediaItemIndex, positionMs)
+        }
+    }
+
+    /** Row 34 (B2): a plain seek from a controller (the seek bar, the car's scrubber). */
+    override fun seekTo(positionMs: Long) {
+        JumpHints.player(JumpCause.SEEK)
+        super.seekTo(positionMs)
     }
 
     override fun seekToDefaultPosition(mediaItemIndex: Int) {
@@ -96,13 +111,15 @@ class SkipLengthPlayer(player: Player) : ForwardingPlayer(player) {
     override fun seekBack() {
         val from = currentPosition
         val raw = (from - backMs).coerceAtLeast(0)
-        seekTo(snapBack?.invoke(raw, from) ?: raw)
+        JumpHints.player(JumpCause.SKIP)
+        super.seekTo(snapBack?.invoke(raw, from) ?: raw)
     }
 
     override fun seekForward() {
         val target = currentPosition + forwardMs
         val d = duration
-        seekTo(if (d != C.TIME_UNSET) target.coerceAtMost(d) else target)
+        JumpHints.player(JumpCause.SKIP)
+        super.seekTo(if (d != C.TIME_UNSET) target.coerceAtMost(d) else target)
     }
 }
 

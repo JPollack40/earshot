@@ -648,6 +648,35 @@ interface ListenDao {
      */
     @Query("UPDATE listens SET dirty = 1, changedAt = :now WHERE changedAt = 0")
     suspend fun finishOrphans(now: Long): Int
+
+    /** Row 34 (B1): one episode's stretches, newest first, for the player's History chip. */
+    @Query("SELECT * FROM listens WHERE episodeId = :episodeId ORDER BY endedAt DESC LIMIT 200")
+    fun observeForEpisode(episodeId: String): Flow<List<Listen>>
+
+    /** Row 34 (D2): length and played state of every episode in the history, for "how far". */
+    @Query("SELECT id, durationMs, played FROM episodes WHERE id IN (SELECT DISTINCT episodeId FROM listens)")
+    suspend fun historyEpisodes(): List<HistoryEpisodeInfo>
+}
+
+/** Row 34 (B2): the phone's jump record. */
+@Dao
+interface JumpDao {
+    @Insert
+    suspend fun insert(j: Jump)
+
+    /** One episode's jumps, newest first. */
+    @Query("SELECT * FROM jumps WHERE episodeId = :episodeId ORDER BY at DESC LIMIT 200")
+    fun observeForEpisode(episodeId: String): Flow<List<Jump>>
+
+    @Query("DELETE FROM jumps WHERE at < :cutoff")
+    suspend fun deleteOlderThan(cutoff: Long): Int
+
+    /** Keeps only the newest [keep] rows. */
+    @Query("DELETE FROM jumps WHERE id NOT IN (SELECT id FROM jumps ORDER BY at DESC, id DESC LIMIT :keep)")
+    suspend fun trimTo(keep: Int): Int
+
+    @Query("SELECT COUNT(*) FROM jumps")
+    suspend fun count(): Int
 }
 
 @Dao
@@ -664,3 +693,5 @@ interface EpisodeAiDao {
 
 /** An episode's id and length (Stats page). */
 data class EpisodeLength(val id: String, val durationMs: Long)
+
+data class HistoryEpisodeInfo(val id: String, val durationMs: Long, val played: Boolean)

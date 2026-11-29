@@ -41,6 +41,7 @@ import com.earshot.app.R
 import com.earshot.app.data.AdTrim
 import com.earshot.app.data.ai.AdSkip
 import com.earshot.app.data.ai.AdSpan
+import com.earshot.app.data.history.JumpCause
 import com.earshot.app.data.ai.AiKinds
 import com.earshot.app.data.ai.EpisodeAiStore
 import com.earshot.app.data.PlaybackPrefs
@@ -105,6 +106,7 @@ class PlaybackService : MediaLibraryService() {
     private val app get() = application as EarshotApp
     private val repo get() = app.repository
     private val listening by lazy { ListeningLog(app) }
+    private val jumpLog by lazy { JumpLog(app) } // row 34 (B2)
 
     override fun onCreate() {
         super.onCreate()
@@ -140,6 +142,7 @@ class PlaybackService : MediaLibraryService() {
         player.addListener(listener)
         app.appScope.launch(Dispatchers.IO) { runCatching { StreamCache.dropStale(applicationContext) } }
         listening.finishOrphans()
+        jumpLog.trim()
         // Row 25 (A17): a sleep timer running when Android stopped the app comes back with its time left.
         app.player.restoreSleepTimer()
         skipPlayer = SkipLengthPlayer(player)
@@ -505,7 +508,7 @@ class PlaybackService : MediaLibraryService() {
         }
         if (extra > 0 && ep.podcastAdTrim == AdTrim.START && pos < extra - 1_000) {
             Log.i(TAG, "Ad trim: skipping the first ${extra / 1000} s")
-            player.seekTo(extra)
+            seekFor(JumpCause.AD, extra)
             adTrimReportedFor = null
             reportAdTrim(id, "Skipped ${mmss(extra)} of inserted ads at the start")
             return
@@ -530,7 +533,7 @@ class PlaybackService : MediaLibraryService() {
                     finishCurrent(id, playNext = true, atEnd = false)
                 } else {
                     Log.i(TAG, "Skipping ad: $pos -> $to ms")
-                    player.seekTo(to)
+                    seekFor(JumpCause.AD, to)
                 }
                 return
             }
@@ -541,7 +544,7 @@ class PlaybackService : MediaLibraryService() {
             finishCurrent(id, playNext = true, atEnd = false)
         } else {
             Log.i(TAG, "Skipping chapter: $pos -> $target ms")
-            player.seekTo(target)
+            seekFor(JumpCause.CHAPTER_SKIP, target)
         }
     }
 
@@ -667,7 +670,7 @@ class PlaybackService : MediaLibraryService() {
         sayAgainFor = id
         sayAgainUntil = pos
         player.setPlaybackSpeed(SAY_AGAIN_SPEED)
-        player.seekTo(from)
+        seekFor(JumpCause.SAY_AGAIN, from)
         if (!player.playWhenReady) player.play()
     }
 
@@ -767,7 +770,7 @@ class PlaybackService : MediaLibraryService() {
         // Phase 19: to a sentence start when there's one within 3 s more.
         val to = snapToSentence((from - back).coerceAtLeast(0), from, maxExtraMs = 3_000)
         Log.i(TAG, "Resume rewind: back ${back / 1000} s after ${(SystemClock.elapsedRealtime() - at) / 1000} s" + if (pausedByInterruption) " (interrupted)" else "")
-        player.seekTo(to)
+        seekFor(JumpCause.RESUME, to)
         pausedAt = 0L // the seek above isn't a listener's choice; nothing more to do
     }
 
@@ -808,6 +811,12 @@ class PlaybackService : MediaLibraryService() {
         return AdSkip.BUTTON
     }
 
+    /** Row 34 (B2): a seek of the service's own, noted in the jump record with its [cause]. */
+    private fun seekFor(cause: String, toMs: Long) {
+        JumpHints.service(cause)
+        player.seekTo(toMs)
+    }
+
     private fun buttons() = PlayerButtons.all(prefs.skipBackMs, prefs.skipForwardMs, bookmarkFlash, skipAd = adNow != null)
 
     /** Phase 13: the found ad playing now when ads are on Manual (the car shows Skip ad), else null. */
@@ -831,7 +840,7 @@ class PlaybackService : MediaLibraryService() {
         val to = AdSkip.skipTarget(ads, player.currentPosition) ?: return
         val duration = player.duration
         Log.i(TAG, "Skip ad (button): ${player.currentPosition} -> $to ms")
-        if (duration > 0 && to >= duration - 500) finishCurrent(id, playNext = true, atEnd = false) else player.seekTo(to)
+        if (duration > 0 && to >= duration - 500) finishCurrent(id, playNext = true, atEnd = false) else seekFor(JumpCause.AD, to)
         updateAdButton()
     }
 
@@ -847,7 +856,7 @@ class PlaybackService : MediaLibraryService() {
         val to = AdSkip.nextTarget(ads, pos) ?: return false
         val duration = player.duration
         Log.i(TAG, "Smart Next: in an ad at $pos ms, jumping to ${if (to >= AdSkip.TO_END) "the end" else "$to ms"}")
-        if (to >= AdSkip.TO_END || (duration > 0 && to >= duration - 500)) finishCurrent(id, playNext = true, atEnd = false) else player.seekTo(to)
+        if (to >= AdSkip.TO_END || (duration > 0 && to >= duration - 500)) finishCurrent(id, playNext = true, atEnd = false) else seekFor(JumpCause.AD, to)
         updateAdButton()
         return true
     }
@@ -1096,6 +1105,13 @@ class PlaybackService : MediaLibraryService() {
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
             // A seek or skip while paused means the listener chose where to carry on: don't rewind from there.
             if (!player.isPlaying) pausedAt = 0L
+            // Row 34 (B2): every seek within the playing episode goes into the jump record.
+            if (reason == Player.DISCONTINUITY_REASON_SEEK && oldPosition.mediaItemIndex == newPosition.mediaItemIndex) {
+                val id = newPosition.mediaItem?.mediaId
+                if (!id.isNullOrEmpty() && id == oldPosition.mediaItem?.mediaId) {
+                    jumpLog.onSeek(id, oldPosition.positionMs, newPosition.positionMs, inCar())
+                }
+            }
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
@@ -1380,6 +1396,19 @@ class PlaybackService : MediaLibraryService() {
                     "setItem=${result.availablePlayerCommands.contains(Player.COMMAND_SET_MEDIA_ITEM)}",
             )
             return Futures.immediateFuture(result)
+        }
+
+        /**
+         * Row 34 (B2): a headset, earbud or steering-wheel button. Only noted, for the jump record's
+         * cause; returning false leaves the handling to Media3 as before.
+         */
+        override fun onMediaButtonEvent(
+            session: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo,
+            intent: Intent,
+        ): Boolean {
+            JumpHints.mediaButton()
+            return false
         }
 
         @Deprecated("Still called by Media3 1.11; used only to log voice commands.")

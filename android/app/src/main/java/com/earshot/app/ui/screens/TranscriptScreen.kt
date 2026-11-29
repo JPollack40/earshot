@@ -250,7 +250,7 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
                                     else -> MaterialTheme.colorScheme.surface
                                 },
                             )
-                            .then(if (t.timed) Modifier.clickable { follow = true; vm.playAt(episodeId, seg.startMs) } else Modifier)
+                            .then(if (t.timed) Modifier.clickable { follow = true; vm.playAt(episodeId, seg.startMs, com.earshot.app.data.history.JumpCause.TRANSCRIPT) } else Modifier)
                             .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
