@@ -22,7 +22,7 @@ Edge Functions > the function > Code, paste the file, Deploy updates. Secrets li
 
 | Function | What | Secrets |
 |---|---|---|
-| `podcast-search` | Podcast Index search for the Add screen | `PODCASTINDEX_KEY`, `PODCASTINDEX_SECRET` |
+| `podcast-search` | Podcast Index search for the Add screen, and (row 38) one feed by id for podcastindex.org links (`?feedid=`) | `PODCASTINDEX_KEY`, `PODCASTINDEX_SECRET` |
 | `feed-proxy` | Fetches feeds and chapters for the web player (browsers can't read most feeds directly) | none |
 | `transcribe` | Transcribes an episode on demand with Deepgram Nova-3 | `DEEPGRAM_API_KEY` |
 | `ai` | Gemini from the transcript: summary, chapters, ads, Ask about this episode, bookmark titles | `GEMINI_API_KEY`, optional `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` |

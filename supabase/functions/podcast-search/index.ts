@@ -8,6 +8,10 @@
 //       with header  apikey: <the project's publishable key>
 // Returns: { results: [{ title, author, feedUrl, artworkUrl, episodeCount, itunesId }] }
 //
+// Row 38 (Add by link): GET ...?feedid=<Podcast Index feed id>[&episodeid=<episode id>]
+// Returns: { results: [that one feed], episode: { guid, title, enclosureUrl } | null }
+// (podcastindex.org/podcast/<feed id> links; API docs: /podcasts/byfeedid and /episodes/byid)
+//
 // Podcast Index auth (docs: podcastindex-org.github.io/docs-api, "Authentication"):
 //   X-Auth-Key, X-Auth-Date (unix seconds), User-Agent, Authorization = sha1(key + secret + date) as lowercase hex.
 
@@ -54,27 +58,73 @@ Deno.serve(async (req: Request) => {
   if (req.method !== "GET") return json({ error: "Use GET" }, 405);
   if (!hasProjectKey(req)) return json({ error: "Missing or unknown apikey" }, 401);
 
-  const q = new URL(req.url).searchParams.get("q")?.trim() ?? "";
-  if (!q) return json({ results: [] });
+  const params = new URL(req.url).searchParams;
+  const q = params.get("q")?.trim() ?? "";
+  const feedId = params.get("feedid")?.trim() ?? "";
+  const episodeId = params.get("episodeid")?.trim() ?? "";
+  if (!q && !feedId) return json({ results: [] });
+  if (feedId && !/^\d+$/.test(feedId)) return json({ error: "feedid must be a number" }, 400);
+  if (episodeId && !/^\d+$/.test(episodeId)) return json({ error: "episodeid must be a number" }, 400);
 
   const key = Deno.env.get("PODCASTINDEX_KEY");
   const secret = Deno.env.get("PODCASTINDEX_SECRET");
   if (!key || !secret) return json({ error: "PODCASTINDEX_KEY / PODCASTINDEX_SECRET secrets are not set" }, 500);
 
-  const date = Math.floor(Date.now() / 1000).toString();
-  const url = `${API}/search/byterm?q=${encodeURIComponent(q)}&max=40`;
-  const res = await fetch(url, {
-    headers: {
-      "User-Agent": "Earshot/0.1",
-      "X-Auth-Key": key,
-      "X-Auth-Date": date,
-      "Authorization": await sha1Hex(key + secret + date),
-    },
-  });
-  if (!res.ok) return json({ error: `Podcast Index returned HTTP ${res.status}` }, 502);
+  // deno-lint-ignore no-explicit-any
+  async function pi(path: string): Promise<any> {
+    const date = Math.floor(Date.now() / 1000).toString();
+    const res = await fetch(`${API}${path}`, {
+      headers: {
+        "User-Agent": "Earshot/0.1",
+        "X-Auth-Key": key!,
+        "X-Auth-Date": date,
+        "Authorization": await sha1Hex(key! + secret! + date),
+      },
+    });
+    if (!res.ok) throw new Error(`Podcast Index returned HTTP ${res.status}`);
+    return await res.json();
+  }
+
+  if (feedId) {
+    // Row 38: one feed by its Podcast Index id (and optionally one episode), for podcastindex.org links.
+    try {
+      const d = await pi(`/podcasts/byfeedid?id=${feedId}`);
+      const f = d?.feed;
+      if (!f || typeof f.url !== "string" || !f.url) return json({ results: [], episode: null });
+      let episode = null;
+      if (episodeId) {
+        try {
+          const e = (await pi(`/episodes/byid?id=${episodeId}`))?.episode;
+          if (e && (e.feedId === undefined || String(e.feedId) === feedId)) {
+            episode = { guid: e.guid ?? null, title: e.title ?? null, enclosureUrl: e.enclosureUrl ?? null };
+          }
+        } catch (_) {
+          // the show still opens without the episode
+        }
+      }
+      return json({
+        results: [{
+          title: f.title ?? "",
+          author: f.author || f.ownerName || "",
+          feedUrl: f.url,
+          artworkUrl: f.artwork || f.image || null,
+          episodeCount: typeof f.episodeCount === "number" ? f.episodeCount : null,
+          itunesId: typeof f.itunesId === "number" ? f.itunesId : null,
+        }],
+        episode,
+      });
+    } catch (e) {
+      return json({ error: String((e as Error).message ?? e) }, 502);
+    }
+  }
 
   // deno-lint-ignore no-explicit-any
-  const data: any = await res.json();
+  let data: any;
+  try {
+    data = await pi(`/search/byterm?q=${encodeURIComponent(q)}&max=40`);
+  } catch (e) {
+    return json({ error: String((e as Error).message ?? e) }, 502);
+  }
   // deno-lint-ignore no-explicit-any
   const feeds: any[] = Array.isArray(data?.feeds) ? data.feeds : [];
   const seen = new Set<string>();
