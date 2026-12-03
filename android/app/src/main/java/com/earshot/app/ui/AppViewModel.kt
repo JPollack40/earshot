@@ -1083,8 +1083,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Play (or resume) a book from its first unfinished part. */
     fun playBook(podcastId: Long) {
         viewModelScope.launch {
-            val part = app.books.currentPart(podcastId) ?: return@launch
-            if (part.episode.played) repo.setPlayed(part.episode.id, false)
+            val part = app.books.startPart(podcastId) ?: return@launch
             player.play(part)
             showPlayer = true
         }

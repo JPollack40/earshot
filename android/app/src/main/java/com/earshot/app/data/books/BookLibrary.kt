@@ -219,10 +219,26 @@ class BookLibrary(private val app: EarshotApp) {
         return parts.firstOrNull { it.episode.id == id }
     }
 
+    /**
+     * A finished book starts again: every part is unplayed and back at its start, so the parts after
+     * the first one follow on (the next part is the first *unplayed* one). Returns where to start.
+     */
+    suspend fun startPart(podcastId: Long): EpisodeWithPodcast? {
+        val parts = episodes.getBookParts(podcastId)
+        if (parts.isNotEmpty() && parts.all { it.episode.played }) {
+            val now = System.currentTimeMillis()
+            for (p in parts) {
+                app.repository.setPlayed(p.episode.id, false)
+                episodes.savePosition(p.episode.id, 0, now)
+            }
+            return episodes.getBookParts(podcastId).firstOrNull()
+        }
+        return currentPart(podcastId)
+    }
+
     /** "Add to queue" on a book: its current part joins the end of the queue. */
     suspend fun queue(podcastId: Long): EpisodeWithPodcast? {
-        val part = currentPart(podcastId) ?: return null
-        if (part.episode.played) app.repository.setPlayed(part.episode.id, false)
+        val part = startPart(podcastId) ?: return null
         app.repository.queueLast(part.episode.id)
         return part
     }

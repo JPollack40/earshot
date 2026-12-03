@@ -594,6 +594,7 @@ class PlaybackService : MediaLibraryService() {
 
     private val chapterWatch = ChapterEndWatch()
     private var chapterSwitching = false
+    private var chapterCheckedAt = 0L
 
     /**
      * Called every half second while playing. When playback runs on into the next chapter of a file
@@ -612,8 +613,13 @@ class PlaybackService : MediaLibraryService() {
             return
         }
         val starts = chapters.map { it.startMs }
-        // Two checks are half a second apart: even at 3x that's 1.5 s of audio, so 4 s means a jump.
-        if (!chapterWatch.crossed(id, starts, player.currentPosition, maxStepMs = 4_000)) return
+        // Checks are about half a second apart, but a late one (screen off, a busy phone) must not
+        // look like a jump: allow what could have played since the last check, plus 3 s.
+        val nowMs = SystemClock.elapsedRealtime()
+        val sinceMs = if (chapterCheckedAt == 0L) 500L else (nowMs - chapterCheckedAt).coerceIn(0L, 60_000L)
+        chapterCheckedAt = nowMs
+        val maxStep = (sinceMs * player.playbackParameters.speed.coerceAtLeast(1f)).toLong() + 3_000L
+        if (!chapterWatch.crossed(id, starts, player.currentPosition, maxStepMs = maxStep)) return
         if (sleepAtChapter) {
             Log.i(TAG, "Sleep timer: end of chapter")
             player.pause()
