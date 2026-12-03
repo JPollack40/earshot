@@ -82,13 +82,14 @@ fun LibraryScreen(vm: AppViewModel) {
     val content: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier.fillMaxSize()) {
             if (!glow) {
-                // Five tabs (phase 7 added Playlists): scrollable, so they fit on the Fold's cover screen.
+                // Six tabs (phase 7 added Playlists, audiobooks phase 1 Books): scrollable, so they fit on the Fold's cover screen.
                 PrimaryScrollableTabRow(selectedTabIndex = tab, edgePadding = 0.dp) {
                     Tab(selected = tab == Tabs.QUEUE, onClick = { vm.libraryTab = Tabs.QUEUE }, text = { TabLabel("Queue", queue.size) })
                     Tab(selected = tab == Tabs.NEW, onClick = { vm.libraryTab = Tabs.NEW }, text = { TabLabel("New Episodes", inbox.size) })
                     Tab(selected = tab == Tabs.BROWSE, onClick = { vm.libraryTab = Tabs.BROWSE }, text = { TabLabel("Browse", 0) })
                     Tab(selected = tab == Tabs.PLAYLISTS, onClick = { vm.libraryTab = Tabs.PLAYLISTS }, text = { TabLabel("Playlists", 0) })
                     Tab(selected = tab == Tabs.PODCASTS, onClick = { vm.libraryTab = Tabs.PODCASTS }, text = { TabLabel("Podcasts", library.size) })
+                    Tab(selected = tab == Tabs.BOOKS, onClick = { vm.libraryTab = Tabs.BOOKS }, text = { TabLabel("Books", 0) }) // audiobooks phase 1
                 }
             }
             when {
@@ -96,6 +97,7 @@ fun LibraryScreen(vm: AppViewModel) {
                 tab == Tabs.NEW -> InboxList(vm, Modifier.fillMaxSize())
                 // Phase 13: Browse took the Latest tab's place (Latest is now a smart playlist).
                 tab == Tabs.BROWSE -> BrowseTab(vm, Modifier.fillMaxSize())
+                tab == Tabs.BOOKS -> BooksTab(vm, Modifier.fillMaxSize()) // audiobooks phase 1
                 library.isEmpty() -> EmptyLibrary(onAdd = { vm.navigate(Screen.Add) }, onBrowse = { vm.showTab(Tabs.BROWSE) })
                 tab == Tabs.PLAYLISTS -> PlaylistsList(vm, Modifier.fillMaxSize())
                 else -> PodcastList(vm, library)
@@ -119,6 +121,7 @@ fun LibraryScreen(vm: AppViewModel) {
                     Tabs.NEW -> if (inbox.isEmpty()) "All caught up" else "${inbox.size} new"
                     Tabs.BROWSE -> "Find new shows"
                     Tabs.PLAYLISTS -> "Smart playlists that keep themselves up to date"
+                    Tabs.BOOKS -> "Audiobooks on this phone"
                     else -> "${library.size} podcast${if (library.size == 1) "" else "s"}" + (if (pinned > 0) " · $pinned pinned" else "")
                 },
                 top = {

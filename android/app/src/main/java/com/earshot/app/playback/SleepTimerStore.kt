@@ -13,7 +13,7 @@ import org.json.JSONObject
  * is restored with the time it had left.
  */
 data class SavedSleepTimer(
-    val kind: String, // KIND_AT or KIND_END_OF_EPISODE
+    val kind: String, // KIND_AT, KIND_END_OF_EPISODE or KIND_END_OF_CHAPTER
     val endsAtMs: Long = 0,
     val setAtMs: Long = 0,
     /** The episode playing, and where, when the timer was set ("not finished" goes back there). */
@@ -23,6 +23,8 @@ data class SavedSleepTimer(
     companion object {
         const val KIND_AT = "at"
         const val KIND_END_OF_EPISODE = "end_of_episode"
+        /** Audiobooks phase 1. */
+        const val KIND_END_OF_CHAPTER = "end_of_chapter"
 
         /** An "end of episode" timer older than this isn't brought back (it belonged to last night). */
         const val END_OF_EPISODE_MAX_AGE_MS = 12L * 60 * 60 * 1000
@@ -33,6 +35,8 @@ data class SavedSleepTimer(
             saved.kind == KIND_AT && saved.endsAtMs > now -> SleepTimer.At(saved.endsAtMs)
             saved.kind == KIND_END_OF_EPISODE && saved.setAtMs > 0 && now - saved.setAtMs in 0 until END_OF_EPISODE_MAX_AGE_MS ->
                 SleepTimer.EndOfEpisode
+            saved.kind == KIND_END_OF_CHAPTER && saved.setAtMs > 0 && now - saved.setAtMs in 0 until END_OF_EPISODE_MAX_AGE_MS ->
+                SleepTimer.EndOfChapter
             else -> SleepTimer.Off
         }
 

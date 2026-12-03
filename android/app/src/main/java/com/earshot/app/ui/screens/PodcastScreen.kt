@@ -93,6 +93,11 @@ private data class EpisodeMatches(val query: String, val episodes: List<EpisodeW
 @Composable
 fun PodcastScreen(vm: AppViewModel, podcastId: Long) {
     val podcast by remember(podcastId) { vm.podcast(podcastId) }.collectAsStateWithLifecycle(null)
+    // Audiobooks phase 1: the player's show link (or anything else) on a book opens the book's page.
+    if (com.earshot.app.data.books.Books.isBookFeed(podcast?.feedUrl)) {
+        BookScreen(vm, podcastId)
+        return
+    }
     val episodes by remember(podcastId) { vm.episodesFor(podcastId) }.collectAsStateWithLifecycle(emptyList())
     var menuOpen by remember { mutableStateOf(false) }
     var chapterRulesOpen by remember { mutableStateOf(false) } // phase 19 (B4)

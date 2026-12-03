@@ -490,4 +490,11 @@ object Settings {
     fun setAutoDownloadQueued(context: Context, enabled: Boolean) {
         prefs(context).edit { putBoolean("auto_download_queued", enabled) }
     }
+
+    /** Audiobooks phase 1: the watched Audiobooks folder (a document tree address), or null. This phone only. */
+    fun booksFolder(context: Context): String? = prefs(context).getString("books_folder", null)
+
+    fun setBooksFolder(context: Context, uri: String?) {
+        prefs(context).edit { if (uri == null) remove("books_folder") else putString("books_folder", uri) }
+    }
 }

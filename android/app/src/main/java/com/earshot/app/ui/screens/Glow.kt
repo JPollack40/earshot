@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Explore
@@ -158,7 +159,7 @@ fun GlowMiniPlayer(
     }
 }
 
-/** Glow's bottom bar: the five library sections (see Tabs), on every screen. [selected] is -1 off the library. */
+/** Glow's bottom bar: the six library sections (see Tabs), on every screen. [selected] is -1 off the library. */
 @Composable
 fun GlowNavBar(selected: Int, queueCount: Int, newCount: Int, onSelect: (Int) -> Unit) {
     NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
@@ -175,6 +176,7 @@ fun GlowNavBar(selected: Int, queueCount: Int, newCount: Int, onSelect: (Int) ->
             Triple("Browse", Icons.Filled.Explore, 0),
             Triple("Playlists", Icons.AutoMirrored.Filled.QueueMusic, 0),
             Triple("Podcasts", Icons.Filled.GridView, 0),
+            Triple("Books", Icons.AutoMirrored.Filled.MenuBook, 0), // audiobooks phase 1
         )
         items.forEachIndexed { i, (label, icon, count) ->
             NavigationBarItem(

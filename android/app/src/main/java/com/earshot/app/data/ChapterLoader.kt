@@ -91,6 +91,11 @@ class ChapterLoader(private val context: Context) {
         return try {
             val list = if (local != null) {
                 RandomAccessFile(local, "r").use { EmbeddedChapters.read(FileSource(it)) }
+            } else if (ep.audioUrl.startsWith("content://")) {
+                // Audiobooks phase 1: a book file on the phone, read where it is.
+                val pfd = context.contentResolver.openFileDescriptor(android.net.Uri.parse(ep.audioUrl), "r")
+                    ?: throw IOException("Can't open ${ep.title}")
+                pfd.use { fd -> java.io.FileInputStream(fd.fileDescriptor).use { EmbeddedChapters.read(ContentSource(it.channel, fd.statSize)) } }
             } else {
                 EmbeddedChapters.read(HttpRangeSource(ep.audioUrl))
             }
@@ -126,6 +131,23 @@ class ChapterLoader(private val context: Context) {
             f.seek(offset)
             f.readFully(b)
             return b
+        }
+    }
+
+    /** Audiobooks phase 1: random access to a file opened through the phone's documents provider. */
+    private class ContentSource(private val ch: java.nio.channels.FileChannel, size: Long) : ByteSource {
+        override val length: Long = if (size >= 0) size else runCatching { ch.size() }.getOrDefault(-1L)
+        override fun read(offset: Long, size: Int): ByteArray {
+            if (size <= 0 || (length in 0..offset)) return ByteArray(0)
+            val n = if (length >= 0) minOf(size.toLong(), length - offset).toInt() else size
+            val buf = java.nio.ByteBuffer.allocate(n)
+            var pos = offset
+            while (buf.hasRemaining()) {
+                val r = ch.read(buf, pos)
+                if (r < 0) break
+                pos += r
+            }
+            return if (buf.position() == n) buf.array() else buf.array().copyOf(buf.position())
         }
     }
 

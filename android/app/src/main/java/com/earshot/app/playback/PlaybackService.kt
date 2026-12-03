@@ -22,6 +22,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
+import com.earshot.app.data.books.Books
+import com.earshot.app.data.books.ChapterEndWatch
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -111,6 +113,16 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
+        // Audiobooks phase 1: book covers are Earshot's own files; Android Auto may read them.
+        try {
+            grantUriPermission(
+                "com.google.android.projection.gearhead",
+                com.earshot.app.data.books.BookLibrary.coverFolderUri(this),
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Couldn't share book covers with Android Auto", e)
+        }
         // Phase 20 (C1): follow where the sound goes, for per-output profiles.
         audioManager.registerAudioDeviceCallback(deviceCallback, android.os.Handler(android.os.Looper.getMainLooper()))
         // Our own audio chain, for Smart Speed and Voice Boost.
@@ -378,6 +390,7 @@ class PlaybackService : MediaLibraryService() {
             while (isActive) {
                 delay(500)
                 if (player.isPlaying) checkSkips()
+                if (player.isPlaying) checkChapterEnd() // audiobooks phase 1
                 checkSayAgain()
                 if (++ticks % (FinishByMath.CHECK_MS / 500).toInt() == 0 && player.isPlaying) checkFinishBy()
                 if (ticks % (Handoff.REPORT_MS / 500).toInt() == 0 && player.isPlaying) handoffReport(claim = false)
@@ -574,6 +587,54 @@ class PlaybackService : MediaLibraryService() {
         } else {
             Log.i(TAG, "Skipping chapter: $pos -> $target ms")
             seekFor(JumpCause.CHAPTER_SKIP, target)
+        }
+    }
+
+    // ---- Audiobooks phase 1: the end of a chapter inside a file ----
+
+    private val chapterWatch = ChapterEndWatch()
+    private var chapterSwitching = false
+
+    /**
+     * Called every half second while playing. When playback runs on into the next chapter of a file
+     * with chapters: "Sleep: end of chapter" pauses; a book on "one chapter at a time" keeps its
+     * place, goes to the end of the queue and the next queued item plays (only when something else
+     * is queued; otherwise the book simply carries on).
+     */
+    private fun checkChapterEnd() {
+        val ep = loaded ?: return
+        val id = player.currentMediaItem?.mediaId ?: return
+        if (ep.episode.id != id || chaptersFor != id || player.playbackState != Player.STATE_READY) return
+        val sleepAtChapter = app.player.sleepTimer.value == SleepTimer.EndOfChapter
+        val book = Books.isBook(id)
+        if (!sleepAtChapter && !book) {
+            chapterWatch.reset()
+            return
+        }
+        val starts = chapters.map { it.startMs }
+        // Two checks are half a second apart: even at 3x that's 1.5 s of audio, so 4 s means a jump.
+        if (!chapterWatch.crossed(id, starts, player.currentPosition, maxStepMs = 4_000)) return
+        if (sleepAtChapter) {
+            Log.i(TAG, "Sleep timer: end of chapter")
+            player.pause()
+            app.player.endOfChapterReached()
+            return
+        }
+        if (chapterSwitching) return
+        chapterSwitching = true
+        scope.launch {
+            try {
+                if (!app.books.oneChapterAtATime(ep.episode.podcastId)) return@launch
+                if (repo.queueIdsNow().none { it != id }) return@launch
+                if (player.currentMediaItem?.mediaId != id) return@launch
+                repo.episodes.savePosition(id, player.currentPosition, System.currentTimeMillis())
+                repo.queueLast(id)
+                val next = repo.queueHead()?.takeIf { it.episode.id != id } ?: return@launch
+                Log.i(TAG, "Book chapter done: \"${next.episode.title}\" takes its turn")
+                load(next, EpisodeMedia.startPosition(next), play = player.playWhenReady)
+            } finally {
+                chapterSwitching = false
+            }
         }
     }
 
@@ -793,7 +854,7 @@ class PlaybackService : MediaLibraryService() {
         pausedAt = 0L
         if (at == 0L || !Settings.resumeRewind(app).value) return
         if (player.currentMediaItem?.mediaId != pausedId) return
-        val back = ResumeRewind.amountMs(SystemClock.elapsedRealtime() - at, pausedByInterruption)
+        val back = ResumeRewind.amountMs(SystemClock.elapsedRealtime() - at, pausedByInterruption, book = Books.isBook(pausedId))
         if (back <= 0) return
         val from = player.currentPosition
         // Phase 19: to a sentence start when there's one within 3 s more.
@@ -807,7 +868,7 @@ class PlaybackService : MediaLibraryService() {
     private fun resumeStart(ep: EpisodeWithPodcast): Long {
         val start = EpisodeMedia.startPosition(ep)
         if (!Settings.resumeRewind(app).value || start <= 0 || ep.episode.lastPlayedAt <= 0) return start
-        return ResumeRewind.startFor(start, System.currentTimeMillis() - ep.episode.lastPlayedAt)
+        return ResumeRewind.startFor(start, System.currentTimeMillis() - ep.episode.lastPlayedAt, book = Books.isBook(ep.episode.id))
     }
 
     // ---- Playing-screen buttons: skip back / forward, Mark played ----
@@ -1245,7 +1306,8 @@ class PlaybackService : MediaLibraryService() {
         finishingAt = now
         // Read now: the app side also resets the sleep timer when it sees the end.
         val timer = app.player.sleepTimer.value
-        val stopHere = timer == SleepTimer.EndOfEpisode
+        // Audiobooks phase 1: "end of chapter" stops here too (a file without chapters ends its only chapter).
+        val stopHere = timer == SleepTimer.EndOfEpisode || timer == SleepTimer.EndOfChapter
         // Row 25 (A17): an episode that plays to its end under a running sleep timer was probably slept
         // through. It leaves the queue but isn't marked played or archived (and keeps its download)
         // until she answers "Did you hear the end?" in the app.
@@ -1264,6 +1326,7 @@ class PlaybackService : MediaLibraryService() {
                 afterFinished(id) // row 39: the ad question (lab) and the Listened tick
             }
             repo.dripNext(id) // phase 20 (B3): a serial's next episode joins the front of the queue
+            app.books.afterPartFinished(id) // audiobooks phase 1: the book's next part joins the queue
             if (driveSince > 0) player.currentMediaItem?.takeIf { it.mediaId == id }?.mediaMetadata?.title?.toString()?.let { driveFinished += it }
             if (player.currentMediaItem?.mediaId == id) {
                 // Phase 19 (B5): an empty queue can carry on from a chosen playlist.
@@ -1715,10 +1778,16 @@ class PlaybackService : MediaLibraryService() {
                     }
                 }
                 parentId == EpisodeMedia.INBOX -> EpisodeMedia.itemsByDate(dao.getInbox())
-                parentId == EpisodeMedia.PODCASTS -> repo.podcasts.getAll().map(EpisodeMedia::podcastFolder)
+                parentId == EpisodeMedia.PODCASTS -> podcastsTab()
                 parentId.startsWith(EpisodeMedia.PODCAST_PREFIX) -> {
                     val id = parentId.removePrefix(EpisodeMedia.PODCAST_PREFIX).toLongOrNull()
-                    if (id == null) emptyList() else dao.getForPodcast(id, 100).map { EpisodeMedia.item(it, row = true) }
+                    val book = id?.let { repo.podcasts.get(it) }?.let { Books.isBookFeed(it.feedUrl) } == true
+                    when {
+                        id == null -> emptyList()
+                        // Audiobooks phase 1: a book's parts in listening order.
+                        book -> dao.getBookParts(id).map { EpisodeMedia.item(it, row = true) }
+                        else -> dao.getForPodcast(id, 100).map { EpisodeMedia.item(it, row = true) }
+                    }
                 }
                 parentId.startsWith(EpisodeMedia.MORE_FROM_PREFIX) -> {
                     val id = parentId.removePrefix(EpisodeMedia.MORE_FROM_PREFIX).toLongOrNull()
@@ -1903,6 +1972,17 @@ class PlaybackService : MediaLibraryService() {
                 childStyle = grid,
             ),
         )
+    }
+
+    /**
+     * The Podcasts tab. Audiobooks phase 1 (the car shows at most four tabs, so books go here): books first
+     * under a "Books" heading, then the shows under "Podcasts". Without books it's the shows alone.
+     */
+    private suspend fun podcastsTab(): List<MediaItem> {
+        val shows = repo.podcasts.getAll()
+        val books = repo.podcasts.getBooks()
+        if (books.isEmpty()) return shows.map { EpisodeMedia.podcastFolder(it) }
+        return books.map { EpisodeMedia.podcastFolder(it, group = "Books") } + shows.map { EpisodeMedia.podcastFolder(it, group = "Podcasts") }
     }
 
     private fun iconUri(res: Int): Uri = "android.resource://$packageName/$res".toUri()

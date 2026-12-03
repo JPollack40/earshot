@@ -1088,7 +1088,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
 
     /** Starts a download. Phase 17: refused (false) while downloads are at the storage limit. */
     suspend fun download(id: String): Boolean {
-        if (com.earshot.app.data.articles.Articles.isArticle(id)) return true // phase 23: already on the phone
+        if (com.earshot.app.data.articles.Articles.isLocalEpisode(id)) return true // phase 23 + audiobooks: already on the phone
         if (overStorageCap()) {
             Log.i(TAG, "Not downloading $id: downloads are at the storage limit")
             return false

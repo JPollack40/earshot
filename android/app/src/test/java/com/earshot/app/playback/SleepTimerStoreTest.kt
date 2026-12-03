@@ -65,4 +65,13 @@ class SleepTimerStoreTest {
         assertEquals(emptyList<HeldEpisode>(), SleepHold.listFromJson("[{\"title\":\"no id\"}]"))
         assertEquals(emptyList<HeldEpisode>(), SleepHold.listFromJson("{"))
     }
+
+    @Test fun endOfChapterComesBackOnlyTheSameNight() {
+        val recent = SavedSleepTimer(SavedSleepTimer.KIND_END_OF_CHAPTER, setAtMs = now - 2 * hour)
+        val old = SavedSleepTimer(SavedSleepTimer.KIND_END_OF_CHAPTER, setAtMs = now - 13 * hour)
+        assertEquals(SleepTimer.EndOfChapter, SavedSleepTimer.restore(recent, now))
+        assertEquals(SleepTimer.Off, SavedSleepTimer.restore(old, now))
+        val back = SavedSleepTimer.fromJson(SavedSleepTimer.toJson(recent))
+        assertEquals(recent, back)
+    }
 }

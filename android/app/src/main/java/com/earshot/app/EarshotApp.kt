@@ -41,6 +41,9 @@ class EarshotApp : Application() {
     /** Chapters from the feed, the audio file, or (phase 11) the transcript (phase 10). */
     val chapters: com.earshot.app.data.ChapterLoader by lazy { com.earshot.app.data.ChapterLoader(this) }
 
+    /** Audiobooks phase 1: books from the watched folder or added one at a time. */
+    val books: com.earshot.app.data.books.BookLibrary by lazy { com.earshot.app.data.books.BookLibrary(this) }
+
     /** Chapters, summaries and ad spans made from transcripts (phase 11). */
     val ai: com.earshot.app.data.ai.EpisodeAiStore by lazy { com.earshot.app.data.ai.EpisodeAiStore(this) }
 
@@ -76,6 +79,8 @@ class EarshotApp : Application() {
         checkSerialShowsOnce()
         com.earshot.app.data.notes.NotesFolder.watch(this) // row 38 (H6): keep the notes folder up to date
         com.earshot.app.push.Push.init(this)
+        // Audiobooks phase 1: books copied into the watched folder since the last start appear in Books.
+        appScope.launch { books.scanWatched() }
         // Row 26 (A9): earbuds may start a closed Earshot only when the queue has something to resume.
         appScope.launch {
             repository.episodes.observeQueue()
