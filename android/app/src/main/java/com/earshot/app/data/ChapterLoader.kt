@@ -99,7 +99,9 @@ class ChapterLoader(private val context: Context) {
             } else {
                 EmbeddedChapters.read(HttpRangeSource(ep.audioUrl))
             }
-            cache.writeText(ChaptersParser.toJson(list))
+            // Audiobooks phase 1: a book file on the phone is cheap to read again, and may be replaced by a
+            // better copy under the same name (one without chapters must not be remembered as "none").
+            if (list.isNotEmpty() || !ep.audioUrl.startsWith("content://")) cache.writeText(ChaptersParser.toJson(list))
             if (list.isNotEmpty()) Log.i(TAG, "Read ${list.size} embedded chapters from \"${ep.title}\"")
             list
         } catch (e: Exception) {
@@ -115,6 +117,12 @@ class ChapterLoader(private val context: Context) {
         if (type.startsWith("video/")) return false
         return type.isEmpty() || "mpeg" in type || "mp3" in type || "mp4" in type || "m4a" in type || "aac" in type ||
             path.endsWith(".mp3") || path.endsWith(".m4a") || path.endsWith(".m4b")
+    }
+
+    /** Audiobooks phase 1: forgets everything read from this episode's file, so it is read again. */
+    fun forget(episodeId: String) {
+        File(dir, "$episodeId.json").delete()
+        invalidate(episodeId)
     }
 
     /** Deletes cached embedded chapters of episodes no longer in the library. */

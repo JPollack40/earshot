@@ -290,6 +290,14 @@ interface EpisodeDao {
     @Query("$EPISODE_JOIN WHERE e.podcastId = :podcastId ORDER BY e.episodeNo, e.title COLLATE NOCASE")
     suspend fun getBookParts(podcastId: Long): List<EpisodeWithPodcast>
 
+    /** Audiobooks phase 1: a book file replaced on the phone (its length and size read again). */
+    @Query("UPDATE episodes SET durationMs = :ms, enclosureBytes = :bytes WHERE id = :id")
+    suspend fun updateBookPart(id: String, ms: Long, bytes: Long)
+
+    /** Audiobooks phase 1: a one-file book's title from its tags (not marked for sync). */
+    @Query("UPDATE episodes SET title = :title WHERE id = :id")
+    suspend fun setTitle(id: String, title: String)
+
     /** Audiobooks phase 1: the length read from the file (books have no feed to give it). */
     @Query("UPDATE episodes SET durationMs = :ms WHERE id = :id AND durationMs = 0")
     suspend fun setDurationIfUnknown(id: String, ms: Long)

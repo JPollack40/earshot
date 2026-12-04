@@ -151,9 +151,21 @@ class BookLibrary(private val app: EarshotApp) {
     private suspend fun save(found: Found): Boolean {
         val feedUrl = Books.feedUrl(found.sourceUri.toString())
         val existing = podcasts.findByFeedUrl(feedUrl)
-        val ordered = found.files.sortedWith(compareBy(Books.NaturalOrder) { it.path })
-        val known = existing?.let { p -> episodes.allForPodcast(p.id).map { it.id }.toSet() }.orEmpty()
+        // A file a work app encrypted (Microsoft Intune) can't be played: leave it out and say why.
+        val readable = found.files.filter { f ->
+            val locked = isWorkEncrypted(f.uri)
+            if (locked) {
+                Log.w(TAG, "Book file \"${f.name}\" is encrypted by a work app (Intune); left out")
+                _problem.value = "\u201C${f.name}\u201D is encrypted by a work app (Microsoft Intune), so it can't be played. Copy the original file to the phone another way."
+            }
+            !locked
+        }
+        if (readable.isEmpty()) return false
+        val ordered = readable.sortedWith(compareBy(Books.NaturalOrder) { it.path })
+        val knownParts = existing?.let { p -> episodes.allForPodcast(p.id) }.orEmpty()
+        val known = knownParts.map { it.id }.toSet()
         val newFiles = ordered.filter { Books.partId(it.uri.toString()) !in known }
+        if (existing != null) refreshChanged(existing, found, ordered, knownParts)
         if (existing != null && newFiles.isEmpty()) return false
 
         // Title, author and cover from the first file's tags, else the folder or file name.
@@ -199,9 +211,71 @@ class BookLibrary(private val app: EarshotApp) {
         return existing == null
     }
 
+    /**
+     * A part whose file was replaced under the same name (a size that changed, or a length never read)
+     * is read again: its length, its chapters, and the book's cover and title when they were missing.
+     * This is how a book first saved from a broken or encrypted copy recovers once the real file is there.
+     */
+    private suspend fun refreshChanged(book: Podcast, found: Found, ordered: List<FileRef>, parts: List<Episode>) {
+        val byId = parts.associateBy { it.id }
+        var changedFirst = false
+        for ((i, f) in ordered.withIndex()) {
+            val id = Books.partId(f.uri.toString())
+            val e = byId[id] ?: continue
+            val sizeChanged = f.size > 0 && e.enclosureBytes > 0 && f.size != e.enclosureBytes
+            if (!sizeChanged && e.durationMs > 0) continue
+            val ms = durationOf(f.uri)
+            episodes.updateBookPart(id, if (ms > 0) ms else e.durationMs, f.size.coerceAtLeast(0))
+            app.chapters.forget(id)
+            if (i == 0) changedFirst = true
+            Log.i(TAG, "Book part \"${f.name}\" changed on the phone; read again")
+        }
+        if (!changedFirst && book.imageUrl != null) return
+        val tags = readTags(ordered.first().uri) ?: return
+        val cover = saveCover(book.id, found.coverUri, tags.picture) ?: book.imageUrl
+        // A title made from the file name gives way to the one in the tags.
+        val nameTitle = Books.titleFromName(found.name)
+        val title = if (book.title == nameTitle) {
+            tags.album?.takeIf { ordered.size > 1 || tags.title == null } ?: tags.title?.takeIf { ordered.size == 1 } ?: book.title
+        } else {
+            book.title
+        }
+        if (ordered.size == 1 && tags.title != null) {
+            val only = Books.partId(ordered.first().uri.toString())
+            byId[only]?.takeIf { it.title == nameTitle }?.let { episodes.setTitle(it.id, tags.title) }
+        }
+        podcasts.updateBookMeta(book.id, title, book.author.ifBlank { tags.author.orEmpty() }, cover, System.currentTimeMillis())
+    }
+
+    private val _problem = MutableStateFlow<String?>(null)
+
+    /** The last file Earshot had to leave out, and why (shown once in the Books tab). */
+    val problem: StateFlow<String?> = _problem.asStateFlow()
+
+    fun clearProblem() {
+        _problem.value = null
+    }
+
+    /** Files saved through a work app under Microsoft Intune start with this stamp instead of audio. */
+    private fun isWorkEncrypted(uri: Uri): Boolean = try {
+        app.contentResolver.openInputStream(uri)?.use { input ->
+            val head = ByteArray(32)
+            var n = 0
+            while (n < head.size) {
+                val r = input.read(head, n, head.size - n)
+                if (r < 0) break
+                n += r
+            }
+            String(head, 0, n, Charsets.ISO_8859_1).contains("MSMAMARPCRYPT")
+        } == true
+    } catch (e: Exception) {
+        false
+    }
+
     /** Removes a book and its parts from Earshot (the files stay on the phone). */
     suspend fun remove(podcastId: Long) = withContext(Dispatchers.IO) {
         val p = podcasts.get(podcastId)?.takeIf { Books.isBookFeed(it.feedUrl) } ?: return@withContext
+        for (part in episodes.allForPodcast(podcastId)) app.chapters.forget(part.id)
         podcasts.delete(podcastId) // its parts go with it (foreign key)
         coverFile(podcastId).delete()
         // A single file added by itself has its own read access, which isn't needed any more. Folder

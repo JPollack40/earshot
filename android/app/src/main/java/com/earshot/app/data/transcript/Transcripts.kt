@@ -220,6 +220,11 @@ class Transcripts(private val app: EarshotApp) {
      */
     suspend fun transcribeWithGemini(episode: Episode, onPart: suspend (done: Int, parts: Int) -> Unit) {
         com.earshot.app.data.RemoteConfig.require { it.transcribeOn } // phase 16 kill switch
+        // Audiobooks phase 1: a book file lives only on this phone, and the transcriber fetches audio from a
+        // web address. Books get their own way in a later phase (sent from the phone, a chapter at a time).
+        if (com.earshot.app.data.books.Books.isBook(episode.id)) {
+            throw IllegalStateException("Transcripts for audiobooks aren't ready yet: they come in a later phase. Podcasts work as before.")
+        }
         val supabase = app.sync.supabase
         if (!app.sync.canSync) throw IllegalStateException("Sign in (Settings > Sync) to transcribe episodes")
         // Own transcript: replacing one already saved (usually the feed's) means its ads are found again after.

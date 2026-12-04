@@ -1040,6 +1040,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Audiobooks (phase 1) ----
     val books = app.db.podcasts().observeBooks().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val booksScanning: StateFlow<Boolean> = app.books.scanning
+    /** A book file Earshot had to leave out (encrypted by a work app), shown once in the Books tab. */
+    val booksProblem: StateFlow<String?> = app.books.problem
+
+    fun dismissBooksProblem() = app.books.clearProblem()
     var booksFolder by mutableStateOf(Settings.booksFolder(app))
         private set
 
@@ -1076,7 +1080,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun addBookFile(uri: Uri) {
         viewModelScope.launch {
             val book = app.books.addFile(uri)
-            if (book == null) say("That file isn't audio Earshot can play") else say("Added \u201C${book.title}\u201D")
+            if (book == null) {
+                if (app.books.problem.value == null) say("That file isn't audio Earshot can play")
+            } else {
+                say("Added \u201C${book.title}\u201D")
+            }
         }
     }
 

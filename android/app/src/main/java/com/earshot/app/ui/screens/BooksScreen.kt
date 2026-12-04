@@ -104,6 +104,7 @@ private fun rememberBookPickers(vm: AppViewModel): BookPickers {
 fun BooksTab(vm: AppViewModel, modifier: Modifier = Modifier) {
     val books by vm.books.collectAsStateWithLifecycle()
     val scanning by vm.booksScanning.collectAsStateWithLifecycle()
+    val problem by vm.booksProblem.collectAsStateWithLifecycle()
     val pickers = rememberBookPickers(vm)
     var addMenu by remember { mutableStateOf(false) }
     var folderMenu by remember { mutableStateOf(false) }
@@ -152,6 +153,15 @@ fun BooksTab(vm: AppViewModel, modifier: Modifier = Modifier) {
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
+        problem?.let { text ->
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                TextButton(onClick = vm::dismissBooksProblem) { Text("OK") }
+            }
+        }
         if (books.isEmpty()) {
             EmptyBooks(watching = vm.booksFolder != null, onWatch = pickers.watch, onAdd = pickers.file)
         } else {
