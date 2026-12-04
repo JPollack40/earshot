@@ -412,7 +412,7 @@ class BookLibrary(private val app: EarshotApp) {
      */
     private fun readTags(uri: Uri): Tags? {
         val sys = androidTags(uri)
-        if (sys?.picture != null && sys.title != null && sys.author != null) return android
+        if (sys?.picture != null && sys.title != null && sys.author != null) return sys
         val own = mp4Tags(uri) ?: return sys
         val merged = Tags(
             title = sys?.title ?: own.title,
