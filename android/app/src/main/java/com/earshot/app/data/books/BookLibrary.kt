@@ -10,10 +10,12 @@ import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.content.FileProvider
 import com.earshot.app.EarshotApp
+import com.earshot.app.data.ChapterLoader
 import com.earshot.app.data.Settings
 import com.earshot.app.data.db.Episode
 import com.earshot.app.data.db.EpisodeWithPodcast
 import com.earshot.app.data.db.Podcast
+import com.earshot.app.data.feed.EmbeddedChapters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -404,7 +406,33 @@ class BookLibrary(private val app: EarshotApp) {
 
     private data class Tags(val title: String?, val album: String?, val author: String?, val picture: ByteArray?)
 
-    private fun readTags(uri: Uri): Tags? = try {
+    /**
+     * The first file's title, author and cover: Android's reader first, then Earshot's own M4A/M4B tag
+     * reader for whatever it left out (on some phones Android returns no tags or cover for an m4b at all).
+     */
+    private fun readTags(uri: Uri): Tags? {
+        val sys = androidTags(uri)
+        if (sys?.picture != null && sys.title != null && sys.author != null) return android
+        val own = mp4Tags(uri) ?: return sys
+        val merged = Tags(
+            title = sys?.title ?: own.title,
+            album = sys?.album ?: own.album,
+            author = sys?.author ?: own.albumArtist ?: own.artist,
+            picture = sys?.picture ?: own.cover,
+        )
+        return if (merged.title == null && merged.album == null && merged.author == null && merged.picture == null) null else merged
+    }
+
+    private fun mp4Tags(uri: Uri): EmbeddedChapters.Mp4Tags? = try {
+        app.contentResolver.openFileDescriptor(uri, "r")?.use { fd ->
+            java.io.FileInputStream(fd.fileDescriptor).use { EmbeddedChapters.mp4Tags(ChapterLoader.ContentSource(it.channel, fd.statSize)) }
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "Couldn't read the M4B tags of $uri", e)
+        null
+    }
+
+    private fun androidTags(uri: Uri): Tags? = try {
         val r = MediaMetadataRetriever()
         try {
             r.setDataSource(app, uri)

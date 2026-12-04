@@ -181,6 +181,45 @@ object EmbeddedChapters {
     private fun child(b: ByteArray, parent: Box, type: String): Box? = boxes(b, parent.start, parent.end).firstOrNull { it.type == type }
 
     private fun mp4(src: ByteSource): List<Chapter> {
+        val m = moov(src) ?: return emptyList()
+        val root = Box("moov", 0, m.size)
+        return quickTimeChapters(m, root, src).ifEmpty { neroChapters(m, root) }
+    }
+
+    /** iTunes-style tags of an M4A/M4B (moov/udta/meta/ilst). Audiobooks: Android's own reader misses them in some files. */
+    data class Mp4Tags(val title: String?, val album: String?, val artist: String?, val albumArtist: String?, val cover: ByteArray?)
+
+    /** The tags of an M4A/M4B file, or null when it isn't one or has none. */
+    fun mp4Tags(src: ByteSource): Mp4Tags? {
+        val head = src.read(0, 12)
+        if (head.size < 8 || String(head, 4, 4, Charsets.ISO_8859_1) != "ftyp") return null
+        val m = moov(src) ?: return null
+        val root = Box("moov", 0, m.size)
+        val udta = child(m, root, "udta") ?: return null
+        val meta = child(m, udta, "meta") ?: return null
+        // meta is a full box (4 bytes of version and flags) in MP4 files, a plain one in some QuickTime files.
+        val ilst = child(m, Box("meta", meta.start + 4, meta.end), "ilst") ?: child(m, meta, "ilst") ?: return null
+        val items = boxes(m, ilst.start, ilst.end)
+        fun data(type: String): Box? {
+            val item = items.firstOrNull { it.type == type } ?: return null
+            val d = child(m, item, "data") ?: return null
+            // data: 4 bytes type, 4 bytes locale, then the value.
+            return if (d.end - d.start >= 8) Box("data", d.start + 8, d.end) else null
+        }
+        fun text(type: String): String? = data(type)?.let { String(m, it.start, it.end - it.start, Charsets.UTF_8).trim().ifBlank { null } }
+        val cover = data("covr")?.takeIf { it.end > it.start }?.let { m.copyOfRange(it.start, it.end) }
+        val tags = Mp4Tags(
+            title = text("\u00a9nam"),
+            album = text("\u00a9alb"),
+            artist = text("\u00a9ART"),
+            albumArtist = text("aART"),
+            cover = cover,
+        )
+        return if (tags.title == null && tags.album == null && tags.artist == null && tags.albumArtist == null && cover == null) null else tags
+    }
+
+    /** The body of the file's moov box, found by walking the top-level boxes (it can be at the end). */
+    private fun moov(src: ByteSource): ByteArray? {
         // Walk the top-level boxes with small reads until moov turns up (it can be at the end).
         var offset = 0L
         var moov: ByteArray? = null
@@ -199,15 +238,13 @@ object EmbeddedChapters {
             }
             if (size < header) break
             if (type == "moov") {
-                if (size > MAX_MOOV) return emptyList()
+                if (size > MAX_MOOV) return null
                 moov = src.read(offset + header, (size - header).toInt())
                 break
             }
             offset += size
         }
-        val m = moov ?: return emptyList()
-        val root = Box("moov", 0, m.size)
-        return quickTimeChapters(m, root, src).ifEmpty { neroChapters(m, root) }
+        return moov
     }
 
     /** Nero chapters: moov/udta/chpl. Times are in 100 ns units. */

@@ -143,7 +143,7 @@ class ChapterLoader(private val context: Context) {
     }
 
     /** Audiobooks phase 1: random access to a file opened through the phone's documents provider. */
-    private class ContentSource(private val ch: java.nio.channels.FileChannel, size: Long) : ByteSource {
+    internal class ContentSource(private val ch: java.nio.channels.FileChannel, size: Long) : ByteSource {
         override val length: Long = if (size >= 0) size else runCatching { ch.size() }.getOrDefault(-1L)
         override fun read(offset: Long, size: Int): ByteArray {
             if (size <= 0 || (length in 0..offset)) return ByteArray(0)
