@@ -141,7 +141,7 @@ class SyncEngine(private val app: EarshotApp) {
                 upsertPodcasts(hidden)
                 pushedPodcastIds += hidden.map { it.id }
             }
-            val up = batch.filter { !com.earshot.app.data.articles.Articles.isArticle(it.id) }.mapNotNull { e -> byId[e.podcastId]?.let { e to it.feedUrl } }
+            val up = batch.filter { !com.earshot.app.data.articles.Articles.isLocalEpisode(it.id) }.mapNotNull { e -> byId[e.podcastId]?.let { e to it.feedUrl } }
             if (up.isNotEmpty()) upsertEpisodes(up)
             app.db.withTransaction { for (e in batch) episodeDao.markClean(e.id, e.changedAt) }
             n += batch.size
@@ -320,7 +320,7 @@ class SyncEngine(private val app: EarshotApp) {
             if (batch.isEmpty()) break
             val rows = JSONArray()
             for (l in batch) {
-                if (com.earshot.app.data.articles.Articles.isArticle(l.episodeId)) continue // phase 23: phone only
+                if (com.earshot.app.data.articles.Articles.isLocalEpisode(l.episodeId)) continue // phase 23: phone only
                 rows.put(
                     JSONObject()
                         .put("id", l.id)
@@ -367,7 +367,7 @@ class SyncEngine(private val app: EarshotApp) {
             if (batch.isEmpty()) break
             val rows = JSONArray()
             for (t in batch) {
-                if (com.earshot.app.data.articles.Articles.isArticle(t.episodeId)) continue // phase 23: phone only
+                if (com.earshot.app.data.articles.Articles.isLocalEpisode(t.episodeId)) continue // phase 23: phone only
                 rows.put(
                     JSONObject()
                         .put("episode_id", t.episodeId)
@@ -391,7 +391,7 @@ class SyncEngine(private val app: EarshotApp) {
         for (round in 0 until 20) {
             val batch = dao.dirty(500)
             if (batch.isEmpty()) break
-            val up = batch.filter { !com.earshot.app.data.articles.Articles.isArticle(it.episodeId) } // phase 23: phone only
+            val up = batch.filter { !com.earshot.app.data.articles.Articles.isLocalEpisode(it.episodeId) } // phase 23: phone only
             if (up.isNotEmpty()) supabase.upsert("bookmarks", "user_id,id", JSONArray(up.map(::bookmarkJson)))
             for (b in batch) dao.markClean(b.id, b.changedAt)
             n += batch.size

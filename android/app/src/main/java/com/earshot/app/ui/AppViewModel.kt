@@ -86,6 +86,8 @@ sealed interface Screen {
     data class StatsReview(val kind: com.earshot.app.data.stats.ReviewKind, val from: Long) : Screen
     /** Row 35 (D1): everything Earshot did without a tap, with Undo (Settings > Automation > Activity). */
     data object Activity : Screen
+    /** Audiobooks phase 1: one book's page. */
+    data class BookDetail(val podcastId: Long) : Screen
     /** Row 33b: Sent to you, Sent, topic alerts, people you follow. */
     data object ForYou : Screen
     /** Row 32 (D3): the one search field. */
@@ -99,7 +101,9 @@ object Tabs {
     const val BROWSE = 2
     const val PLAYLISTS = 3
     const val PODCASTS = 4
-    val NAMES = listOf("Queue", "New Episodes", "Browse", "Playlists", "Podcasts")
+    /** Audiobooks phase 1. */
+    const val BOOKS = 5
+    val NAMES = listOf("Queue", "New Episodes", "Browse", "Playlists", "Podcasts", "Books")
 }
 
 /** A Markdown file to hand to the share sheet. */
@@ -1030,6 +1034,91 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             repo.unsubscribe(podcastId, keepId = nowPlaying.value.episodeId)
             if (backStack.lastOrNull() == Screen.PodcastDetail(podcastId)) back()
             say("Unsubscribed")
+        }
+    }
+
+    // ---- Audiobooks (phase 1) ----
+    val books = app.db.podcasts().observeBooks().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val booksScanning: StateFlow<Boolean> = app.books.scanning
+    /** A book file Earshot had to leave out (encrypted by a work app), shown once in the Books tab. */
+    val booksProblem: StateFlow<String?> = app.books.problem
+
+    fun dismissBooksProblem() = app.books.clearProblem()
+    var booksFolder by mutableStateOf(Settings.booksFolder(app))
+        private set
+
+    fun bookParts(podcastId: Long) = app.db.episodes().observeBookParts(podcastId)
+
+    fun openBook(podcastId: Long) = navigate(Screen.BookDetail(podcastId))
+
+    /** The folder picker's answer for "Watch an Audiobooks folder" (null stops watching). */
+    fun setBooksFolder(uri: Uri?) {
+        booksFolder = uri?.toString()
+        viewModelScope.launch {
+            val n = app.books.setWatchedFolder(uri)
+            if (uri != null) say(if (n == 0) "Watching that folder. No new books in it yet" else "Added $n book${if (n == 1) "" else "s"}")
+        }
+    }
+
+    fun checkBooksFolder(quiet: Boolean = true) {
+        if (booksFolder == null) return
+        viewModelScope.launch {
+            val n = app.books.scanWatched()
+            if (n > 0) say("Added $n book${if (n == 1) "" else "s"}") else if (!quiet) say("No new books in the folder")
+        }
+    }
+
+    /** "Add book" with a folder: the whole folder is one book. */
+    fun addBookFolder(uri: Uri) {
+        viewModelScope.launch {
+            val book = app.books.addFolder(uri)
+            if (book == null) say("No audio files in that folder") else say("Added \u201C${book.title}\u201D")
+        }
+    }
+
+    /** "Add book" with one file (an m4b, usually). */
+    fun addBookFile(uri: Uri) {
+        viewModelScope.launch {
+            val book = app.books.addFile(uri)
+            if (book == null) {
+                if (app.books.problem.value == null) say("That file isn't audio Earshot can play")
+            } else {
+                say("Added \u201C${book.title}\u201D")
+            }
+        }
+    }
+
+    /** Play (or resume) a book from its first unfinished part. */
+    fun playBook(podcastId: Long) {
+        viewModelScope.launch {
+            val part = app.books.startPart(podcastId) ?: return@launch
+            player.play(part)
+            showPlayer = true
+        }
+    }
+
+    fun queueBook(podcastId: Long) {
+        viewModelScope.launch {
+            val part = app.books.queue(podcastId)
+            say(if (part == null) "This book has no parts to queue" else "Added to the queue")
+        }
+    }
+
+    fun setBookWhole(podcastId: Long, whole: Boolean) {
+        viewModelScope.launch { app.books.setWhole(podcastId, whole) }
+    }
+
+    /** Takes a book out of Earshot (its files stay on the phone). Not while it's playing. */
+    fun removeBook(podcastId: Long) {
+        viewModelScope.launch {
+            val playing = nowPlaying.value.episodeId?.let { repo.episodes.get(it) }?.podcastId == podcastId
+            if (playing) {
+                say("Stop playing this book first")
+                return@launch
+            }
+            app.books.remove(podcastId)
+            if (backStack.lastOrNull() == Screen.BookDetail(podcastId)) back()
+            say("Removed from Earshot. The files are still on your phone")
         }
     }
 

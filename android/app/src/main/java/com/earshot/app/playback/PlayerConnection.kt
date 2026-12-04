@@ -43,6 +43,8 @@ sealed interface SleepTimer {
     data object Off : SleepTimer
     data class At(val endsAtMs: Long) : SleepTimer
     data object EndOfEpisode : SleepTimer
+    /** Audiobooks phase 1: pause where the chapter ends (the end of the file when it has no chapters). */
+    data object EndOfChapter : SleepTimer
 }
 
 /**
@@ -181,7 +183,7 @@ class PlayerConnection(private val app: EarshotApp) {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             // The service checks this flag before starting the next queued episode.
-            if (playbackState == Player.STATE_ENDED && _sleep.value == SleepTimer.EndOfEpisode) {
+            if (playbackState == Player.STATE_ENDED && (_sleep.value == SleepTimer.EndOfEpisode || _sleep.value == SleepTimer.EndOfChapter)) {
                 _sleep.value = SleepTimer.Off
                 SleepHold.saveTimer(app, null)
             }
@@ -343,6 +345,23 @@ class PlayerConnection(private val app: EarshotApp) {
         )
     }
 
+    /** Audiobooks phase 1: pause at the end of the chapter playing (the service watches for it). */
+    fun sleepAtEndOfChapter(fromEpisodeId: String? = _state.value.episodeId, fromPositionMs: Long = _state.value.positionMs) {
+        sleepJob?.cancel()
+        _sleep.value = SleepTimer.EndOfChapter
+        SleepHold.saveTimer(
+            app,
+            SavedSleepTimer(SavedSleepTimer.KIND_END_OF_CHAPTER, 0, System.currentTimeMillis(), fromEpisodeId, fromPositionMs),
+        )
+    }
+
+    /** Audiobooks phase 1: the service paused at a chapter end, so the timer is done. */
+    fun endOfChapterReached() {
+        if (_sleep.value != SleepTimer.EndOfChapter) return
+        _sleep.value = SleepTimer.Off
+        SleepHold.saveTimer(app, null)
+    }
+
     private var sleepRestored = false
 
     /**
@@ -363,6 +382,10 @@ class PlayerConnection(private val app: EarshotApp) {
             SleepTimer.EndOfEpisode -> {
                 android.util.Log.i("PlayerConnection", "Sleep timer restored: end of episode")
                 _sleep.value = SleepTimer.EndOfEpisode
+            }
+            SleepTimer.EndOfChapter -> {
+                android.util.Log.i("PlayerConnection", "Sleep timer restored: end of chapter")
+                _sleep.value = SleepTimer.EndOfChapter
             }
             SleepTimer.Off -> if (saved != null) SleepHold.saveTimer(app, null)
         }

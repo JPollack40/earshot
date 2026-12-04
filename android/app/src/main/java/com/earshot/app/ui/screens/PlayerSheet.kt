@@ -211,6 +211,10 @@ fun PlayerSheet(vm: AppViewModel, onDismiss: () -> Unit) {
                         ((now.positionMs + left * prefs.speed) / duration).takeIf { now.durationMs > 0 && it < 1f }
                     }
                     SleepTimer.EndOfEpisode -> if (now.durationMs > 0) 1f else null
+                    // Audiobooks phase 1: the moon sits where the playing chapter ends (or at the end).
+                    SleepTimer.EndOfChapter -> if (now.durationMs > 0) {
+                        ((chapterEndForSleep(chapters.map { it.startMs }, now.positionMs) ?: now.durationMs).toFloat() / duration).coerceIn(0f, 1f)
+                    } else null
                     SleepTimer.Off -> null
                 }
                 if (sleepAt != null) {
@@ -356,6 +360,8 @@ fun PlayerSheet(vm: AppViewModel, onDismiss: () -> Unit) {
                             DropdownMenuItem(text = { Text("$m minutes") }, onClick = { vm.player.setSleepTimer(m); sleepMenu = false })
                         }
                         DropdownMenuItem(text = { Text("End of episode") }, onClick = { vm.player.sleepAtEndOfEpisode(); sleepMenu = false })
+                        // Audiobooks phase 1 (also handy for podcasts with chapters).
+                        DropdownMenuItem(text = { Text("End of chapter") }, onClick = { vm.player.sleepAtEndOfChapter(); sleepMenu = false })
                     }
                 }
                 // Row 33b: send this moment (from 15 s back, so it starts just before what she heard).
@@ -540,8 +546,13 @@ fun PlayerSheet(vm: AppViewModel, onDismiss: () -> Unit) {
 private fun sleepLabel(sleep: SleepTimer): String = when (sleep) {
     SleepTimer.Off -> "Sleep"
     SleepTimer.EndOfEpisode -> "Sleep: end of episode"
+    SleepTimer.EndOfChapter -> "Sleep: end of chapter"
     is SleepTimer.At -> {
         val minsLeft = ((sleep.endsAtMs - System.currentTimeMillis()) / 60_000).coerceAtLeast(0) + 1
         "Sleep ${minsLeft}m"
     }
 }
+
+/** Audiobooks phase 1: where the chapter playing at [posMs] ends, for the sleep moon; null in the last chapter. */
+private fun chapterEndForSleep(starts: List<Long>, posMs: Long): Long? =
+    com.earshot.app.data.books.ChapterEndWatch.nextStart(starts, posMs)

@@ -78,6 +78,11 @@ data class Podcast(
      * she leaves it. 0 = only at the very end; null = the app-wide setting.
      */
     val finishThresholdMs: Long? = null,
+    /**
+     * Audiobooks phase 1 (v18), this phone only: a book (feedUrl "earshot:book:...", see data/books/Books.kt)
+     * in the queue plays to its end before the next item (true), or one chapter at a time (false, the default).
+     */
+    @ColumnInfo(defaultValue = "0") val bookWhole: Boolean = false,
 )
 
 @Entity(
@@ -176,6 +181,21 @@ data class PodcastWithCount(
     @Embedded val podcast: Podcast,
     val unplayedCount: Int,
 )
+
+/**
+ * Audiobooks phase 1: a book with its progress. [totalMs] is the length of all its parts, [doneMs]
+ * what's been heard (finished parts in full, plus the place in a started part).
+ */
+data class BookRow(
+    @Embedded val podcast: Podcast,
+    val parts: Int,
+    val totalMs: Long,
+    val doneMs: Long,
+    val lastPlayedAt: Long,
+) {
+    val fraction: Float get() = if (totalMs <= 0) 0f else (doneMs.toFloat() / totalMs).coerceIn(0f, 1f)
+    val finished: Boolean get() = totalMs > 0 && doneMs >= totalMs - 5_000
+}
 
 /**
  * A saved transcript for one episode (v6). [segmentsJson] is the shared format (see

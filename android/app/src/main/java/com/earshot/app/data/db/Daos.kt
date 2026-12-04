@@ -24,6 +24,10 @@ private const val KEPT_Q = "(q.queuePosition IS NOT NULL OR (q.played = 0 AND q.
 /** Row 36 (D16): pinned shows in her own order ([Podcast.sortOrder]), then by title. */
 private const val PIN_ORDER = "CASE WHEN pinned = 1 THEN sortOrder ELSE 0 END"
 
+/** Audiobooks phase 1: books are podcasts rows with this feed prefix (data/books/Books.kt); the Podcasts list leaves them out. */
+private const val NOT_BOOK = "feedUrl NOT LIKE 'earshot:book:%'"
+private const val NOT_BOOK_P = "p.feedUrl NOT LIKE 'earshot:book:%'"
+
 private const val EPISODE_JOIN =
     "SELECT e.*, p.title AS podcastTitle, p.imageUrl AS podcastImageUrl, p.adTrim AS podcastAdTrim " +
         "FROM episodes e INNER JOIN podcasts p ON p.id = e.podcastId"
@@ -32,12 +36,34 @@ private const val EPISODE_JOIN =
 interface PodcastDao {
     @Query(
         "SELECT p.*, (SELECT COUNT(*) FROM episodes e WHERE e.podcastId = p.id AND e.played = 0) AS unplayedCount " +
-            "FROM podcasts p WHERE p.subscribed = 1 ORDER BY p.pinned DESC, CASE WHEN p.pinned = 1 THEN p.sortOrder ELSE 0 END, p.title COLLATE NOCASE",
+            "FROM podcasts p WHERE p.subscribed = 1 AND $NOT_BOOK_P ORDER BY p.pinned DESC, CASE WHEN p.pinned = 1 THEN p.sortOrder ELSE 0 END, p.title COLLATE NOCASE",
     )
     fun observeAllWithCounts(): Flow<List<PodcastWithCount>>
 
-    @Query("SELECT * FROM podcasts WHERE subscribed = 1 ORDER BY pinned DESC, $PIN_ORDER, title COLLATE NOCASE")
+    @Query("SELECT * FROM podcasts WHERE subscribed = 1 AND $NOT_BOOK ORDER BY pinned DESC, $PIN_ORDER, title COLLATE NOCASE")
     suspend fun getAll(): List<Podcast>
+
+    /** Audiobooks phase 1: every book with its progress, last listened first, then by title. */
+    @Query(
+        "SELECT p.*, " +
+            "(SELECT COUNT(*) FROM episodes e WHERE e.podcastId = p.id) AS parts, " +
+            "(SELECT COALESCE(SUM(e.durationMs), 0) FROM episodes e WHERE e.podcastId = p.id) AS totalMs, " +
+            "(SELECT COALESCE(SUM(CASE WHEN e.played = 1 THEN e.durationMs ELSE MIN(e.positionMs, e.durationMs) END), 0) FROM episodes e WHERE e.podcastId = p.id) AS doneMs, " +
+            "(SELECT COALESCE(MAX(e.lastPlayedAt), 0) FROM episodes e WHERE e.podcastId = p.id) AS lastPlayedAt " +
+            "FROM podcasts p WHERE p.feedUrl LIKE 'earshot:book:%' ORDER BY lastPlayedAt DESC, p.title COLLATE NOCASE",
+    )
+    fun observeBooks(): Flow<List<BookRow>>
+
+    @Query("SELECT * FROM podcasts WHERE feedUrl LIKE 'earshot:book:%' ORDER BY title COLLATE NOCASE")
+    suspend fun getBooks(): List<Podcast>
+
+    /** Audiobooks phase 1: a book's queue switch (this phone only, so not marked for sync). */
+    @Query("UPDATE podcasts SET bookWhole = :whole WHERE id = :id")
+    suspend fun setBookWhole(id: Long, whole: Boolean)
+
+    /** Audiobooks phase 1: title, author and cover read from the book's files (not marked for sync). */
+    @Query("UPDATE podcasts SET title = :title, author = :author, imageUrl = :imageUrl, lastRefreshedAt = :at WHERE id = :id")
+    suspend fun updateBookMeta(id: Long, title: String, author: String, imageUrl: String?, at: Long)
 
     /** Unfollowed shows that still have episodes kept (queued or partly played), for voice search. */
     @Query("SELECT * FROM podcasts WHERE subscribed = 0 AND id IN (SELECT podcastId FROM episodes) ORDER BY title COLLATE NOCASE")
@@ -240,7 +266,7 @@ interface EpisodeDao {
     @Query("$EPISODE_JOIN WHERE e.podcastId = :podcastId ORDER BY e.pubDate DESC")
     fun observeForPodcast(podcastId: Long): Flow<List<EpisodeWithPodcast>>
 
-    @Query("$EPISODE_JOIN WHERE p.subscribed = 1 ORDER BY e.pubDate DESC LIMIT :limit")
+    @Query("$EPISODE_JOIN WHERE p.subscribed = 1 AND $NOT_BOOK_P ORDER BY e.pubDate DESC LIMIT :limit")
     fun observeLatest(limit: Int): Flow<List<EpisodeWithPodcast>>
 
     /** Phase 22 (B6): every episode of a followed show, plus anything queued, for the Library check-up. */
@@ -254,8 +280,30 @@ interface EpisodeDao {
     @Query("$EPISODE_JOIN WHERE e.podcastId = :podcastId ORDER BY e.pubDate DESC LIMIT :limit")
     suspend fun getForPodcast(podcastId: Long, limit: Int): List<EpisodeWithPodcast>
 
-    @Query("$EPISODE_JOIN WHERE p.subscribed = 1 ORDER BY e.pubDate DESC LIMIT :limit")
+    @Query("$EPISODE_JOIN WHERE p.subscribed = 1 AND $NOT_BOOK_P ORDER BY e.pubDate DESC LIMIT :limit")
     suspend fun getLatest(limit: Int): List<EpisodeWithPodcast>
+
+    /** Audiobooks phase 1: a book's parts in listening order (episodeNo is the part number). */
+    @Query("$EPISODE_JOIN WHERE e.podcastId = :podcastId ORDER BY e.episodeNo, e.title COLLATE NOCASE")
+    fun observeBookParts(podcastId: Long): Flow<List<EpisodeWithPodcast>>
+
+    @Query("$EPISODE_JOIN WHERE e.podcastId = :podcastId ORDER BY e.episodeNo, e.title COLLATE NOCASE")
+    suspend fun getBookParts(podcastId: Long): List<EpisodeWithPodcast>
+
+    /** Audiobooks phase 1: a book file replaced on the phone (its length and size read again). */
+    @Query("UPDATE episodes SET durationMs = :ms, enclosureBytes = :bytes WHERE id = :id")
+    suspend fun updateBookPart(id: String, ms: Long, bytes: Long)
+
+    /** Audiobooks phase 1: a one-file book's title from its tags (not marked for sync). */
+    @Query("UPDATE episodes SET title = :title WHERE id = :id")
+    suspend fun setTitle(id: String, title: String)
+
+    /** Audiobooks phase 1: the length read from the file (books have no feed to give it). */
+    @Query("UPDATE episodes SET durationMs = :ms WHERE id = :id AND durationMs = 0")
+    suspend fun setDurationIfUnknown(id: String, ms: Long)
+
+    @Query("DELETE FROM episodes WHERE id = :id")
+    suspend fun deleteById(id: String)
 
     /** Phase 13 "Continue listening": started (over 30 s in), unfinished, not queued; last played first. */
     @Query("$EPISODE_JOIN WHERE e.played = 0 AND e.positionMs > 30000 AND e.queuePosition IS NULL ORDER BY e.lastPlayedAt DESC LIMIT :limit")
