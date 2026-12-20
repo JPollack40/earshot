@@ -25,6 +25,7 @@ A personal podcast app for Serena, used only by her. Native Android app, a web p
 | Phase 5 split (2026-11-26) | Serena chose to do phase 5 in two parts: **5a** = Podcast Index search + search within a podcast + preview without subscribing (done); **5b** = Supabase schema and auth, two-way sync, React web player (next, its own thread) |
 | Preview (phase 5a) | Tapping a search result opens the podcast without subscribing. Its episodes can be played, queued and downloaded; queued ones stay until played (like unsubscribing). Leaving the page removes everything else |
 | Inbox (phase 3) | Every newly released episode found by a refresh goes to the Inbox. Subscribing to one podcast adds only its newest episode; OPML imports add nothing |
+| License and notices (2026-12-19, PR #53) | The repo is MIT licensed (`LICENSE`). `THIRD_PARTY_NOTICES.md` lists every library and font shipped in the APK and web player with its license, plus the outside services used. `README.md` ends with Privacy, Disclaimer and License sections (written as "the owner", never by name). Keep them current: see "Rules that bite" in `CLAUDE.md` |
 
 ## 2. Research summary (what the best apps get right and wrong)
 
