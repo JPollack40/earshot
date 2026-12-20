@@ -7,7 +7,7 @@
 // The facts were checked against supabase/migrations 001-020 and supabase/functions as of row 30.
 
 export const PRIVACY_URL = "https://jpollack40.github.io/earshot/#privacy";
-export const PRIVACY_UPDATED = "29 November 2026";
+export const PRIVACY_UPDATED = "20 December 2026";
 
 export function PrivacyPage({ onBack }: { onBack?: () => void }) {
   return (
@@ -140,9 +140,9 @@ export function PrivacyPage({ onBack }: { onBack?: () => void }) {
           </li>
           <li>
             <strong>Deepgram</strong> (transcripts): when a transcript is made, the server sends Deepgram the episode's public audio address, and Deepgram
-            fetches the audio and sends back the text. Nothing about you is sent. But Deepgram keeps the audio and transcripts to improve its own models
-            unless the request opts out (its <code>mip_opt_out=true</code> setting), and Earshot doesn't send that opt-out today. So Deepgram keeps a copy
-            of every episode transcribed through Earshot.
+            fetches the audio and sends back the text, along with that show's "Names and terms" list. Nothing about you is sent. Deepgram keeps audio and
+            transcripts to improve its own models unless the request opts out (its <code>mip_opt_out=true</code> setting); Earshot sends that opt-out with
+            every request.
           </li>
           <li>
             <strong>Google Gemini</strong> (the AI features): summaries, chapters, Find ads, Ask about this episode, bookmark titles and Browse suggestions
