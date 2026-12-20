@@ -70,6 +70,10 @@ CI (`.github/workflows/checks.yml`) runs web, server and phone unit tests on eve
 - Never use Serena's phone without her written OK in the working thread naming the step.
 - The repo is public: no secrets, keys, personal data or private hostnames in commits.
 - Edge functions and SQL are deployed by hand: say exactly what to paste where.
+- **Licenses and privacy text stay true.** The repo is MIT (`LICENSE`). When a dependency is added or
+  removed (Renovate PRs that add a new package included), update `THIRD_PARTY_NOTICES.md` in the same
+  PR. When a feature sends data somewhere new (a new outside service, or new data to an existing one),
+  update the Privacy section at the end of `README.md`, and `web/src/screens/Privacy.tsx` where it exists.
 
 ## Releases
 
