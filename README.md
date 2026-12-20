@@ -74,3 +74,48 @@ AGP 9.5.3 · Gradle 9.6.0 · Kotlin 2.4.21 (built in through AGP 9) · KSP 2.3.1
 Media3 1.11.1 · Room 2.8.5 · WorkManager 2.12.0 · Coil 3.6.3 · React 19.3 · Vite 8.4 · TypeScript 7.0
 
 Android versions are in `android/gradle/libs.versions.toml`, and web versions in `web/package.json`.
+
+---
+
+## Privacy
+
+Earshot has no ads, no analytics and no tracking. It's run by its owner for themselves and a few
+friends, and the data below is used only to make the app work.
+
+- **Podcasts:** feeds, artwork and episode audio are downloaded straight from each podcast's own
+  servers (the web player fetches feeds through Earshot's `feed-proxy` function).
+- **Your account and library:** sign-in, subscriptions, pins, queue, playback positions, listening
+  history, playlists, bookmarks, transcripts and AI results are stored in Earshot's Supabase
+  project so they sync between your phone and the web player. The owner runs that project and can
+  see what's stored there; the owner console shows people, devices and crash reports.
+- **Search and browse:** search terms and the podcasts you follow are sent to Podcast Index, and
+  browse also uses Apple's public podcast charts, through Earshot's server functions.
+- **Transcripts and AI, only when you ask:** the episode's audio address is sent to Deepgram, which
+  downloads the episode and returns the transcript. Chapters, summaries, ad detection, questions and
+  bookmark titles send the episode's transcript (and your question) to Google Gemini.
+- **Push messages:** the phone registers with Firebase Cloud Messaging so it can be told about new
+  episodes and playback moving to another device.
+- **Problem reports:** crashes, "app not responding" events and reports you send from Settings go
+  to Earshot's Supabase project (a report you send yourself includes a recent log, shown to you
+  first). Nothing is sent to Google's crash tools.
+- **Update check:** release builds ask GitHub once a day whether there's a newer release.
+- **On the phone:** everything is kept in the app's private storage. The Backup option in Settings saves a file
+  only where you choose. Android's own device backup may include the app's data, as it does for
+  most apps. Uninstalling the app deletes it from the phone; ask the owner to delete your account
+  and synced data.
+
+## Disclaimer
+
+Earshot is an unofficial personal project, provided as is. It isn't affiliated with or endorsed by
+any podcast, podcast host, Apple, Google, Podcast Index, Deepgram or Supabase. Podcasts, episodes
+and artwork belong to their creators; Earshot only plays what their public feeds offer.
+Transcripts, chapters, summaries and ad detection are generated automatically and can be wrong.
+Android and Android Auto are trademarks of Google LLC.
+
+Release APKs are installed from outside the Play Store, at your own risk.
+
+## License
+
+Earshot's code is under the [MIT License](LICENSE), provided "as is", without warranty of any
+kind. The Android app and web player include open-source libraries and fonts under their own
+licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
