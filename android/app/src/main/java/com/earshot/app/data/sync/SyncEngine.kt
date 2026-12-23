@@ -797,6 +797,7 @@ class SyncEngine(private val app: EarshotApp) {
                 endMs = o.optLong("end_ms"),
                 note = o.optString("note"),
                 title = o.optNullableString("title"),
+                quote = local?.quote, // audiobooks: kept on this phone, not synced
                 createdAt = o.optLong("created_at"),
                 deleted = o.optBoolean("deleted"),
                 dirty = false,

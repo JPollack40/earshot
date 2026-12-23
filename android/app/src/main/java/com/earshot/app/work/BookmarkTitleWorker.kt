@@ -18,7 +18,8 @@ import java.util.concurrent.TimeUnit
  * Phase 14: titles bookmarks that don't have a title yet, once their episode has a timed transcript.
  * Runs when a transcript arrives, after a failed first try, and with every feed refresh. When Gemini is
  * busy or the phone is offline it tries again later (2, 4, 8, 16 minutes), then waits for the next
- * refresh. The server also titles leftovers every 15 minutes, and either one's title syncs to the other.
+ * refresh. Audiobook bookmarks get their words first (the 15 s either side, transcribed from the book's
+ * file), then their title from those; books stay on this phone, so only this job does that. The server also titles leftovers every 15 minutes, and either one's title syncs to the other.
  */
 class BookmarkTitleWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 

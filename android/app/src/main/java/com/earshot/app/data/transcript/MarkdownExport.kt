@@ -52,7 +52,7 @@ object MarkdownExport {
         append("### ").append(clock(b.positionMs))
         b.title?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it.trim()) }
         append("\n\n")
-        val q = t?.let { TranscriptFormat.quote(it.segments, it.timed, b.startMs, b.endMs) }
+        val q = t?.let { TranscriptFormat.quote(it.segments, it.timed, b.startMs, b.endMs) } ?: b.quote?.ifBlank { null }
         if (q != null) append(quoteBlock(q)).append("\n\n")
         if (b.note.isNotBlank()) append(b.note.trim()).append("\n\n")
         if (q == null && b.note.isBlank()) append("_No transcript for this moment yet._\n\n")

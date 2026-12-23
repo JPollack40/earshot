@@ -175,7 +175,7 @@ fun GlobalSearchScreen(vm: AppViewModel) {
                     title = title,
                     subtitle = listOf(formatClock(b.positionMs), if (title == b.episodeTitle) b.podcastTitle else b.episodeTitle)
                         .filter { it.isNotBlank() }.joinToString(" · "),
-                    snippet = b.note.takeIf { it.isNotBlank() },
+                    snippet = b.note.ifBlank { b.quote.orEmpty() }.ifBlank { null },
                     icon = Icons.Filled.Bookmark,
                     onClick = {
                         open {

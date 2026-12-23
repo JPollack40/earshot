@@ -2,9 +2,13 @@ package com.earshot.app.data.transcript
 
 import androidx.core.content.edit
 import android.content.Context
+import android.net.Uri
+import android.util.Base64
 import android.util.Log
 import com.earshot.app.EarshotApp
 import com.earshot.app.data.EpisodeSearch
+import com.earshot.app.data.books.Books
+import com.earshot.app.data.books.ClipAudio
 import com.earshot.app.data.db.Bookmark
 import com.earshot.app.data.db.Episode
 import com.earshot.app.data.db.EpisodeWithPodcast
@@ -70,7 +74,8 @@ data class TranscriptHit(
  * Transcripts come from the feed (Podcasting 2.0, free; saved in the background for queued, new and
  * played episodes) or from Gemini 3.5 Transcribe, only when asked ([requestTranscription], which runs
  * [TranscribeWorker]). Both are saved in Room and synced through Supabase.
- * Bookmarks keep a moment, the 60 s of transcript before it, and an optional note.
+ * Bookmarks keep a moment, the 60 s of transcript before it, and an optional note. A bookmark in an
+ * audiobook has no transcript to quote, so the 15 s either side of it are transcribed on their own.
  */
 class Transcripts(private val app: EarshotApp) {
     private val dao get() = app.db.transcripts()
@@ -78,6 +83,8 @@ class Transcripts(private val app: EarshotApp) {
     private val episodeDao get() = app.db.episodes()
     private val prefs = app.getSharedPreferences("transcripts", Context.MODE_PRIVATE)
     private val feedLock = Mutex()
+    /** One audiobook clip at a time, so the background job never sends one that's already on its way. */
+    private val quoteLock = Mutex()
 
     // ------------------------------------------------------------ reading
 
@@ -222,7 +229,7 @@ class Transcripts(private val app: EarshotApp) {
         com.earshot.app.data.RemoteConfig.require { it.transcribeOn } // phase 16 kill switch
         // Audiobooks phase 1: a book file lives only on this phone, and the transcriber fetches audio from a
         // web address. Books get their own way in a later phase (sent from the phone, a chapter at a time).
-        if (com.earshot.app.data.books.Books.isBook(episode.id)) {
+        if (Books.isBook(episode.id)) {
             throw IllegalStateException("Transcripts for audiobooks aren't ready yet: they come in a later phase. Podcasts work as before.")
         }
         val supabase = app.sync.supabase
@@ -324,13 +331,15 @@ class Transcripts(private val app: EarshotApp) {
 
     /**
      * Bookmarks [positionMs] in an episode: the quote runs from 60 s before to 5 s after. Also fetches
-     * the feed's transcript (free) if there is one and it isn't saved yet.
+     * the feed's transcript (free) if there is one and it isn't saved yet. In an audiobook it runs from
+     * 15 s before to 15 s after, and those 30 s are transcribed (see [transcribeQuote]).
      */
     suspend fun addBookmark(episodeId: String, positionMs: Long): Bookmark? {
         val ep = episodeDao.getWithPodcast(episodeId) ?: return null
         val podcast = app.repository.podcasts.get(ep.episode.podcastId)
         val now = System.currentTimeMillis()
         val pos = positionMs.coerceAtLeast(0)
+        val book = Books.isBook(episodeId)
         val b = Bookmark(
             id = UUID.randomUUID().toString(),
             episodeId = episodeId,
@@ -340,13 +349,17 @@ class Transcripts(private val app: EarshotApp) {
             imageUrl = ep.artworkUrl,
             audioUrl = ep.episode.audioUrl,
             positionMs = pos,
-            startMs = (pos - QUOTE_BEFORE_MS).coerceAtLeast(0),
-            endMs = pos + QUOTE_AFTER_MS,
+            startMs = (pos - if (book) BOOK_QUOTE_BEFORE_MS else QUOTE_BEFORE_MS).coerceAtLeast(0),
+            endMs = pos + if (book) BOOK_QUOTE_AFTER_MS else QUOTE_AFTER_MS,
             createdAt = now,
             dirty = true,
             changedAt = now,
         )
         bookmarkDao.upsert(b)
+        if (book) {
+            quoteBookLater(b)
+            return b
+        }
         app.appScope.launch {
             try {
                 ensureFeedTranscript(ep.episode)
@@ -371,6 +384,44 @@ class Transcripts(private val app: EarshotApp) {
     }
 
     /**
+     * Transcribes and titles an audiobook bookmark now, in the background. Whatever doesn't work (no
+     * network, Deepgram or Gemini busy) is left to [BookmarkTitleWorker].
+     */
+    private fun quoteBookLater(b: Bookmark) {
+        app.appScope.launch {
+            try {
+                if (transcribeQuote(b)) bookmarkDao.get(b.id)?.let { autoTitle(it, force = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't get the text of the audiobook bookmark, trying again in the background", e)
+                BookmarkTitleWorker.enqueue(app)
+            }
+        }
+    }
+
+    /**
+     * Has the stretch of an audiobook bookmark transcribed and saves the words with the bookmark. The
+     * phone cuts those seconds out of the book's file ([ClipAudio]) and sends only them. Returns false
+     * when there's nothing to do or it can't be done now (signed out, or transcribing switched off).
+     */
+    private suspend fun transcribeQuote(bookmark: Bookmark): Boolean = quoteLock.withLock {
+        val b = bookmarkDao.get(bookmark.id) ?: return@withLock false // it may have changed while waiting
+        if (b.deleted || b.quote != null || !Books.isBook(b.episodeId)) return@withLock false
+        if (!app.sync.canSync || !com.earshot.app.data.RemoteConfig.current.transcribeOn) return@withLock false
+        val file = episodeDao.getWithPodcast(b.episodeId)?.episode?.audioUrl ?: b.audioUrl
+            ?: throw IllegalStateException("The book's file isn't known any more")
+        val end = b.endMs.coerceAtMost(b.startMs + BOOK_QUOTE_MAX_MS)
+        val wav = withContext(Dispatchers.IO) { ClipAudio.wav(app, Uri.parse(file), b.startMs, end) }
+        val body = withContext(Dispatchers.Default) { JSONObject().put("clipBase64", Base64.encodeToString(wav, Base64.NO_WRAP)) }
+        val res = app.sync.supabase.function("transcribe", body, readTimeoutMs = 90_000)
+        if (!res.has("text")) throw IllegalStateException(res.optString("error").ifBlank { "No text came back" })
+        val text = res.getString("text").trim()
+        Log.i(TAG, "Audiobook bookmark ${b.id}: ${text.length} characters from ${(end - b.startMs) / 1000} s")
+        bookmarkDao.setQuote(b.id, b.startMs, b.endMs, text, System.currentTimeMillis()) > 0
+    }
+
+    /**
      * Phase 13: asks the "ai" function for a short title for [b]'s passage and saves it. Needs a
      * sign-in and a timed transcript; returns null (or, when [force], throws) without them.
      * Without [force], a bookmark that already has a title keeps it.
@@ -385,22 +436,29 @@ class Transcripts(private val app: EarshotApp) {
             if (force) throw IllegalStateException("Sign in (Settings > Sync) to make titles")
             return null
         }
-        val t = dao.get(b.episodeId)
-        if (t == null || !t.timed) {
-            if (force) throw IllegalStateException("This episode needs a timed transcript first (Transcript, then Transcribe)")
-            return null
+        val ask = JSONObject()
+            .put("episodeId", b.episodeId)
+            .put("kind", "title")
+            .put("startMs", b.startMs)
+            .put("endMs", b.endMs)
+            .put("title", b.episodeTitle)
+            .put("podcast", b.podcastTitle)
+        if (Books.isBook(b.episodeId)) {
+            // The server has no transcript of a book, so the bookmark's own words go along.
+            if (b.quote.isNullOrBlank()) {
+                if (force) throw IllegalStateException("This bookmark has no text to make a title from yet")
+                return null
+            }
+            ask.put("passage", b.quote)
+        } else {
+            val t = dao.get(b.episodeId)
+            if (t == null || !t.timed) {
+                if (force) throw IllegalStateException("This episode needs a timed transcript first (Transcript, then Transcribe)")
+                return null
+            }
+            if (t.dirty) app.sync.sync("bookmark title")
         }
-        if (t.dirty) app.sync.sync("bookmark title")
-        val res = app.sync.supabase.function(
-            "ai",
-            org.json.JSONObject()
-                .put("episodeId", b.episodeId)
-                .put("kind", "title")
-                .put("startMs", b.startMs)
-                .put("endMs", b.endMs)
-                .put("title", b.episodeTitle)
-                .put("podcast", b.podcastTitle),
-        )
+        val res = app.sync.supabase.function("ai", ask)
         val title = res.optJSONObject("data")?.optString("title")?.trim().orEmpty()
         Log.i(TAG, "Bookmark title for ${b.id}: ${title.ifEmpty { "(none) " + res.toString().take(300) }}")
         if (title.isEmpty()) throw IllegalStateException(res.optString("error").ifBlank { "No title came back" })
@@ -426,15 +484,31 @@ class Transcripts(private val app: EarshotApp) {
      * Phase 14: titles every untitled bookmark that has a timed transcript, up to [limit]. A bookmark
      * whose title failed for good (for example no transcript text at that moment) isn't tried again
      * until its transcript changes. Busy or offline failures count as retryable.
+     * Audiobook bookmarks still without their words are transcribed first.
      */
     suspend fun titleUntitled(limit: Int = 20): TitleRun {
         if (!app.sync.canSync) return TitleRun(0, 0, 0)
         var titled = 0
         var retryable = 0
         var failed = 0
-        for (b in bookmarkDao.untitledWithTranscript(limit * 2)) {
+        for (b in bookmarkDao.booksWithoutQuote(limit)) {
+            try {
+                transcribeQuote(b)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Anything else (say, the book's file was moved) gets another look at the next refresh.
+                Log.w(TAG, "No text for audiobook bookmark ${b.id} yet: ${e.message}")
+                if (isRetryable(e)) retryable++
+                // Offline, busy, or a server without the clip update ("... audioUrl"): the rest would fail
+                // the same way, so don't upload them all to find out.
+                if (isRetryable(e) || e.message.orEmpty().contains("audioUrl")) break
+            }
+        }
+        for (b in bookmarkDao.untitledWithQuote(limit) + bookmarkDao.untitledWithTranscript(limit * 2)) {
             if (titled + retryable + failed >= limit) break
-            val stamp = dao.get(b.episodeId)?.changedAt ?: continue
+            // What the title is made from: a failed one is tried again only once this changes.
+            val stamp = b.quote?.hashCode()?.toLong() ?: dao.get(b.episodeId)?.changedAt ?: continue
             if (prefs.getLong("title_failed_${b.id}", -1) == stamp) continue
             try {
                 if (autoTitle(b, force = false) != null) titled++
@@ -462,13 +536,27 @@ class Transcripts(private val app: EarshotApp) {
             return e.status == 429 || e.status >= 500 || e.status == 401 ||
                 e.message.orEmpty().contains("no transcript yet", ignoreCase = true)
         }
+        if (e is ClipAudio.UnreadableException) return false
         if (e is java.io.IOException) return true
         val m = e.message.orEmpty()
         return m.contains("No title came back") || m.contains("Try again", ignoreCase = true)
     }
 
+    /**
+     * Saves an edited bookmark. [b] may have been opened before its title or text arrived, so those are
+     * kept. An audiobook bookmark whose stretch changed is transcribed again.
+     */
     suspend fun updateBookmark(b: Bookmark) {
-        bookmarkDao.upsert(b.copy(dirty = true, changedAt = System.currentTimeMillis()))
+        val cur = bookmarkDao.get(b.id)
+        val sameStretch = cur == null || (cur.startMs == b.startMs && cur.endMs == b.endMs)
+        val saved = b.copy(
+            title = b.title ?: cur?.title,
+            quote = if (sameStretch) b.quote ?: cur?.quote else null,
+            dirty = true,
+            changedAt = System.currentTimeMillis(),
+        )
+        bookmarkDao.upsert(saved)
+        if (!saved.deleted && saved.quote == null && Books.isBook(saved.episodeId)) quoteBookLater(saved)
     }
 
     suspend fun deleteBookmark(b: Bookmark) {
@@ -521,6 +609,12 @@ class Transcripts(private val app: EarshotApp) {
         }
         const val QUOTE_BEFORE_MS = 60_000L
         const val QUOTE_AFTER_MS = 5_000L
+
+        /** Audiobooks (Serena, 2026-12-23): 15 s before the bookmark through 15 s after it. */
+        const val BOOK_QUOTE_BEFORE_MS = 15_000L
+        const val BOOK_QUOTE_AFTER_MS = 15_000L
+        /** The longest stretch of a book one bookmark can have transcribed. */
+        const val BOOK_QUOTE_MAX_MS = 3 * 60_000L
         const val PART_MS = 15 * 60 * 1000L
         private const val RETRY_FAILED_MS = 3L * 24 * 60 * 60 * 1000
     }
