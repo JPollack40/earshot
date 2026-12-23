@@ -529,7 +529,7 @@ def upgrade_test(old_apk, new_apk, old_version, new_version, out):
         copy = out / "safety-copy.db"
         pull_db(f"{SAFETY}/{copies[0]}", copy)
         problems += [f"safety copy: {p}" for p in compare(before, copy, old_version)]
-    else:
+    elif new_version > old_version or copies:  # no copy is taken when the database version stays the same
         problems.append(f"expected one safety copy from before the upgrade, found {copies}")
 
     if problems:
