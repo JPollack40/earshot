@@ -104,7 +104,7 @@ fun FreeBooksScreen(vm: AppViewModel) {
             val note = when {
                 error != null -> error
                 list == null -> "Older books in the public domain, read by LibriVox volunteers. A book opens like a podcast, one episode per " +
-                    "section. Follow it to keep it with your podcasts, on the web and in the car."
+                    "section. Subscribe to keep it with your podcasts, on the web and in the car."
                 list.isEmpty() -> "Nothing found for \u201C$asked\u201D. LibriVox only has books that are out of copyright."
                 else -> null
             }
