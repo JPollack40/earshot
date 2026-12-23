@@ -872,10 +872,21 @@ class PlaybackService : MediaLibraryService() {
 
     /** Where a freshly loaded episode starts: its saved place, backed up a little after a long break. */
     private fun resumeStart(ep: EpisodeWithPodcast): Long {
-        val start = EpisodeMedia.startPosition(ep)
-        if (!Settings.resumeRewind(app).value || start <= 0 || ep.episode.lastPlayedAt <= 0) return start
-        return ResumeRewind.startFor(start, System.currentTimeMillis() - ep.episode.lastPlayedAt, book = Books.isBook(ep.episode.id))
+        val saved = EpisodeMedia.startPosition(ep)
+        val start = if (!Settings.resumeRewind(app).value || saved <= 0 || ep.episode.lastPlayedAt <= 0) saved
+        else ResumeRewind.startFor(saved, System.currentTimeMillis() - ep.episode.lastPlayedAt, book = Books.isBook(ep.episode.id))
+        loadedAt = ep.episode.id to start
+        return start
     }
+
+    /**
+     * Where [resumeStart] put the loaded episode. Opening the app loads the top of the queue, paused and
+     * already backed up. Until it plays or is moved there is nothing to save: saving that place (on closing
+     * the app, or on an error while offline) would lose a few seconds each time without any listening.
+     */
+    private var loadedAt: Pair<String, Long>? = null
+
+    private fun stillWhereLoaded(id: String, positionMs: Long): Boolean = loadedAt == id to positionMs
 
     // ---- Playing-screen buttons: skip back / forward, Mark played ----
 
@@ -1505,6 +1516,7 @@ class PlaybackService : MediaLibraryService() {
         val dao = repo.episodes
         val position = player.currentPosition
         val duration = player.duration
+        if (stillWhereLoaded(id, position)) return
         if (unsavedTimeSavedId == id) {
             val ms = unsavedTimeSavedMs
             unsavedTimeSavedId = null
@@ -2070,7 +2082,7 @@ class PlaybackService : MediaLibraryService() {
         writeTimeSaved()
         listening.finish()
         app.appScope.launch {
-            if (saveId != null) dao.savePosition(saveId, position, System.currentTimeMillis())
+            if (saveId != null && !stillWhereLoaded(saveId, position)) dao.savePosition(saveId, position, System.currentTimeMillis())
             app.cleanupDownloads("playback session ended")
         }
         saveJob?.cancel()

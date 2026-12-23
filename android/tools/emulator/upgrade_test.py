@@ -351,6 +351,7 @@ def read_settings(work):
 
 
 def seed_download():
+    """Not real audio on purpose: the new build must also cope with a queue head it can't play, without moving its place."""
     uid = shell(f"stat -c %u {DATA}")
     shell(f"mkdir -p {MEDIA_DIR}/files/episodes && head -c 65536 /dev/urandom > {MEDIA_DIR}/files/episodes/{DOWNLOAD_NAME}"
           f" && chown -R {uid}:ext_data_rw {MEDIA_DIR} && restorecon -R {MEDIA_DIR}")
