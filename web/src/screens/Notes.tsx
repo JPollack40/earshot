@@ -75,6 +75,7 @@ export async function exportTranscript(id: string) {
 /** Plays an episode from a moment, if it's in the library. */
 function playFrom(id: string, ms: number): string | null {
   const e = store.getState().episodes.get(id);
+  if (notes.isBookPart(id)) return "Audiobooks play on the phone, where their files are";
   if (!e) return "That episode isn't in your library any more";
   player.playAt(e, ms);
   return null;
@@ -420,7 +421,8 @@ export function BookmarkDialog({ bookmark, transcript, onClose }: { bookmark: Bo
   const [sending, setSending] = useState(false); // row 33b
   const [message, setMessage] = useState<string | null>(null);
   const [titling, setTitling] = useState(false);
-  const q = transcript ? quote(transcript.segments, transcript.timed, start, end) : null;
+  const book = notes.isBookPart(bookmark.episode_id);
+  const q = transcript ? quote(transcript.segments, transcript.timed, start, end) : bookmark.quote || null;
   const setStartBy = (d: number) => setStart((v) => Math.max(0, Math.min(end - 1000, v + d)));
   const setEndBy = (d: number) => setEnd((v) => Math.max(start + 1000, v + d));
   const save = () => {
@@ -442,12 +444,15 @@ export function BookmarkDialog({ bookmark, transcript, onClose }: { bookmark: Bo
           <span className="muted small">
             Quote {formatClock(start)} to {formatClock(end)}
           </span>
-          <div className="actions">
-            <button onClick={() => setStartBy(-15_000)}>Start −15 s</button>
-            <button onClick={() => setStartBy(15_000)}>Start +15 s</button>
-            <button onClick={() => setEndBy(-5_000)}>End −5 s</button>
-            <button onClick={() => setEndBy(15_000)}>End +15 s</button>
-          </div>
+          {/* An audiobook's words are made on the phone for one stretch, so the stretch is changed there. */}
+          {!book && (
+            <div className="actions">
+              <button onClick={() => setStartBy(-15_000)}>Start −15 s</button>
+              <button onClick={() => setStartBy(15_000)}>Start +15 s</button>
+              <button onClick={() => setEndBy(-5_000)}>End −5 s</button>
+              <button onClick={() => setEndBy(15_000)}>End +15 s</button>
+            </div>
+          )}
           <blockquote className="bm-quote">{q ?? <span className="muted">No transcript for this moment yet.</span>}</blockquote>
         </div>
         <label className="bm-note">
@@ -594,7 +599,7 @@ export function BookmarksPage({ nav }: { nav: Nav }) {
                 />
               </div>
               {g.list.map((b) => {
-                const q = t ? quote(t.segments, t.timed, b.start_ms, b.end_ms) : null;
+                const q = t ? quote(t.segments, t.timed, b.start_ms, b.end_ms) : b.quote || null;
                 return (
                   <div key={b.id} className="row bm-row">
                     <button className="icon play" title={`Play from ${formatClock(b.start_ms)}`} onClick={() => setMessage(playFrom(b.episode_id, b.start_ms))}>

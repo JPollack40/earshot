@@ -72,4 +72,11 @@ class MigrationChainTest {
         assertEquals(20, m.endVersion)
         assertEquals(m, AppDatabase.ALL_MIGRATIONS[18])
     }
+
+    @Test fun audiobookSyncIsTwentyToTwentyOne() {
+        val m = AppDatabase.MIGRATION_20_21
+        assertEquals(20, m.startVersion)
+        assertEquals(21, m.endVersion)
+        assertEquals(m, AppDatabase.ALL_MIGRATIONS[19])
+    }
 }

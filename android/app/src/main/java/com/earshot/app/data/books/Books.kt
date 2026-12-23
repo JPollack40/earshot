@@ -10,12 +10,16 @@ import java.security.MessageDigest
  * in listening order ([com.earshot.app.data.db.Episode.episodeNo] is the part number). A single
  * m4b is one part with chapters inside it; a folder of mp3s is one part per file.
  *
- * Books live on this phone only for now: their audio is a file here, so sync leaves them out
- * (the "earshot:" prefix, see [com.earshot.app.data.articles.Articles.isLocalFeed]).
+ * A book's audio is a file on this phone, so the normal sync leaves it out (the "earshot:" prefix, see
+ * [com.earshot.app.data.articles.Articles.isLocalFeed]). Its places and bookmarks sync by [syncKey]
+ * instead (see [BookSync]): another phone with the same file picks up where this one stopped.
  */
 object Books {
     const val FEED_PREFIX = "earshot:book:"
     private const val ID_PREFIX = "book-"
+
+    /** Start of the id a part goes by on the server (its [syncKey] follows). */
+    private const val REMOTE_PREFIX = "bookpart-"
 
     /** Audio files a book can be made of. */
     val AUDIO_EXTENSIONS = setOf("m4b", "m4a", "mp3", "aac", "ogg", "oga", "opus", "flac", "wav", "mp4")
@@ -32,6 +36,18 @@ object Books {
 
     /** The same file is the same part, however often the folder is scanned. */
     fun partId(fileUri: String): String = ID_PREFIX + sha1(fileUri).take(20)
+
+    /**
+     * The same on every phone that holds a copy of this file: its name and its size. Null when the size
+     * isn't known, because names like "01.mp3" are in many books.
+     */
+    fun syncKey(fileName: String, size: Long): String? =
+        if (fileName.isBlank() || size <= 0) null else sha1(fileName.trim().lowercase() + "|" + size).take(20)
+
+    fun remoteId(key: String) = REMOTE_PREFIX + key
+
+    /** The [syncKey] in a server id, or null for any other episode. */
+    fun keyOfRemote(episodeId: String): String? = episodeId.takeIf { it.startsWith(REMOTE_PREFIX) }?.removePrefix(REMOTE_PREFIX)
 
     fun extension(name: String): String = name.substringAfterLast('.', "").lowercase()
 

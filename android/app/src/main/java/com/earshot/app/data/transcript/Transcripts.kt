@@ -551,7 +551,8 @@ class Transcripts(private val app: EarshotApp) {
         val sameStretch = cur == null || (cur.startMs == b.startMs && cur.endMs == b.endMs)
         val saved = b.copy(
             title = b.title ?: cur?.title,
-            quote = if (sameStretch) b.quote ?: cur?.quote else null,
+            // A book this phone doesn't have can't be transcribed again here, so its words stay.
+            quote = if (sameStretch || Books.keyOfRemote(b.episodeId) != null) b.quote ?: cur?.quote else null,
             dirty = true,
             changedAt = System.currentTimeMillis(),
         )

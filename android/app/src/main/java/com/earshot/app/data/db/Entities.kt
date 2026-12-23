@@ -167,6 +167,8 @@ data class Episode(
     @ColumnInfo(defaultValue = "0") val returnedAt: Long = 0,
     /** v20, from the feed: itunes:episodeType when it is "trailer" or "bonus" (null = a full episode). */
     val episodeType: String? = null,
+    /** v21, audiobook parts: the same file's key on every phone (see Books.syncKey), so its place can sync. */
+    val bookKey: String? = null,
 )
 
 object DownloadState {

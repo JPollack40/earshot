@@ -229,7 +229,7 @@ private fun EpisodeGroupHeader(vm: AppViewModel, episodeId: String, sample: Book
 @Composable
 private fun BookmarkRow(vm: AppViewModel, b: Bookmark, showEpisode: Boolean = false, onOpen: (LoadedTranscript?) -> Unit) {
     val transcript by remember(b.episodeId) { vm.transcript(b.episodeId) }.collectAsStateWithLifecycle(null)
-    val book = Books.isBook(b.episodeId)
+    val book = Books.isBook(b.episodeId) || Books.keyOfRemote(b.episodeId) != null
     val quote = transcript?.let { TranscriptFormat.quote(it.segments, it.timed, b.startMs, b.endMs) } ?: b.quote?.ifBlank { null }
     val title = b.title?.takeIf { it.isNotBlank() }
     var expanded by remember(b.id) { mutableStateOf(false) }
@@ -312,7 +312,7 @@ fun BookmarkDialog(vm: AppViewModel, bookmark: Bookmark, transcript: LoadedTrans
     var end by remember(bookmark.id) { mutableLongStateOf(bookmark.endMs) }
     var note by remember(bookmark.id) { mutableStateOf(bookmark.note) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val book = Books.isBook(bookmark.episodeId)
+    val book = Books.isBook(bookmark.episodeId) || Books.keyOfRemote(bookmark.episodeId) != null
     val quote = transcript?.let { TranscriptFormat.quote(it.segments, it.timed, start, end) } ?: bookmark.quote?.ifBlank { null }
     // An audiobook's text is made for one stretch, so a new stretch gets new text after Save.
     val stretchChanged = book && (start != bookmark.startMs || end != bookmark.endMs)

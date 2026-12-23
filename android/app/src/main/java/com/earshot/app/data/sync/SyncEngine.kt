@@ -154,8 +154,36 @@ class SyncEngine(private val app: EarshotApp) {
             n += batch.size
             if (batch.size < 500) break
         }
+        n += syncBooks() // before the bookmarks, which need to know whether audiobook ones can go up
         return n + pushSettings() + phase6 { pushTranscripts() } + phase6 { pushBookmarks() } +
             phase7 { pushPlaylists() } + phase7 { pushListens() } + row33 { pushPodcastTerms() } + row33b { pushSpeakerNames() }
+    }
+
+    /** Audiobook sync is there: 031_audiobook_sync.sql has been run. */
+    private var booksReady = false
+    private val bookSync by lazy { com.earshot.app.data.books.BookSync(app, prefs) }
+
+    /** Audiobook places, both ways. Until 031 has been run they stay on this phone. */
+    private suspend fun syncBooks(): Int = try {
+        bookSync.sync(supabase).also { booksReady = true }
+    } catch (e: SupabaseException) {
+        if (!missingSchema(e)) throw e
+        Log.w(TAG, "Sync: book_parts table missing (run 031_audiobook_sync.sql)")
+        booksReady = false
+        0
+    }
+
+    /**
+     * How a bookmark goes up. One in an audiobook goes by its part's key, with its words (the server has no
+     * transcript of a book) and without this phone's file addresses; null = it stays here.
+     */
+    private suspend fun bookmarkUp(b: Bookmark): JSONObject? {
+        if (com.earshot.app.data.books.Books.keyOfRemote(b.episodeId) != null) return bookmarkJson(b).put("quote", b.quote ?: JSONObject.NULL)
+        if (!com.earshot.app.data.articles.Articles.isLocalEpisode(b.episodeId)) return bookmarkJson(b)
+        if (!booksReady) return null
+        val key = episodeDao.get(b.episodeId)?.bookKey ?: return null
+        return bookmarkJson(b.copy(episodeId = com.earshot.app.data.books.Books.remoteId(key), feedUrl = "", imageUrl = null, audioUrl = null))
+            .put("quote", b.quote ?: JSONObject.NULL)
     }
 
     /** Like [phase6], for the podcast_terms table (021_podcast_terms.sql, row 33). */
@@ -424,8 +452,10 @@ class SyncEngine(private val app: EarshotApp) {
         for (round in 0 until 20) {
             val batch = dao.dirty(500)
             if (batch.isEmpty()) break
-            val up = batch.filter { !com.earshot.app.data.articles.Articles.isLocalEpisode(it.episodeId) } // phase 23: phone only
-            if (up.isNotEmpty()) supabase.upsert("bookmarks", "user_id,id", JSONArray(up.map(::bookmarkJson)))
+            // Phase 23: an article's bookmarks stay on this phone. Every row of one upload has the same columns.
+            for (rows in batch.mapNotNull { bookmarkUp(it) }.groupBy { it.has("quote") }.values) {
+                supabase.upsert("bookmarks", "user_id,id", JSONArray(rows))
+            }
             for (b in batch) dao.markClean(b.id, b.changedAt)
             n += batch.size
             if (batch.size < 500) break
@@ -817,21 +847,25 @@ class SyncEngine(private val app: EarshotApp) {
         val changedAt = o.optLong("changed_at")
         val local = dao.get(id)
         if (local != null && local.changedAt >= changedAt) return
+        // Audiobook sync: this phone's copy of the book, when it has one.
+        val key = com.earshot.app.data.books.Books.keyOfRemote(o.getString("episode_id"))
+        val part = key?.let { k -> episodeDao.bookParts().firstOrNull { it.bookKey == k } }
+        val book = part?.let { podcastDao.get(it.podcastId) }
         dao.upsert(
             Bookmark(
                 id = id,
-                episodeId = o.getString("episode_id"),
-                feedUrl = o.optString("feed_url"),
+                episodeId = part?.id ?: o.getString("episode_id"),
+                feedUrl = book?.feedUrl ?: o.optString("feed_url"),
                 episodeTitle = o.optString("episode_title"),
                 podcastTitle = o.optString("podcast_title"),
-                imageUrl = o.optNullableString("image_url"),
-                audioUrl = o.optNullableString("audio_url"),
+                imageUrl = book?.imageUrl ?: o.optNullableString("image_url"),
+                audioUrl = part?.audioUrl ?: o.optNullableString("audio_url"),
                 positionMs = o.optLong("position_ms"),
                 startMs = o.optLong("start_ms"),
                 endMs = o.optLong("end_ms"),
                 note = o.optString("note"),
                 title = o.optNullableString("title"),
-                quote = local?.quote, // audiobooks: kept on this phone, not synced
+                quote = if (o.isNull("quote")) local?.quote else o.optString("quote"), // audiobooks only
                 createdAt = o.optLong("created_at"),
                 deleted = o.optBoolean("deleted"),
                 dirty = false,

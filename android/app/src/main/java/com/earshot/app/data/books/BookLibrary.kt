@@ -206,6 +206,7 @@ class BookLibrary(private val app: EarshotApp) {
                 durationMs = durationOf(f.uri),
                 episodeNo = partNo.toDouble(),
                 enclosureBytes = f.size.coerceAtLeast(0),
+                bookKey = Books.syncKey(f.name, f.size),
             )
         }
         episodes.insertAll(rows)
@@ -228,6 +229,7 @@ class BookLibrary(private val app: EarshotApp) {
             if (!sizeChanged && e.durationMs > 0) continue
             val ms = durationOf(f.uri)
             episodes.updateBookPart(id, if (ms > 0) ms else e.durationMs, f.size.coerceAtLeast(0))
+            Books.syncKey(f.name, f.size)?.let { episodes.setBookKey(id, it) }
             app.chapters.forget(id)
             if (i == 0) changedFirst = true
             Log.i(TAG, "Book part \"${f.name}\" changed on the phone; read again")
@@ -386,6 +388,12 @@ class BookLibrary(private val app: EarshotApp) {
         val children = listChildren(tree, folderId).filter { !it.isFolder }
         val name = Books.pickCover(children.map { it.name }) ?: return null
         return children.firstOrNull { it.name == name }?.let { DocumentsContract.buildDocumentUriUsingTree(tree, it.docId) }
+    }
+
+    /** The sync key of a part added before there was one, from its file. Null when the file can't be asked now. */
+    suspend fun syncKeyOf(fileUri: String): String? = withContext(Dispatchers.IO) {
+        val uri = Uri.parse(fileUri)
+        displayName(uri)?.let { Books.syncKey(it, sizeOf(uri)) }
     }
 
     private fun displayName(uri: Uri): String? = try {

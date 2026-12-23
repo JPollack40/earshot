@@ -620,6 +620,15 @@ interface EpisodeDao {
         queuePosition: Long?,
         changedAt: Long,
     )
+
+    // ---- Audiobook sync ----
+
+    /** Every part of every audiobook on this phone. */
+    @Query("SELECT * FROM episodes WHERE podcastId IN (SELECT id FROM podcasts WHERE feedUrl LIKE 'earshot:book:%')")
+    suspend fun bookParts(): List<Episode>
+
+    @Query("UPDATE episodes SET bookKey = :key WHERE id = :id")
+    suspend fun setBookKey(id: String, key: String)
 }
 
 @Dao
@@ -721,6 +730,17 @@ interface BookmarkDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(b: Bookmark)
+
+    /** Audiobook sync: this phone's audiobook bookmarks go up the first time the server has room for them. */
+    @Query("UPDATE bookmarks SET dirty = 1 WHERE episodeId LIKE 'book-%'")
+    suspend fun markBooksDirty()
+
+    /** Bookmarks made on another phone in a book this one didn't have when they arrived. */
+    @Query("SELECT DISTINCT episodeId FROM bookmarks WHERE episodeId LIKE 'bookpart-%'")
+    suspend fun waitingForBook(): List<String>
+
+    @Query("UPDATE bookmarks SET episodeId = :episodeId, feedUrl = :feedUrl, audioUrl = :audioUrl, imageUrl = :imageUrl WHERE episodeId = :from")
+    suspend fun joinToBook(from: String, episodeId: String, feedUrl: String, audioUrl: String, imageUrl: String?)
 
     @Query("SELECT * FROM bookmarks WHERE dirty = 1 LIMIT :limit")
     suspend fun dirty(limit: Int): List<Bookmark>
