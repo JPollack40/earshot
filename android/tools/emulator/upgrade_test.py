@@ -87,15 +87,16 @@ def made_up_library(now):
         podcast(3, "Café “Crème” & Co. 日本語", complete=1, sortOrder=4),
         podcast(4, "Dormant Dispatch", subscribed=0),  # unsubscribed, kept for its queued episode
     ]
+    # The queue is numbered 0, 1, 2... as the app keeps it; it renumbers anything else when it starts.
     episodes = [
-        episode("a1", 1, "Aardvark One", queuePosition=1000, positionMs=605_000, lastPlayedAt=now - hour,
+        episode("a1", 1, "Aardvark One", queuePosition=0, positionMs=605_000, lastPlayedAt=now - hour,
                 downloadState=3, downloadProgress=100, localPath=DOWNLOAD_APP_PATH, downloadedAt=now - 2 * hour,
                 timeSavedMs=42_000, dirty=1, changedAt=now - hour, season=2, episodeNo=7.5, personsJson=persons,
                 chaptersUrl="https://x.example.invalid/a1.json", transcriptUrl="https://x.example.invalid/a1.vtt",
                 transcriptType="text/vtt", imageUrl="https://img.example.invalid/a1.jpg",
                 skippedChapters="[60000,120000]"),
-        episode("b1", 2, "Beacon One", queuePosition=2000),
-        episode("d1", 4, "Dormant One", queuePosition=3000),
+        episode("b1", 2, "Beacon One", queuePosition=1),
+        episode("d1", 4, "Dormant One", queuePosition=2),
         episode("a2", 1, "Aardvark Two", played=1, positionMs=1_800_000, lastPlayedAt=now - 2 * day),
         episode("b2", 2, "Beacon Two", positionMs=333_000, lastPlayedAt=now - day),  # Continue listening
         episode("c1", 3, "Café One", inInbox=1, pubDate=now - 2 * hour),
