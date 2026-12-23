@@ -13,6 +13,7 @@ import com.earshot.app.data.db.Listen
 import com.earshot.app.data.db.Playlist
 import com.earshot.app.data.db.Podcast
 import com.earshot.app.data.TidyDefaults
+import com.earshot.app.data.feed.OpmlFeed
 import com.earshot.app.playback.PlaybackService
 import com.earshot.app.playback.SmartSpeedStrength
 import kotlinx.coroutines.CancellationException
@@ -31,7 +32,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 
-data class SyncStatus(val running: Boolean = false, val lastSyncAt: Long = 0, val error: String? = null)
+data class SyncStatus(
+    val running: Boolean = false,
+    val lastSyncAt: Long = 0,
+    val error: String? = null,
+    /** What a long sync is doing right now ("Getting your shows: 12 of 44"), shown in Settings > Sync. */
+    val step: String? = null,
+)
 
 /**
  * Two-way sync with Supabase (tables in supabase/migrations/001_sync.sql).
@@ -87,7 +94,7 @@ class SyncEngine(private val app: EarshotApp) {
     suspend fun sync(reason: String): Boolean {
         if (!canSync) return false
         return lock.withLock {
-            _status.value = _status.value.copy(running = true)
+            _status.value = _status.value.copy(running = true, step = null)
             try {
                 val pushed = push()
                 val pulled = pull()
@@ -98,11 +105,11 @@ class SyncEngine(private val app: EarshotApp) {
                 com.earshot.app.data.AppDevices.report(app, supabase, now) // phase 21: for the owner console, hourly
                 true
             } catch (e: CancellationException) {
-                _status.value = _status.value.copy(running = false)
+                _status.value = _status.value.copy(running = false, step = null)
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Sync ($reason) failed", e)
-                _status.value = _status.value.copy(running = false, error = e.message ?: e.toString())
+                _status.value = _status.value.copy(running = false, step = null, error = e.message ?: e.toString())
                 false
             }
         }
@@ -430,7 +437,7 @@ class SyncEngine(private val app: EarshotApp) {
     private suspend fun pull(): Int {
         var n = 0
         var rulesChanged = false
-        n += pullTable("podcasts", "rev_podcasts") { if (applyPodcast(it)) rulesChanged = true }
+        n += pullTable("podcasts", "rev_podcasts", onPage = ::addMissingShows) { if (applyPodcast(it)) rulesChanged = true }
         val newlyQueued = mutableSetOf<String>()
         var anyPlayed = false
         var anyEpisode = false
@@ -496,7 +503,13 @@ class SyncEngine(private val app: EarshotApp) {
      * Row 27 (A11): the cursor asks again for the last few minutes of changes ([PullCursor]), so a row committed
      * late is still picked up. Rows seen before may come again: every apply keeps the newer change only.
      */
-    private suspend fun pullTable(table: String, revKey: String, pageSize: Int = 500, apply: suspend (JSONObject) -> Unit): Int {
+    private suspend fun pullTable(
+        table: String,
+        revKey: String,
+        pageSize: Int = 500,
+        onPage: suspend (JSONArray) -> Unit = {},
+        apply: suspend (JSONObject) -> Unit,
+    ): Int {
         var cursor = loadCursor(revKey)
         val startedAt = System.currentTimeMillis()
         var last = cursor.pullFrom()
@@ -506,6 +519,9 @@ class SyncEngine(private val app: EarshotApp) {
         val columns = if (table == "transcripts") "episode_id,source,timed,segments,changed_at,rev" else "*"
         while (true) {
             val page = supabase.select("$table?select=$columns&rev=gt.$last&order=rev.asc&limit=$pageSize")
+            onPage(page)
+            // Only a pull of more than one page is slow enough to be worth telling about.
+            if (n > 0) SyncSteps.label(table, n)?.let(::step)
             for (i in 0 until page.length()) {
                 val o = page.getJSONObject(i)
                 apply(o)
@@ -516,7 +532,10 @@ class SyncEngine(private val app: EarshotApp) {
             val complete = page.length() < pageSize
             cursor = cursor.afterPull(startedAt, seen, complete)
             saveCursor(revKey, cursor)
-            if (complete) return n
+            if (complete) {
+                step(null)
+                return n
+            }
         }
     }
 
@@ -539,27 +558,36 @@ class SyncEngine(private val app: EarshotApp) {
         }
     }
 
+    private fun step(text: String?) {
+        _status.value = _status.value.copy(step = text)
+    }
+
+    /**
+     * Reads the feeds of the shows on this page that this phone doesn't have yet, a few at a time and with retries.
+     * One after another, a new phone's first sync took many minutes on "Syncing…". A feed that
+     * still fails is skipped (logged): a dead one mustn't block every later sync.
+     */
+    private suspend fun addMissingShows(page: JSONArray) {
+        val missing = (0 until page.length()).map { page.getJSONObject(it) }
+            .filter { it.optBoolean("subscribed", true) }
+            .map { it.getString("feed_url") }
+            .filter { repo.findPodcast(it) == null }
+        if (missing.isEmpty()) return
+        step(SyncSteps.shows(0, missing.size))
+        val result = repo.importFeeds(missing.map { OpmlFeed(title = it, url = it) }, parallelism = 6, fromSync = true) { done, total ->
+            step(SyncSteps.shows(done, total))
+        }
+        for (f in result.failed) Log.w(TAG, "Sync: couldn't add $f, added elsewhere")
+    }
+
     /** Returns true if it changed the podcast's tidy-up rules. */
     private suspend fun applyPodcast(o: JSONObject): Boolean {
         val feedUrl = o.getString("feed_url")
         val changedAt = o.optLong("changed_at")
         val subscribed = o.optBoolean("subscribed", true)
-        var local = repo.findPodcast(feedUrl)
-        if (local == null) {
-            if (!subscribed) return false // hidden podcasts come in with their episodes, when needed
-            try {
-                repo.subscribe(feedUrl, inboxNewest = false) // fetches the feed
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // A dead or unreachable feed mustn't block every later sync; it's skipped (logged).
-                Log.w(TAG, "Sync: couldn't subscribe to $feedUrl added elsewhere", e)
-                return false
-            }
-            local = repo.findPodcast(feedUrl) ?: return false
-        } else if (changedAt <= local.changedAt) {
-            return false // this phone's copy is as new or newer
-        }
+        // Hidden podcasts come in with their episodes, when needed; a missing show's feed couldn't be read.
+        val local = repo.findPodcast(feedUrl) ?: return false
+        if (changedAt <= local.changedAt) return false // this phone's copy is as new or newer
         // Rule columns are missing from rows written before 003 was run: keep this phone's values then.
         fun <T> rule(name: String, read: () -> T?, mine: T?): T? = if (o.has(name)) read() else mine
         val inboxDays = rule("inbox_days", { o.optNullableLong("inbox_days")?.toInt() }, local.inboxDays)

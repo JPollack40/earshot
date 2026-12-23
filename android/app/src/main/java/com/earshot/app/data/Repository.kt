@@ -172,7 +172,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
      * [inboxNewest]: put the newest episode in the Inbox (single subscribe), or nothing (OPML import,
      * so importing many feeds doesn't flood the Inbox). Later refreshes inbox every new episode.
      */
-    suspend fun subscribe(rawUrl: String, inboxNewest: Boolean = true): Podcast = withContext(Dispatchers.IO) {
+    suspend fun subscribe(rawUrl: String, inboxNewest: Boolean = true, fromSync: Boolean = false): Podcast = withContext(Dispatchers.IO) {
         val url = normalizeUrl(rawUrl)
         findPodcast(url)?.let { existing ->
             if (existing.subscribed) return@withContext existing
@@ -184,7 +184,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
             // Same rule as a fresh subscribe: only the newest episode goes to the Inbox (when not
             // already played or queued). A preview has already stored every episode, so the refresh
             // above finds none "new" and can't do this itself.
-            episodes.markRecentForUpload(existing.id, System.currentTimeMillis() - AppDatabase.RECENT_MS)
+            episodes.markRecentForUpload(existing.id, System.currentTimeMillis() - AppDatabase.RECENT_MS, SyncStamp.UNTOUCHED)
             if (inboxNewest) {
                 episodes.getForPodcast(existing.id, 1).firstOrNull()?.episode?.let { newest ->
                     if (!newest.played && newest.queuePosition == null) episodes.setInInbox(newest.id, true)
@@ -206,6 +206,8 @@ class Repository(private val context: Context, private val db: AppDatabase) {
                 personsJson = Persons.toJson(feed.persons),
                 complete = feed.complete,
                 serial = feed.serial,
+                // From another device: that device's pin, speed and rules are applied next and always win.
+                changedAt = if (fromSync) SyncStamp.UNTOUCHED else System.currentTimeMillis(),
             ),
         )
         saveEpisodes(id, url, feed, if (inboxNewest) InboxMode.NEWEST else InboxMode.NONE, upload = true)
@@ -485,6 +487,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
     suspend fun importFeeds(
         feeds: List<OpmlFeed>,
         parallelism: Int = 4,
+        fromSync: Boolean = false,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
     ): ImportResult = withContext(Dispatchers.IO) {
         val unique = feeds.distinctBy { normalizeUrl(it.url) }
@@ -494,7 +497,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
             unique.map { f ->
                 async {
                     gate.withPermit {
-                        val failure = subscribeWithRetry(f)
+                        val failure = subscribeWithRetry(f, fromSync)
                         onProgress(done.incrementAndGet(), unique.size)
                         failure
                     }
@@ -510,11 +513,11 @@ class Repository(private val context: Context, private val db: AppDatabase) {
      * Network errors are retried (phones often drop connections while switching between Wi-Fi and
      * mobile data); anything else, like a broken feed, fails at once. Returns the title on failure.
      */
-    private suspend fun subscribeWithRetry(f: OpmlFeed): String? {
+    private suspend fun subscribeWithRetry(f: OpmlFeed, fromSync: Boolean): String? {
         val retryDelaysMs = longArrayOf(2_000, 5_000)
         for (attempt in 0..retryDelaysMs.size) {
             try {
-                subscribe(f.url, inboxNewest = false)
+                subscribe(f.url, inboxNewest = false, fromSync = fromSync)
                 return null
             } catch (e: CancellationException) {
                 throw e
@@ -723,7 +726,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
         val fresh = newest.map { e ->
             val inInbox = e.id in inboxIds
             val share = upload && (inInbox || e.pubDate > now - AppDatabase.RECENT_MS)
-            e.copy(inInbox = inInbox, dirty = share, changedAt = if (share) now else 0)
+            e.copy(inInbox = inInbox, dirty = share, changedAt = SyncStamp.forNewEpisode(share, inInbox, subscribing = inbox != InboxMode.ALL_NEW, now))
         }
         db.withTransaction {
             episodes.insertAll(fresh)

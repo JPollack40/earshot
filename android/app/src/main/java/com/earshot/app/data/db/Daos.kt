@@ -550,10 +550,10 @@ interface EpisodeDao {
 
     /** After subscribing to a previewed podcast: upload its recent episodes for the web player's Latest tab. */
     @Query(
-        "UPDATE episodes SET dirty = 1, changedAt = CASE WHEN changedAt = 0 THEN $NOW_MS ELSE changedAt END " +
+        "UPDATE episodes SET dirty = 1, changedAt = CASE WHEN changedAt = 0 THEN :stamp ELSE changedAt END " +
             "WHERE podcastId = :podcastId AND pubDate > :since",
     )
-    suspend fun markRecentForUpload(podcastId: Long, since: Long)
+    suspend fun markRecentForUpload(podcastId: Long, since: Long, stamp: Long)
 
     @Query("UPDATE episodes SET dirty = 0 WHERE id = :id AND changedAt = :changedAt")
     suspend fun markClean(id: String, changedAt: Long)

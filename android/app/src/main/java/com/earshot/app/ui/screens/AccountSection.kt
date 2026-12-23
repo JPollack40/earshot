@@ -142,7 +142,7 @@ fun AccountSection(vm: AppViewModel) {
             Text("Signed in as ${s.email}", style = MaterialTheme.typography.bodyMedium)
             Text(
                 when {
-                    status.running -> "Syncing…"
+                    status.running -> status.step ?: "Syncing…"
                     status.error != null -> "Last sync failed: ${status.error}"
                     status.lastSyncAt > 0 -> "Last synced ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(status.lastSyncAt))}"
                     else -> "Not synced yet"
