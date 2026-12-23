@@ -274,7 +274,7 @@ interface PodcastDao {
 
 @Dao
 interface EpisodeDao {
-    @Query("$EPISODE_JOIN WHERE e.podcastId = :podcastId ORDER BY e.pubDate DESC")
+    @Query("$EPISODE_JOIN WHERE e.podcastId = :podcastId ORDER BY e.pubDate DESC, e.episodeNo")
     fun observeForPodcast(podcastId: Long): Flow<List<EpisodeWithPodcast>>
 
     @Query("$EPISODE_JOIN WHERE p.subscribed = 1 AND $NOT_BOOK_P ORDER BY e.pubDate DESC LIMIT :limit")
@@ -288,7 +288,8 @@ interface EpisodeDao {
     @Query("SELECT * FROM episodes WHERE podcastId = :podcastId")
     suspend fun allForPodcast(podcastId: Long): List<Episode>
 
-    @Query("$EPISODE_JOIN WHERE e.podcastId = :podcastId ORDER BY e.pubDate DESC LIMIT :limit")
+    /** A feed without dates (LibriVox books) comes in its own numbers' order, so chapter 1 is first. */
+    @Query("$EPISODE_JOIN WHERE e.podcastId = :podcastId ORDER BY e.pubDate DESC, e.episodeNo LIMIT :limit")
     suspend fun getForPodcast(podcastId: Long, limit: Int): List<EpisodeWithPodcast>
 
     @Query("$EPISODE_JOIN WHERE p.subscribed = 1 AND $NOT_BOOK_P ORDER BY e.pubDate DESC LIMIT :limit")

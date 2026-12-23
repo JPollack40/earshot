@@ -134,6 +134,10 @@ export function PrivacyPage({ onBack }: { onBack?: () => void }) {
             the server, so Podcast Index never gets your name, email or account.
           </li>
           <li>
+            <strong>LibriVox</strong> (Free books, on the phone): your search words go to LibriVox straight from the phone, so it sees your phone's IP
+            address. A book you open is read from LibriVox and the Internet Archive, like any podcast.
+          </li>
+          <li>
             <strong>Apple</strong>: search on the phone asks Apple's podcast directory directly, so Apple sees your search words and your phone's IP address.
             Browse also uses Apple's public podcast charts, through the server.
           </li>

@@ -20,6 +20,7 @@ Earshot is a podcast app built for one listener and a few friends. It's a native
 - Add podcasts by search (Podcast Index, falling back to Apple), feed URL or OPML import. You can preview a show before following it.
 - **Browse**: shows picked from what you listen to, top charts by country, categories, opt-in "Popular with your friends", and a "You might like" tab on every show. "Not interested" hides a show for good.
 - Pinned podcasts, search inside a podcast, and automatic feed refresh every 2 hours. The server also finds new episodes and can send a push notification.
+- **Audiobooks**: DRM-free files on your phone (places and bookmarks follow the same files to another phone), and free LibriVox books found by title or author.
 
 **Listening**
 - **New Episodes → Queue** triage (swipe to queue or archive), a drag-to-reorder queue, and **Continue listening** for episodes you started but didn't queue.
@@ -91,6 +92,8 @@ friends, and the data below is used only to make the app work. The web player ha
   and each show's "Names and terms" are stored in Earshot's Supabase project so they sync between
   your phone and the web player. The owner runs that project and can see what's stored there; the
   owner console shows people, devices and crash reports.
+- **Free books:** when you search for a free audiobook, the phone sends your search words to LibriVox, and a
+  book you open or follow is read from LibriVox and the Internet Archive, like any podcast.
 - **Friends and alerts, only if you turn them on:** the name friends see, episodes and moments you
   send or receive (with their notes, and whether they were opened or finished, if the friend allows
   it), topic alerts and the hosts or guests you follow. A send is readable only by its sender and

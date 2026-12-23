@@ -601,7 +601,7 @@ enum class EpisodeSort { NEWEST, OLDEST, NUMBER }
 
 fun sortEpisodes(list: List<EpisodeWithPodcast>, mode: EpisodeSort): List<EpisodeWithPodcast> = when (mode) {
     EpisodeSort.NEWEST -> list
-    EpisodeSort.OLDEST -> list.sortedBy { it.episode.pubDate }
+    EpisodeSort.OLDEST -> list.sortedWith(compareBy({ it.episode.pubDate }, { it.episode.episodeNo ?: 0.0 }))
     // Numbers compare as numbers (2 before 10); unnumbered episodes go last, oldest first.
     EpisodeSort.NUMBER -> list.sortedWith(
         compareBy<EpisodeWithPodcast>({ it.episode.episodeNo == null }, { it.episode.season ?: 0 }, { it.episode.episodeNo ?: 0.0 }, { it.episode.pubDate }),

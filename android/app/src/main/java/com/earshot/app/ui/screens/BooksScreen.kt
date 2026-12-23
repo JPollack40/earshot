@@ -63,6 +63,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.earshot.app.data.db.BookRow
 import com.earshot.app.data.db.EpisodeWithPodcast
 import com.earshot.app.ui.AppViewModel
+import com.earshot.app.ui.Screen
 import com.earshot.app.ui.formatDuration
 
 /*
@@ -126,6 +127,7 @@ fun BooksTab(vm: AppViewModel, modifier: Modifier = Modifier) {
                 DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
                     DropdownMenuItem(text = { Text("A book folder") }, onClick = { addMenu = false; pickers.folder() })
                     DropdownMenuItem(text = { Text("A single file (m4b, mp3)") }, onClick = { addMenu = false; pickers.file() })
+                    DropdownMenuItem(text = { Text("Free books (LibriVox)") }, onClick = { addMenu = false; vm.navigate(Screen.FreeBooks) })
                 }
             }
             Box(Modifier.weight(1f)) {
@@ -163,7 +165,7 @@ fun BooksTab(vm: AppViewModel, modifier: Modifier = Modifier) {
             }
         }
         if (books.isEmpty()) {
-            EmptyBooks(watching = vm.booksFolder != null, onWatch = pickers.watch, onAdd = pickers.file)
+            EmptyBooks(watching = vm.booksFolder != null, onWatch = pickers.watch, onAdd = pickers.file, onFree = { vm.navigate(Screen.FreeBooks) })
         } else {
             LazyColumn(Modifier.fillMaxSize()) {
                 items(books, key = { it.podcast.id }) { b -> BookRowItem(b) { vm.openBook(b.podcast.id) } }
@@ -173,7 +175,7 @@ fun BooksTab(vm: AppViewModel, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun EmptyBooks(watching: Boolean, onWatch: () -> Unit, onAdd: () -> Unit) {
+private fun EmptyBooks(watching: Boolean, onWatch: () -> Unit, onAdd: () -> Unit, onFree: () -> Unit) {
     Column(
         Modifier.fillMaxSize().padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -195,6 +197,7 @@ private fun EmptyBooks(watching: Boolean, onWatch: () -> Unit, onAdd: () -> Unit
         Spacer(Modifier.height(16.dp))
         if (!watching) Button(onClick = onWatch) { Text("Choose an Audiobooks folder") }
         TextButton(onClick = onAdd) { Text("Add one book file") }
+        TextButton(onClick = onFree) { Text("Find a free book (LibriVox)") }
     }
 }
 

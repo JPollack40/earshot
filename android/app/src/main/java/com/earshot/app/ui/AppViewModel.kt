@@ -92,6 +92,7 @@ sealed interface Screen {
     data object ForYou : Screen
     /** Row 32 (D3): the one search field. */
     data object GlobalSearch : Screen
+    data object FreeBooks : Screen // LibriVox
 }
 
 /** Library tabs. Phase 7: Playlists added; the app opens on Podcasts. Phase 13: Browse replaced Latest. */
