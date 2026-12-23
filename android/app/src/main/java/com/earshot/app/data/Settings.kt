@@ -332,6 +332,19 @@ object Settings {
         prefs(context).edit { putBoolean("true_black", on) }
     }
 
+    /** Fold layouts: the library and a page side by side when unfolded, this phone only. */
+    private var twoPanes: MutableStateFlow<Boolean>? = null
+
+    fun twoPanes(context: Context): StateFlow<Boolean> = synchronized(this) {
+        twoPanes ?: MutableStateFlow(prefs(context).getBoolean("two_panes", true)).also { twoPanes = it }
+    }
+
+    fun setTwoPanes(context: Context, on: Boolean) {
+        twoPanes(context)
+        twoPanes?.value = on
+        prefs(context).edit { putBoolean("two_panes", on) }
+    }
+
     /** The app's accent colours come from the phone's wallpaper (Android 12 and later), this phone only. */
     private var wallpaperColors: MutableStateFlow<Boolean>? = null
 

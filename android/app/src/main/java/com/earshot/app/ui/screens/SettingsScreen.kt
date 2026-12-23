@@ -4,6 +4,8 @@ package com.earshot.app.ui.screens
 
 import androidx.core.net.toUri
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -147,8 +149,9 @@ fun SettingsScreen(vm: AppViewModel) {
                     title = "True black",
                     subtitle = "Pure black behind everything. Saves a little battery on this phone's screen.",
                     onClick = { vm.setTrueBlack(!black) },
+                    checked = black,
                 ) {
-                    Switch(checked = black, onCheckedChange = vm::setTrueBlack)
+                    Switch(checked = black, onCheckedChange = null)
                 }
                 divider()
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
@@ -157,11 +160,22 @@ fun SettingsScreen(vm: AppViewModel) {
                         title = "Wallpaper colours",
                         subtitle = "Buttons and highlights take their colours from this phone's wallpaper.",
                         onClick = { vm.setWallpaperColors(!wallpaper) },
+                        checked = wallpaper,
                     ) {
-                        Switch(checked = wallpaper, onCheckedChange = vm::setWallpaperColors)
+                        Switch(checked = wallpaper, onCheckedChange = null)
                     }
                     divider()
                 }
+                val twoPanes by vm.twoPanes.collectAsStateWithLifecycle()
+                SettingRow(
+                    title = "Two panes when unfolded",
+                    subtitle = "The library on the left, and the page you open or the player on the right.",
+                    onClick = { vm.setTwoPanes(!twoPanes) },
+                    checked = twoPanes,
+                ) {
+                    Switch(checked = twoPanes, onCheckedChange = null)
+                }
+                divider()
                 val textSize by vm.textSize.collectAsStateWithLifecycle()
                 ChoiceRow(
                     "Text size",
@@ -194,8 +208,9 @@ fun SettingsScreen(vm: AppViewModel) {
                     title = "New Episodes: move on after Queue or Archive",
                     subtitle = "In an episode's details opened from New Episodes, Queue or Archive opens the next one (\"3 of 12\").",
                     onClick = { vm.setAutoAdvance(!advance) },
+                    checked = advance,
                 ) {
-                    Switch(checked = advance, onCheckedChange = vm::setAutoAdvance)
+                    Switch(checked = advance, onCheckedChange = null)
                 }
                 divider()
                 val why by vm.whyHereOn.collectAsStateWithLifecycle()
@@ -203,8 +218,9 @@ fun SettingsScreen(vm: AppViewModel) {
                     title = "New Episodes: why it's here",
                     subtitle = "A quiet line under a new episode when the history is clear, such as \"You finished 9 of the last 10 from this show\".",
                     onClick = { vm.setWhyHere(!why) },
+                    checked = why,
                 ) {
-                    Switch(checked = why, onCheckedChange = vm::setWhyHere)
+                    Switch(checked = why, onCheckedChange = null)
                 }
                 divider()
             }
@@ -226,8 +242,9 @@ fun SettingsScreen(vm: AppViewModel) {
                     title = "Smart Speed",
                     subtitle = "Shortens silences in speech.",
                     onClick = { vm.updatePlaybackDefaults { it.copy(smartSpeed = !it.smartSpeed) } },
+                    checked = d.smartSpeed,
                 ) {
-                    Switch(checked = d.smartSpeed, onCheckedChange = { b -> vm.updatePlaybackDefaults { it.copy(smartSpeed = b) } })
+                    Switch(checked = d.smartSpeed, onCheckedChange = null)
                 }
                 divider()
                 // Row 28 (B11)
@@ -240,8 +257,9 @@ fun SettingsScreen(vm: AppViewModel) {
                     title = "Voice Boost",
                     subtitle = "Evens out loudness and lifts quiet voices.",
                     onClick = { vm.updatePlaybackDefaults { it.copy(voiceBoost = !it.voiceBoost) } },
+                    checked = d.voiceBoost,
                 ) {
-                    Switch(checked = d.voiceBoost, onCheckedChange = { b -> vm.updatePlaybackDefaults { it.copy(voiceBoost = b) } })
+                    Switch(checked = d.voiceBoost, onCheckedChange = null)
                 }
                 divider()
                 ChoiceRow("Skip back", "Also: long-press the button in the player.", d.skipBackMs, Settings.SKIP_CHOICES_MS, ::skipLengthName) { ms ->
@@ -261,8 +279,9 @@ fun SettingsScreen(vm: AppViewModel) {
                     title = "Continue between phone and web",
                     subtitle = "Starting an episode here pauses it in the web player (and the other way round), and opening the app offers Continue here. Needs sign-in.",
                     onClick = { handoff = !handoff; com.earshot.app.data.Handoff.setEnabled(ctx, handoff) },
+                    checked = handoff,
                 ) {
-                    Switch(checked = handoff, onCheckedChange = { handoff = it; com.earshot.app.data.Handoff.setEnabled(ctx, it) })
+                    Switch(checked = handoff, onCheckedChange = null)
                 }
                 divider()
                 val rewind by vm.resumeRewind.collectAsStateWithLifecycle()
@@ -270,8 +289,9 @@ fun SettingsScreen(vm: AppViewModel) {
                     title = "Rewind a little after a pause",
                     subtitle = "On resuming, back up 2 s (10 s after an hour or more), and at least 3 s after a call or navigation prompt. Phone and car.",
                     onClick = { vm.updateResumeRewind(!rewind) },
+                    checked = rewind,
                 ) {
-                    Switch(checked = rewind, onCheckedChange = vm::updateResumeRewind)
+                    Switch(checked = rewind, onCheckedChange = null)
                 }
                 divider()
                 // Row 26 (A9): earbuds and Bluetooth cars can start a closed Earshot.
@@ -281,8 +301,9 @@ fun SettingsScreen(vm: AppViewModel) {
                     title = "Let a car or headset start Earshot when it is closed",
                     subtitle = "Pressing play on earbuds or in a Bluetooth car resumes the top of your queue where you left off. Never starts with an empty queue.",
                     onClick = { buttonStart = !buttonStart; com.earshot.app.playback.MediaButtonStart.setEnabled(buttonCtx, buttonStart) },
+                    checked = buttonStart,
                 ) {
-                    Switch(checked = buttonStart, onCheckedChange = { buttonStart = it; com.earshot.app.playback.MediaButtonStart.setEnabled(buttonCtx, it) })
+                    Switch(checked = buttonStart, onCheckedChange = null)
                 }
                 divider()
                 // Phase 24 (lab)
@@ -293,8 +314,9 @@ fun SettingsScreen(vm: AppViewModel) {
                     title = "Per-speaker controls (lab)",
                     subtitle = "Adds Speaker levels to a transcript's menu: make a quiet guest louder or a slow speaker faster in that episode. Needs a transcript with speakers (Transcribe).",
                     onClick = { com.earshot.app.playback.SpeakerLab.setEnabled(labCtx, !labOn) },
+                    checked = labOn,
                 ) {
-                    Switch(checked = labOn, onCheckedChange = { com.earshot.app.playback.SpeakerLab.setEnabled(labCtx, it) })
+                    Switch(checked = labOn, onCheckedChange = null)
                 }
                 divider()
                 // Row 35 (B4): synced with the web player; a podcast can have its own (this phone only).
@@ -311,8 +333,9 @@ fun SettingsScreen(vm: AppViewModel) {
                     title = "Pause when the volume is at zero",
                     subtitle = "After 10 s of playing with the media volume at zero, pause and go back to where the sound stopped, and say why. Not in the car.",
                     onClick = { vm.updateMutedGuard(!guard) },
+                    checked = guard,
                 ) {
-                    Switch(checked = guard, onCheckedChange = vm::updateMutedGuard)
+                    Switch(checked = guard, onCheckedChange = null)
                 }
                 divider()
                 SleepScheduleSetting(vm.sleepSchedule, vm::updateSleepSchedule)
@@ -378,16 +401,18 @@ fun SettingsScreen(vm: AppViewModel) {
                     title = "Download queued episodes",
                     subtitle = "Starts a download whenever an episode is added to the queue.",
                     onClick = { vm.updateAutoDownloadQueued(!vm.autoDownloadQueued) },
+                    checked = vm.autoDownloadQueued,
                 ) {
-                    Switch(checked = vm.autoDownloadQueued, onCheckedChange = vm::updateAutoDownloadQueued)
+                    Switch(checked = vm.autoDownloadQueued, onCheckedChange = null)
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
                 SettingRow(
                     title = "Delete downloads when finished",
                     subtitle = "Frees space as soon as an episode is played to the end or marked played.",
                     onClick = { vm.updateDeleteWhenFinished(!vm.deleteWhenFinished) },
+                    checked = vm.deleteWhenFinished,
                 ) {
-                    Switch(checked = vm.deleteWhenFinished, onCheckedChange = vm::updateDeleteWhenFinished)
+                    Switch(checked = vm.deleteWhenFinished, onCheckedChange = null)
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
                 ExpirySetting(vm.expireDays, vm::updateExpireDays)
@@ -661,12 +686,17 @@ internal fun SettingRow(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
+    /** For a row with a switch: the row itself is the switch, so TalkBack reads its title with on or off. */
+    checked: Boolean? = null,
     trailing: @Composable () -> Unit,
 ) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .then(
+                if (checked == null) Modifier.clickable(onClick = onClick)
+                else Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = { onClick() }),
+            )
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

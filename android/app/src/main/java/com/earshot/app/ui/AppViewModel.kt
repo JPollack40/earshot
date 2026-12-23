@@ -125,10 +125,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Glow's bottom bar: go back to the library on [tab], closing any pages on top (previews close as usual). */
     fun showTab(tab: Int) {
         libraryTab = tab
+        if (twoPanesShowing) return // the page beside the library stays open
         while (backStack.size > 1) back()
     }
 
+    /** Fold layouts: the library is on the left and pages open on the right. */
+    var twoPanesShowing = false
+
+    /** The last touch was in the library pane, so what it opens replaces the page on the right. */
+    var touchedLibraryPane = false
+
     fun navigate(screen: Screen) {
+        if (twoPanesShowing && touchedLibraryPane) while (backStack.size > 1) back()
         backStack.add(screen)
     }
 
@@ -1312,6 +1320,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // Phase 22: true black and text size.
     val trueBlack: StateFlow<Boolean> = Settings.trueBlack(app)
     fun setTrueBlack(on: Boolean) = Settings.setTrueBlack(app, on)
+    val twoPanes: StateFlow<Boolean> = Settings.twoPanes(app)
+    fun setTwoPanes(on: Boolean) = Settings.setTwoPanes(app, on)
     val wallpaperColors: StateFlow<Boolean> = Settings.wallpaperColors(app)
     fun setWallpaperColors(on: Boolean) = Settings.setWallpaperColors(app, on)
     val textSize: StateFlow<String> = Settings.textSize(app)

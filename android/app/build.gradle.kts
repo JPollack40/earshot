@@ -156,6 +156,8 @@ dependencies {
 
     implementation(libs.work.runtime.ktx)
 
+    implementation(libs.androidx.window) // Fold layouts
+
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
 

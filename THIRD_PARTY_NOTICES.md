@@ -10,7 +10,7 @@ Versions are pinned in `android/gradle/libs.versions.toml` and `web/package.json
 
 | Component | Copyright | License |
 |---|---|---|
-| AndroidX / Jetpack: Core, Activity, Lifecycle, Navigation Event, Jetpack Compose (UI, Foundation, Material 3, Material Icons), Media3 (ExoPlayer, Session, Datasource, Database), Room, WorkManager | The Android Open Source Project | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
+| AndroidX / Jetpack: Core, Activity, Lifecycle, Navigation Event, Jetpack Compose (UI, Foundation, Material 3, Material Icons), Media3 (ExoPlayer, Session, Datasource, Database), Room, WorkManager, Window | The Android Open Source Project | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | Kotlin standard library, kotlinx.coroutines | JetBrains s.r.o. and Kotlin contributors | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | Coil 3 (image loading) | Coil Contributors | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | OkHttp, Okio (used by Coil) | Square, Inc. | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
