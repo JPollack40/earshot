@@ -1,3 +1,4 @@
+import com.android.build.api.variant.DeviceTestBuilder
 import java.util.Properties
 
 plugins {
@@ -5,6 +6,11 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
 }
+
+// Emulator tests (.github/workflows/emulator.yml) empty the library, and Gradle uninstalls the app they ran
+// in. So they only exist with -Pearshot.emulatorTests=true, and then only for the "emulatortest" build
+// type, a separate app (com.jpollack.earshot.emulatortest). They can't touch the real Earshot on a phone.
+val emulatorTests = providers.gradleProperty("earshot.emulatorTests").orNull == "true"
 
 android {
     namespace = "com.earshot.app"
@@ -27,6 +33,7 @@ android {
         // Builds on the VM stay at 1 / "0.1.0-dev".
         versionCode = System.getenv("EARSHOT_VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = System.getenv("EARSHOT_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.1.0-dev"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Supabase project for Podcast Index search, from android/local.properties (never committed):
         //   earshot.supabaseUrl=https://<project-ref>.supabase.co
@@ -99,6 +106,11 @@ android {
             matchingFallbacks += "debug"
             buildConfigField("String", "UPDATE_SOURCE", "\"http://127.0.0.1:8000/\"")
         }
+        create("emulatortest") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".emulatortest"
+            matchingFallbacks += "debug"
+        }
         create("r8test") {
             initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("debug")
@@ -118,9 +130,17 @@ android {
         buildConfig = true
     }
 
+    if (emulatorTests) testBuildType = "emulatortest"
+
     testOptions {
         // Plain JVM unit tests (audio processing): Android framework calls return defaults instead of throwing.
         unitTests.isReturnDefaultValues = true
+    }
+}
+
+androidComponents {
+    beforeVariants { variant ->
+        variant.deviceTests[DeviceTestBuilder.ANDROID_TEST_TYPE]?.enable = emulatorTests
     }
 }
 
@@ -166,6 +186,10 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
+
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
 }
 
 /** The four values the app needs from google-services.json, for [packageName]; empty if the file is missing. */
