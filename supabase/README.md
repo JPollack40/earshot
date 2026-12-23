@@ -64,6 +64,11 @@ Edge Functions > the function > Code, paste the file, Deploy updates. Secrets li
   `share_finished(ids)`, and only when they opted in. The sender sees a tick; no push.
 - Tests: `tests/listened_tick.test.mjs`.
 
+### 028: a new phone can't blank what was heard
+
+- `028_keep_heard.sql` (needs only 001 and 009): a write with no listening state never replaces a row that has been
+  played. Protects v1.0.0 phones too, which upload such rows at their first sync. Tests: `tests/keep_heard.test.mjs`.
+
 ## Tests
 
 `tests/` checks the sync rules in an in-memory Postgres (PGlite), no Supabase project needed:
