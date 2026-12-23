@@ -40,6 +40,10 @@ The version code is MAJOR × 1,000,000 + MINOR × 10,000 + PATCH × 100 + n, whe
 (1 to 98) or 99 for stable: `v1.2.0-beta.1` is 1020001, `v1.2.0` is 1020099. So each beta sorts below its
 stable, and every new code is above the old scheme's (v1.0.0 was 10000). Minor and patch go up to 99.
 
+Before tagging, check that **Emulator tests** passed on the code you're releasing: Actions > Emulator tests >
+Run workflow, on `main` (about 15 minutes, free). It updates the published v1.0.0 app, holding a made-up
+library, to this code and fails if anything is lost or changed.
+
 ```
 cd C:\repos\earshot
 git checkout main
