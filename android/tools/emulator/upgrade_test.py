@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Upgrade test: an Earshot v1.0.0 library must survive the update to the newest build.
+"""Upgrade test: an older Earshot's library must survive the update to the newest build.
 
-Runs on an emulator in GitHub Actions (.github/workflows/emulator.yml). It does what a friend's phone does:
-install the published v1.0.0 APK, use it, then install the new release build over it.
+Runs on an emulator in GitHub Actions (.github/workflows/emulator.yml). It does what a phone does: install
+the older build, use it, then install the new release build over it. Two older builds are covered:
 
-  1. Install and open v1.0.0, so the app itself creates its database (version 11).
-  2. Fill that database with a MADE-UP library that uses every table and every column, open v1.0.0 again
-     and check it shows the library.
+  --from 11  the published v1.0.0, which friends have
+  --from 18  the first build with audiobooks (December 2026), with a book left partway at the top of the queue
+
+  1. Install and open the older build, so the app itself creates its database.
+  2. Fill that database with a MADE-UP library that uses every table and every column, open the older build
+     again and check it shows the library.
   3. Install the new build over it and open it.
+     Then close it as a person does, by swiping it away. Nothing was played, so every place must stay put.
   4. Check: no crash; the library shows on screen; the database is at the new version and passes SQLite's
      integrity check; every row and every value from before is unchanged; the download and settings are
      still there; and the safety copy taken before the upgrade is complete.
@@ -15,7 +19,7 @@ install the published v1.0.0 APK, use it, then install the new release build ove
 Both APKs must be signed with the same key and the emulator image must allow `adb root` (not a Play image).
 The app's data is replaced, so it refuses to run on anything but an emulator.
 
-  python3 upgrade_test.py --old earshot-1.0.0.apk --new app-release.apk --version 18 --out results/
+  python3 upgrade_test.py --from 11 --old earshot-1.0.0.apk --new app-release.apk --version 18 --out results/
   python3 upgrade_test.py --self-test      # checks the comparison itself, no emulator needed
 """
 import argparse
@@ -24,6 +28,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import wave
 import xml.etree.ElementTree as ET
 from contextlib import closing
 from pathlib import Path
@@ -34,10 +39,13 @@ DATA = f"/data/data/{PKG}"
 DB = f"{DATA}/databases/earshot.db"
 SETTINGS = f"{DATA}/shared_prefs/settings.xml"
 SAFETY = f"{DATA}/no_backup/library-safety"
-OLD_VERSION = 11  # the database version in v1.0.0
+OLD_BUILDS = {11: "v1.0.0", 18: "The audiobooks build"}  # database version -> what to call it
 DOWNLOAD_NAME = "seed-download.mp3"
 # The same file: as the app sees it, and where root can write it.
 DOWNLOAD_APP_PATH = f"/storage/emulated/0/Android/data/{PKG}/files/episodes/{DOWNLOAD_NAME}"
+BOOK_NAME = "seed-book-2.wav"
+BOOK_APP_PATH = f"/storage/emulated/0/Android/data/{PKG}/files/{BOOK_NAME}"
+BOOK_SECONDS = 600
 MEDIA_DIR = f"/data/media/0/Android/data/{PKG}"
 SEED_SETTINGS = {"speed": ("float", "1.5"), "ad_skip": ("string", "off")}
 
@@ -48,8 +56,8 @@ class Failed(Exception):
 
 # ---- The made-up library ----
 
-def made_up_library(now):
-    """Table -> rows for a version 11 database. Each row names every column (checked by [fill])."""
+def made_up_library(now, version):
+    """Table -> rows for a database of [version]. Each row names every column (checked by [fill])."""
     hour, day = 3_600_000, 86_400_000
 
     def podcast(id, title, **over):
@@ -106,7 +114,7 @@ def made_up_library(now):
     episodes += [episode(f"bulk{i:04d}", 1 + i % 3, f"Back catalogue {i}", played=i % 2, pubDate=now - (40 + i) * day)
                  for i in range(1500)]
     segments = '[{"s":0,"e":4000,"t":"Hello burrow","sp":"Robin"},{"s":4000,"e":9000,"t":"Ants again"}]'
-    return {
+    library = {
         "podcasts": podcasts,
         "episodes": episodes,
         "transcripts": [
@@ -143,6 +151,58 @@ def made_up_library(now):
              "createdAt": now - hour, "changedAt": now - hour},
         ],
     }
+    if version >= 18:
+        add_version_18(library, now, podcast, episode)
+    return library
+
+
+def add_version_18(library, now, podcast, episode):
+    """What versions 12 to 18 added: new columns and tables, and an audiobook."""
+    hour, day = 3_600_000, 86_400_000
+    book = "content://com.android.externalstorage.documents/tree/primary%3AAudiobooks/document/primary%3AAudiobooks%2FMade-up"
+    library["podcasts"].append(podcast(
+        5, "The Made-up Book", feedUrl=f"earshot:book:{book}", description="Audiobook on this phone, 3 files",
+        imageUrl=None, complete=1))
+    for p in library["podcasts"]:
+        p.update(serial=0, drip=0, smartSpeedStrength=None, feedEtag=None, feedLastModified=None,
+                 finishThresholdMs=None, bookWhole=0)
+    library["podcasts"][0].update(serial=1, drip=1, smartSpeedStrength="gentle", feedEtag='W/"abc"',
+                                  feedLastModified="Mon, 21 Dec 2026 10:00:00 GMT", finishThresholdMs=90_000)
+    library["podcasts"][-1].update(bookWhole=1)
+
+    for e in library["episodes"]:
+        if e["queuePosition"] is not None:
+            e["queuePosition"] += 1  # the book goes first
+    # Left 7 min 13 s into part 2, two days ago, and its audio loads: reopening such a book backs up a whole
+    # minute, which must never be saved unless it's played. (From v1.0.0, the top of the queue can't load.)
+    places = [dict(played=1, positionMs=0, lastPlayedAt=now - 3 * day),
+              dict(positionMs=433_210, lastPlayedAt=now - 2 * day, queuePosition=0,
+                   audioUrl=f"file://{BOOK_APP_PATH}"), dict()]
+    for i, place in enumerate(places, start=1):
+        library["episodes"].append(episode(
+            f"book-{i:020d}", 5, f"Made-up Part {i}", **{
+                "guid": f"{book}%2F{i}.wav", "audioUrl": f"{book}%2F{i}.wav", "mimeType": "audio/wav",
+                "description": "", "pubDate": 0, "durationMs": BOOK_SECONDS * 1000, "feedDurationMs": 0,
+                "episodeNo": float(i), **place}))
+    for e in library["episodes"]:
+        e.update(enclosureBytes=0, audioUpdatedAt=0, starred=0)
+    library["episodes"][0].update(enclosureBytes=65_536, audioUpdatedAt=now - hour, starred=1)
+
+    for t in library["transcripts"]:
+        t["audioDurationMs"] = 1_800_123
+    library["bookmarks"].append({
+        **library["bookmarks"][0], "id": "bm3", "episodeId": f"book-{2:020d}", "feedUrl": f"earshot:book:{book}",
+        "episodeTitle": "Made-up Part 2", "podcastTitle": "The Made-up Book", "imageUrl": None,
+        "audioUrl": f"file://{BOOK_APP_PATH}", "positionMs": 400_000, "startMs": 400_000, "endMs": 400_000,
+        "note": "A good line", "title": None})
+    library["podcast_terms"] = [
+        {"feedUrl": "https://feeds.example.invalid/1.xml", "termsJson": '["Aardvark","Robin Example"]',
+         "fixesJson": '[{"from":"Ard Vark","to":"Aardvark"}]', "dirty": 1, "changedAt": now - hour}]
+    library["jumps"] = [
+        {"id": 1, "episodeId": "a1", "at": now - hour, "fromMs": 1_000, "toMs": 600_000, "cause": "seek", "device": "car"}]
+    library["activity"] = [
+        {"id": 1, "at": now - hour, "kind": "made_up", "text": "Something was tidied", "detail": "Aardvark Two",
+         "episodeIds": '["a2"]', "undo": None, "undoneAt": 0}]
 
 
 def tables(db):
@@ -155,21 +215,21 @@ def columns(db, table):
     return [r[1] for r in db.execute(f"PRAGMA table_info(`{table}`)")]
 
 
-def fill(path, library):
-    """Writes [library] into the database v1.0.0 made. Refuses to leave out a table or a column."""
+def fill(path, library, expected):
+    """Writes [library] into the database the older build made. Refuses to leave out a table or a column."""
     with closing(sqlite3.connect(path)) as db:
         db.execute("PRAGMA foreign_keys = ON")
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version != OLD_VERSION:
-            raise Failed(f"v1.0.0 made a version {version} database; expected {OLD_VERSION}")
+        if version != expected:
+            raise Failed(f"The older build made a version {version} database; expected {expected}")
         if set(tables(db)) != set(library):
-            raise Failed(f"The made-up library doesn't match v1.0.0's tables: {set(tables(db)) ^ set(library)}")
+            raise Failed(f"The made-up library doesn't match the older build's tables: {set(tables(db)) ^ set(library)}")
         for table in library:  # podcasts come before episodes
             cols = columns(db, table)
             db.execute(f"DELETE FROM `{table}`")
             for row in library[table]:
                 if set(row) != set(cols):
-                    raise Failed(f"{table}: made-up row and v1.0.0's columns differ: {set(row) ^ set(cols)}")
+                    raise Failed(f"{table}: made-up row and the older build's columns differ: {set(row) ^ set(cols)}")
                 db.execute(f"INSERT INTO `{table}` ({','.join(f'`{c}`' for c in cols)}) "
                            f"VALUES ({','.join('?' * len(cols))})", [row[c] for c in cols])
         db.commit()
@@ -275,6 +335,17 @@ def check_no_crash(which):
         raise Failed(f"{which} isn't running any more")
 
 
+def swipe_away():
+    """Removes the app from Recents, as a person closes it, so its closing saves run."""
+    task = re.search(rf"taskId=(\d+): {re.escape(PKG)}/", shell("am stack list"))
+    if not task:
+        raise Failed("Earshot isn't among the recent apps, so it can't be swiped away")
+    shell(f"am stack remove {task.group(1)}")
+    time.sleep(5)
+    if f" {PKG}/" in shell("am stack list"):
+        raise Failed("Swiping Earshot away didn't close it")
+
+
 def screen_text():
     shell("uiautomator dump /data/local/tmp/ui.xml", check=False)
     xml = shell("cat /data/local/tmp/ui.xml", check=False)
@@ -358,50 +429,92 @@ def seed_download():
     return shell(f"sha256sum {MEDIA_DIR}/files/episodes/{DOWNLOAD_NAME}").split()[0]
 
 
-def upgrade_test(old_apk, new_apk, new_version, out):
+def push_library(seed):
+    shell(f"rm -f {DB}-wal {DB}-shm {DB}-journal")
+    push_as_app(seed, DB)
+
+
+def seed_book_audio(work):
+    """A real, quiet audio file for the book part at the top of the queue."""
+    local = work / BOOK_NAME
+    with wave.open(str(local), "wb") as w:
+        w.setparams((1, 1, 8000, 0, "NONE", ""))
+        w.writeframes(bytes([128, 132, 128, 124]) * (8000 * BOOK_SECONDS // 4))
+    uid = shell(f"stat -c %u {DATA}")
+    remote = f"{MEDIA_DIR}/files/{BOOK_NAME}"
+    run("adb", "push", str(local), remote)
+    shell(f"chown {uid}:ext_data_rw {remote} && chmod 660 {remote} && restorecon {remote}")
+    local.unlink()
+
+
+def open_and_swipe_away(which, titles, out, head_loads):
+    """Opens the new build, lets it settle with nothing played, and closes it as a person does."""
+    shell("logcat -c", check=False)
+    open_app()
+    wait_for_library(which, titles, out)
+    time.sleep(10)  # start-up jobs (download cleanup and so on) get their chance to do harm
+    check_no_crash(which)
+    if head_loads and "Playback error" in run("adb", "logcat", "-d", "-s", "Earshot"):
+        raise Failed("The made-up book didn't load, so its saved place wasn't really tested")
+    swipe_away()
+    close_app()
+
+
+def upgrade_test(old_apk, new_apk, old_version, new_version, out):
     out.mkdir(parents=True, exist_ok=True)
-    library = made_up_library(int(time.time() * 1000))
+    old = OLD_BUILDS[old_version]
+    library = made_up_library(int(time.time() * 1000), old_version)
     titles = [r["title"] for t in ("podcasts", "episodes") for r in library[t] if not r["title"].startswith("Back")]
     prepare_device()
 
-    step("Install v1.0.0 and let it create its database")
+    step(f"Install the older build ({old}) and let it create its database")
     run("adb", "uninstall", PKG, check=False)
     run("adb", "install", "-g", old_apk)
     open_app()
     time.sleep(10)
-    check_no_crash("v1.0.0 (empty)")
+    check_no_crash(f"{old} (empty)")
     close_app()
 
-    step("Fill it with the made-up library and check v1.0.0 shows it")
+    step("Fill it with the made-up library and check the older build shows it")
     seed = out / "seed.db"
     pull_db(DB, seed)
-    fill(seed, library)
-    shell(f"rm -f {DB}-wal {DB}-shm {DB}-journal")
-    push_as_app(seed, DB)
+    fill(seed, library, old_version)
+    push_library(seed)
     seed_settings(out)
     download_hash = seed_download()
+    head_loads = old_version >= 18
+    if head_loads:
+        seed_book_audio(out)
     open_app()
-    wait_for_library("v1.0.0", titles, out)
+    wait_for_library(old, titles, out)
     close_app()
     before = out / "before.db"
     pull_db(DB, before)
-    # If v1.0.0 itself changed the seed, the seed isn't a library it could have made: fix the seed.
-    problems = compare(seed, before, OLD_VERSION)
+    problems = compare(seed, before, old_version)
+    if old_version == 18:
+        # That build moves the place of a queue head it can't load (fixed in PR 56), so put the library back.
+        print("The older build's own changes, undone before the update:\n  " + "\n  ".join(problems or ["none"]))
+        push_library(seed)
+        pull_db(DB, before)
+        problems = compare(seed, before, old_version)
+    # If the older build changed the seed, the seed isn't a library it could have made: fix the seed.
     if problems:
-        raise Failed("v1.0.0 changed the made-up library:\n  " + "\n  ".join(problems))
+        raise Failed("The older build changed the made-up library:\n  " + "\n  ".join(problems))
 
     step("Install the new build over it")
     run("adb", "install", "-r", "-g", new_apk)
-    open_app()
-    wait_for_library("New build", titles, out)
-    time.sleep(10)  # start-up jobs (download cleanup and so on) get their chance to do harm
-    check_no_crash("New build")
-    close_app()
+    open_and_swipe_away("New build", titles, out, head_loads)
 
     step("Compare the library before and after")
     after = out / "after.db"
     pull_db(DB, after)
     problems = compare(before, after, new_version)
+
+    step("Open and close the new build a second time, and compare again")
+    open_and_swipe_away("New build again", titles, out, head_loads)
+    again = out / "after-again.db"
+    pull_db(DB, again)
+    problems += [f"second opening: {p}" for p in compare(before, again, new_version) if p not in problems]
 
     settings = read_settings(out)
     for name, expected in SEED_SETTINGS.items():
@@ -411,30 +524,25 @@ def upgrade_test(old_apk, new_apk, new_version, out):
         problems.append("the downloaded episode's file is gone or changed")
 
     copies = shell(f"ls {SAFETY}", check=False).split()
-    copies = [c for c in copies if re.fullmatch(rf"earshot-v{OLD_VERSION}-\d+-before-upgrade\.db", c)]
+    copies = [c for c in copies if re.fullmatch(rf"earshot-v{old_version}-\d+-before-upgrade\.db", c)]
     if len(copies) == 1:
         copy = out / "safety-copy.db"
         pull_db(f"{SAFETY}/{copies[0]}", copy)
-        problems += [f"safety copy: {p}" for p in compare(before, copy, OLD_VERSION)]
+        problems += [f"safety copy: {p}" for p in compare(before, copy, old_version)]
     else:
         problems.append(f"expected one safety copy from before the upgrade, found {copies}")
-
-    step("Open the new build a second time")
-    open_app()
-    wait_for_library("New build again", titles, out)
-    close_app()
 
     if problems:
         raise Failed("The upgrade changed the library:\n  " + "\n  ".join(problems))
     counts = ", ".join(f"{len(rows)} {table}" for table, rows in library.items())
-    print(f"\nPASSED: version {OLD_VERSION} to {new_version}, nothing lost or changed ({counts}).")
+    print(f"\nPASSED: {old}, version {old_version} to {new_version}, nothing lost or changed ({counts}).")
 
 
 # ---- Self-test: the comparison must notice damage ----
 
-def self_test():
+def self_test(old_version):
     import tempfile
-    library = made_up_library(1_800_000_000_000)
+    library = made_up_library(1_800_000_000_000, old_version)
 
     def make(path, damage=()):
         path.unlink(missing_ok=True)
@@ -442,9 +550,9 @@ def self_test():
             for table, rows in library.items():
                 key = "episodeId, kind" if table == "episode_ai" else next(iter(rows[0]))
                 db.execute(f"CREATE TABLE {table} ({', '.join(rows[0])}, PRIMARY KEY ({key}))")
-            db.execute(f"PRAGMA user_version = {OLD_VERSION}")
+            db.execute(f"PRAGMA user_version = {old_version}")
             db.commit()
-        fill(path, library)
+        fill(path, library, old_version)
         with closing(sqlite3.connect(path)) as db:
             for sql in damage:
                 db.execute(sql)
@@ -455,10 +563,10 @@ def self_test():
         before = make(Path(tmp) / "before.db")
 
         def problems(*damage):
-            return compare(before, make(Path(tmp) / "after.db", ("PRAGMA user_version = 18", *damage)), 18)
+            return compare(before, make(Path(tmp) / "after.db", ("PRAGMA user_version = 99", *damage)), 99)
 
         assert problems() == [], problems()
-        assert problems("ALTER TABLE podcasts ADD COLUMN serial INTEGER NOT NULL DEFAULT 0") == []
+        assert problems("ALTER TABLE podcasts ADD COLUMN brandNew INTEGER NOT NULL DEFAULT 0") == []
         assert any("rows lost" in p for p in problems("DELETE FROM episodes WHERE id = 'd1'"))
         assert any("pinned was 1, now 0" in p for p in problems("UPDATE podcasts SET pinned = 0 WHERE id = 2"))
         assert any("queuePosition" in p for p in problems("UPDATE episodes SET queuePosition = NULL WHERE id = 'b1'"))
@@ -466,11 +574,13 @@ def self_test():
         assert any("columns gone" in p for p in problems("ALTER TABLE episodes DROP COLUMN positionMs"))
         assert any("unexpected rows" in p for p in problems("INSERT INTO playlists (id) VALUES ('extra')"))
         assert any("version is 12" in p for p in problems("PRAGMA user_version = 12"))
-    print("Self-test passed: the comparison notices lost rows, changed values, lost tables and columns.")
+    print(f"Self-test passed (from {old_version}): the comparison notices lost rows, changed values, lost tables and columns.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--from", dest="old_version", type=int, choices=OLD_BUILDS, default=11,
+                        help="the older build's database version")
     parser.add_argument("--old")
     parser.add_argument("--new")
     parser.add_argument("--version", type=int, help="the new build's database version")
@@ -478,12 +588,13 @@ def main():
     parser.add_argument("--self-test", action="store_true")
     a = parser.parse_args()
     if a.self_test:
-        self_test()
+        for version in OLD_BUILDS:
+            self_test(version)
         return
     if not (a.old and a.new and a.version):
         parser.error("--old, --new and --version are needed")
     try:
-        upgrade_test(a.old, a.new, a.version, a.out)
+        upgrade_test(a.old, a.new, a.old_version, a.version, a.out)
     except Failed as e:
         print(f"::error::Upgrade test failed: {str(e).splitlines()[0]}")
         sys.exit(f"\nFAILED: {e}")

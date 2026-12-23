@@ -60,8 +60,8 @@ Web, in `web/`: `npm ci`, `npm test`, `npm run typecheck`, `npm run build` (type
 On the VM, Node may need `$env:Path = "C:\Program Files\nodejs;$env:Path"`.
 Server, in `supabase/tests/`: `npm ci && npm test`.
 CI (`.github/workflows/checks.yml`) runs web, server and phone unit tests on every PR.
-`emulator.yml` runs on PRs that touch `android/`: the published v1.0.0 app with a full made-up library is
-updated to the PR's release build and nothing may change (`android/tools/emulator/upgrade_test.py`), then car
+`emulator.yml` runs on PRs that touch `android/`: the published v1.0.0 app, and the first audiobooks
+build, each with a full made-up library, are updated to the PR's release build and nothing may change (`android/tools/emulator/upgrade_test.py`), then car
 browsing and play / pause. A Room change that alters old rows on purpose must be allowed for there.
 
 ## Rules that bite

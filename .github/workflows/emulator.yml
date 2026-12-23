@@ -1,8 +1,9 @@
 # Phase 22: tests on a real Android system (an emulator), on GitHub's standard Linux machines, which are free
 # for public repositories. Everything they use is made up; no secrets and nobody's real library.
 #
-# - upgrade: the published v1.0.0 APK with a full made-up library, updated to this code's release build.
-#   Nothing may be lost or changed. See android/tools/emulator/upgrade_test.py.
+# - upgrade: an older build with a full made-up library, updated to this code's release build. Nothing may be
+#   lost or changed. Once from the published v1.0.0 (friends) and once from the first build with audiobooks,
+#   with a book left partway (Serena's phone, December 2026). See android/tools/emulator/upgrade_test.py.
 # - car: the lists a car shows, then play, pause and resume. See android/app/src/androidTest/.
 #
 # Runs on pull requests that change the Android app, and by hand (Actions > Emulator tests > Run workflow)
@@ -28,9 +29,18 @@ env:
 
 jobs:
   upgrade:
-    name: Upgrade from v1.0.0
+    name: Upgrade from ${{ matrix.from }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - from: v1.0.0
+            db: 11
+          - from: the audiobooks build
+            db: 18
+            commit: 11e6d94322f519aef4668fb0e632f11ef280cf2e # never released, so it is built here
     steps:
       - uses: actions/checkout@v7
 
@@ -64,14 +74,38 @@ jobs:
         run: ./gradlew --no-daemon assembleRelease < /dev/null
 
       - name: Fetch the published v1.0.0 APK and re-sign it
+        if: ${{ !matrix.commit }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p old && cd old
           gh release download v1.0.0 --repo "$GITHUB_REPOSITORY" --pattern 'earshot-1.0.0.apk*'
           sha256sum --check earshot-1.0.0.apk.sha256
+          mv earshot-1.0.0.apk earshot-old.apk
           apksigner=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
-          "$apksigner" sign --ks "$RUNNER_TEMP/throwaway.jks" --ks-pass pass:throwaway earshot-1.0.0.apk
+          "$apksigner" sign --ks "$RUNNER_TEMP/throwaway.jks" --ks-pass pass:throwaway earshot-old.apk
+
+      - name: Get the older code
+        if: ${{ matrix.commit }}
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.commit }}
+          path: old-code
+
+      - name: Build the older release APK
+        if: ${{ matrix.commit }}
+        working-directory: old-code/android
+        env:
+          EARSHOT_KEYSTORE_FILE: ${{ runner.temp }}/throwaway.jks
+          EARSHOT_KEYSTORE_PASSWORD: throwaway
+          EARSHOT_KEY_ALIAS: throwaway
+          EARSHOT_KEY_PASSWORD: throwaway
+          EARSHOT_VERSION_CODE: 1
+          EARSHOT_VERSION_NAME: 0.0.1-upgradetest
+        run: |
+          ./gradlew --no-daemon assembleRelease < /dev/null
+          mkdir -p "$GITHUB_WORKSPACE/old"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/old/earshot-old.apk"
 
       - name: Allow the emulator to use hardware acceleration
         run: &kvm |
@@ -81,6 +115,8 @@ jobs:
 
       - name: Upgrade on the emulator
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          OLD_DB_VERSION: ${{ matrix.db }}
         with:
           api-level: ${{ env.API_LEVEL }}
           target: google_apis
@@ -90,7 +126,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: upgrade-results
+          name: upgrade-results-${{ matrix.db }}
           path: results/
           if-no-files-found: warn
 
