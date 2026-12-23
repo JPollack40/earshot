@@ -74,6 +74,11 @@ Edge Functions > the function > Code, paste the file, Deploy updates. Secrets li
 - `029_snooze_types.sql`: `episodes.snoozed_until` and `podcasts.skip_types`. Until it has been run the phone keeps
   both to itself and the web player doesn't offer Snooze. Tests: `tests/snooze.test.mjs`.
 
+### 030: Mentioned in this episode
+
+- `030_ai_mentions.sql`: `episode_ai` accepts kind `mentions`, made by the `ai` function (deploy it again). A name is
+  kept only when it is in the transcript near its time. Tests: `tests/mentions.test.mjs`.
+
 ## Tests
 
 `tests/` checks the sync rules in an in-memory Postgres (PGlite), no Supabase project needed:

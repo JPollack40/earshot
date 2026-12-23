@@ -113,6 +113,15 @@ export function AiPanel({ episode, podcastTitle, prefs, chapters }: { episode: E
       )}
       <Button kind="summary" label="Summarise this episode" again={!!ai.summary} />
 
+      <h5>Mentioned in this episode</h5>
+      {ai.mentions?.length === 0 && <div className="muted small">Nothing to look up was found in this episode.</div>}
+      {ai.mentions?.map((m) => (
+        <button key={`${m.atMs}:${m.name}`} className="ai-time" onClick={() => player.seekTo(m.atMs)}>
+          <span className="time">{formatClock(m.atMs)}</span> {m.name} ({m.type}){m.note && `: ${m.note}`}
+        </button>
+      ))}
+      <Button kind="mentions" label="Find mentions" again={!!ai.mentions} />
+
       <h5>Chapters</h5>
       <div className="muted small">
         {hasOwn

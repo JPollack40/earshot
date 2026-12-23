@@ -332,6 +332,19 @@ object Settings {
         prefs(context).edit { putBoolean("true_black", on) }
     }
 
+    /** The app's accent colours come from the phone's wallpaper (Android 12 and later), this phone only. */
+    private var wallpaperColors: MutableStateFlow<Boolean>? = null
+
+    fun wallpaperColors(context: Context): StateFlow<Boolean> = synchronized(this) {
+        wallpaperColors ?: MutableStateFlow(prefs(context).getBoolean("wallpaper_colors", false)).also { wallpaperColors = it }
+    }.asStateFlow()
+
+    fun setWallpaperColors(context: Context, on: Boolean) {
+        wallpaperColors(context)
+        wallpaperColors?.value = on
+        prefs(context).edit { putBoolean("wallpaper_colors", on) }
+    }
+
     fun textSize(context: Context): StateFlow<String> = synchronized(this) {
         textSize ?: MutableStateFlow(prefs(context).getString("text_size", TEXT_COMPACT) ?: TEXT_COMPACT).also { textSize = it }
     }.asStateFlow()

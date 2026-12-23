@@ -71,9 +71,11 @@ class MainActivity : ComponentActivity() {
             val theme by vm.appTheme.collectAsStateWithLifecycle()
             val black by vm.trueBlack.collectAsStateWithLifecycle()
             val textSize by vm.textSize.collectAsStateWithLifecycle()
+            val wallpaper by vm.wallpaperColors.collectAsStateWithLifecycle()
             EarshotTheme(
                 glow = theme == Settings.THEME_GLOW,
                 trueBlack = black,
+                wallpaper = wallpaper,
                 textScale = if (textSize == Settings.TEXT_COMFORTABLE) Settings.COMFORTABLE_SCALE else 1f,
             ) {
                 EarshotRoot(vm)

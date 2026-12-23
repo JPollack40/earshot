@@ -48,8 +48,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.earshot.app.playback.NowPlaying
 import com.earshot.app.playback.skipLengthName
-import com.earshot.app.ui.theme.GlowAmber
-import com.earshot.app.ui.theme.GlowOnAmber
 import com.earshot.app.ui.theme.rememberArtColor
 
 /** Glow's tinted page header: a band of [tint] fading into the background, with white text. */
@@ -98,6 +96,7 @@ fun GlowMiniPlayer(
 ) {
     val tint = rememberArtColor(now.artworkUrl, now.podcastTitle)
     val card = MaterialTheme.colorScheme.surfaceContainerHigh
+    val accent = MaterialTheme.colorScheme.primary
     val progress = if (now.durationMs > 0) (now.positionMs.toFloat() / now.durationMs).coerceIn(0f, 1f) else 0f
     Box(
         Modifier
@@ -106,7 +105,7 @@ fun GlowMiniPlayer(
             .clip(RoundedCornerShape(12.dp))
             .background(Brush.horizontalGradient(listOf(tint.copy(alpha = 0.7f).compositeOver(card), card)))
             .drawBehind {
-                drawRect(GlowAmber, topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - 2.dp.toPx()), size = Size(size.width * progress, 2.dp.toPx()))
+                drawRect(accent, topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - 2.dp.toPx()), size = Size(size.width * progress, 2.dp.toPx()))
             }
             .clickable(onClick = onOpen),
     ) {
@@ -133,17 +132,17 @@ fun GlowMiniPlayer(
             }
             if (now.isBuffering) {
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = GlowAmber)
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
                 }
             } else {
                 Box(
-                    Modifier.size(40.dp).clip(CircleShape).background(GlowAmber).clickable(onClick = onTogglePlay),
+                    Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary).clickable(onClick = onTogglePlay),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         if (now.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (now.isPlaying) "Pause" else "Play",
-                        tint = GlowOnAmber,
+                        tint = MaterialTheme.colorScheme.onPrimary,
                     )
                 }
             }
@@ -185,7 +184,7 @@ fun GlowNavBar(selected: Int, queueCount: Int, newCount: Int, onSelect: (Int) ->
                 colors = colors,
                 label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                 icon = {
-                    BadgedBox(badge = { if (count > 0) Badge(containerColor = GlowAmber, contentColor = GlowOnAmber) { Text(count.toString()) } }) {
+                    BadgedBox(badge = { if (count > 0) Badge(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) { Text(count.toString()) } }) {
                         Icon(icon, contentDescription = null)
                     }
                 },

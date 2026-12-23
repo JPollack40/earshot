@@ -145,6 +145,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** "Find this podcast": the search page, already filled in. */
+    fun findShow(name: String) {
+        showPlayer = false
+        globalSearch.onQuery(name)
+        navigate(Screen.GlobalSearch)
+    }
+
     /** The same, by feed address (bookmarks and transcripts keep only the feed). */
     fun openPodcastByFeed(feedUrl: String) {
         if (feedUrl.isBlank()) return
@@ -1305,6 +1312,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // Phase 22: true black and text size.
     val trueBlack: StateFlow<Boolean> = Settings.trueBlack(app)
     fun setTrueBlack(on: Boolean) = Settings.setTrueBlack(app, on)
+    val wallpaperColors: StateFlow<Boolean> = Settings.wallpaperColors(app)
+    fun setWallpaperColors(on: Boolean) = Settings.setWallpaperColors(app, on)
     val textSize: StateFlow<String> = Settings.textSize(app)
     fun setTextSize(value: String) = Settings.setTextSize(app, value)
 

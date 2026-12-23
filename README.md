@@ -104,7 +104,7 @@ friends, and the data below is used only to make the app work. The web player ha
 - **Transcripts and AI, only when you ask:** the episode's audio address and that show's "Names and
   terms" are sent to Deepgram, which downloads the episode and returns the transcript; the request
   asks Deepgram not to keep the audio for model training (`mip_opt_out`). Chapters, summaries, ad
-  detection, questions, bookmark titles and Browse suggestions send the transcript (and your
+  detection, mentions, questions, bookmark titles and Browse suggestions send the transcript (and your
   question, or the names of your favourite shows) to Google Gemini's free tier, where Google may
   use it and human reviewers may read it.
 - **Push messages:** the phone registers with Firebase Cloud Messaging so it can be told about new

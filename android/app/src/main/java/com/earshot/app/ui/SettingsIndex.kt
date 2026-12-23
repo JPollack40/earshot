@@ -29,6 +29,7 @@ object SettingsIndex {
         g("Delete my account", "Sync", "delete account remove data"),
         g("Theme", "Appearance", "glow classic look colours colors"),
         g("True black", "Appearance", "dark amoled oled"),
+        g("Wallpaper colours", "Appearance", "colors dynamic material you"),
         g("Text size", "Appearance", "font bigger comfortable"),
         g("New Episodes swipes", "Appearance", "swipe right left archive queue"),
         g("New Episodes: move on after Queue or Archive", "Appearance", "next episode auto-advance"),

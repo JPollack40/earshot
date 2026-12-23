@@ -151,6 +151,17 @@ fun SettingsScreen(vm: AppViewModel) {
                     Switch(checked = black, onCheckedChange = vm::setTrueBlack)
                 }
                 divider()
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    val wallpaper by vm.wallpaperColors.collectAsStateWithLifecycle()
+                    SettingRow(
+                        title = "Wallpaper colours",
+                        subtitle = "Buttons and highlights take their colours from this phone's wallpaper.",
+                        onClick = { vm.setWallpaperColors(!wallpaper) },
+                    ) {
+                        Switch(checked = wallpaper, onCheckedChange = vm::setWallpaperColors)
+                    }
+                    divider()
+                }
                 val textSize by vm.textSize.collectAsStateWithLifecycle()
                 ChoiceRow(
                     "Text size",

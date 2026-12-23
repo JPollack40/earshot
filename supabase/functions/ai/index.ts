@@ -4,6 +4,7 @@
 //   "chapters": chapters for an episode that has none (shown as generated)
 //   "summary":  a short summary plus key moments with timestamps
 //   "ads":      ad reads and sponsor segments, so players can skip them
+//   "mentions": books, films, people, places and podcasts talked about, with times (030_ai_mentions.sql)
 //   "ask":      (phase 13) { question }: an answer from the transcript with quotes and their times; not saved.
 //               Row 27: each quote also carries found (true when its words are in the transcript near its time)
 //   "title":    (phase 13) { startMs, endMs }: a short title for a bookmark's passage; not saved.
@@ -36,7 +37,8 @@ function json(body: unknown, status = 200): Response {
 }
 
 type Segment = { s: number; e: number; t: string; sp?: string | null };
-type Kind = "chapters" | "summary" | "ads";
+type Kind = "chapters" | "summary" | "ads" | "mentions";
+const MENTION_TYPES = ["book", "film", "person", "place", "podcast", "other"];
 
 function clock(ms: number): string {
   const s = Math.floor(ms / 1000);
@@ -144,6 +146,12 @@ const PROMPTS: Record<Kind, string> = {
     "the start timestamp (where the ad begins) and the end timestamp (where the episode's own content resumes), and a short " +
     "label such as the sponsor's name. Use the transcript timestamps. If there are none, return an empty list. " +
     "Don't include the show's normal introduction or credits.",
+  mentions:
+    "List what a listener might want to look up later: books, films and TV series, people, places and other podcasts " +
+    "that are actually talked about in this episode, not just named in passing. Leave out the show itself, its hosts, " +
+    "today's guests and everything in ads. At most 30, each once, at the timestamp where it is first talked about. " +
+    "name: exactly as spoken in the transcript, for a book or film its title only. type: book, film, person, place, podcast or other. " +
+    "note: up to 12 words on what was said about it. If there are none, return an empty list.",
 };
 
 // Gemini structured output (OpenAPI-style schema).
@@ -170,7 +178,41 @@ const SCHEMAS: Record<Kind, unknown> = {
     },
     required: ["ads"],
   },
+  mentions: {
+    type: "OBJECT",
+    properties: {
+      mentions: {
+        type: "ARRAY",
+        items: {
+          type: "OBJECT",
+          properties: { at: { type: "STRING" }, name: { type: "STRING" }, type: { type: "STRING", enum: MENTION_TYPES }, note: { type: "STRING" } },
+          required: ["at", "name", "type", "note"],
+        },
+      },
+    },
+    required: ["mentions"],
+  },
 };
+
+/** The mentions whose name is in the transcript near its time (so nothing made up is listed), each once, in order. */
+// deno-lint-ignore no-explicit-any
+export function checkMentions(o: any, segments: Segment[]): { at: number; name: string; type: string; note: string }[] {
+  const seen = new Set<string>();
+  // deno-lint-ignore no-explicit-any
+  return (Array.isArray(o?.mentions) ? o.mentions : []).map((m: any) => ({
+    at: parseClock(m?.at),
+    name: String(m?.name ?? "").trim().slice(0, 120),
+    type: MENTION_TYPES.includes(m?.type) ? m.type : "other",
+    note: String(m?.note ?? "").trim().slice(0, 200),
+  }))
+    .filter((m: { at: number | null; name: string }) => m.at != null && m.name && quoteFound(segments, m.at, m.name))
+    .sort((a: { at: number }, b: { at: number }) => a.at - b.at)
+    .filter((m: { name: string }) => {
+      const key = quoteWords(m.name).join(" ");
+      return seen.has(key) ? false : (seen.add(key), true);
+    })
+    .slice(0, 40);
+}
 
 /** Checks and normalises Gemini's answer into the stored shape (times in ms, sorted, within the episode). */
 // deno-lint-ignore no-explicit-any
@@ -395,7 +437,7 @@ Deno.serve(async (req: Request) => {
   const userFilter = actAs ? `&user_id=eq.${actAs}` : "";
   const kind = body.kind as Kind | "ask" | "title" | "recap" | "playlist";
   if (!(kind in PROMPTS || kind === "ask" || kind === "title" || kind === "recap" || kind === "playlist") || (!episodeId && kind !== "playlist")) {
-    return json({ error: "episodeId and kind (chapters, summary, ads, ask, title, recap or playlist) are required" }, 400);
+    return json({ error: "episodeId and kind (chapters, summary, ads, mentions, ask, title, recap or playlist) are required" }, 400);
   }
 
   const cfg = await readAppConfig(base, apikey);
@@ -577,7 +619,7 @@ Deno.serve(async (req: Request) => {
   const model = g.model;
   const parsed = await answerOf(g.res, model);
   if (parsed == null) return json({ error: "Gemini's answer wasn't readable. Try again." }, 502);
-  const data = normalise(kind, parsed, lastMs);
+  const data = kind === "mentions" ? { mentions: checkMentions(parsed, t.segments) } : normalise(kind, parsed, lastMs);
   console.log(`Gemini ${model}: ${kind} for ${episodeId} OK`);
   if (kind === "chapters" && (data as { chapters: unknown[] }).chapters.length < 2) return json({ error: "Gemini couldn't find chapters in this episode." }, 502);
 
