@@ -65,4 +65,11 @@ class MigrationChainTest {
         assertEquals(19, m.endVersion)
         assertEquals(m, AppDatabase.ALL_MIGRATIONS[17])
     }
+
+    @Test fun snoozeTypesAndMovedFeedsIsNineteenToTwenty() {
+        val m = AppDatabase.MIGRATION_19_20
+        assertEquals(19, m.startVersion)
+        assertEquals(20, m.endVersion)
+        assertEquals(m, AppDatabase.ALL_MIGRATIONS[18])
+    }
 }

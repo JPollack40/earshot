@@ -171,11 +171,12 @@ class ArticleWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 
     private fun mimeOf(audio: File) = if (audio.extension == "m4a") "audio/mp4" else "audio/wav"
 
-    /** Articles made before the .m4a step: 130 MB each. The one that's playing keeps its file until next time. */
+    /** Articles made before the .m4a step: 130 MB each. One that's playing or queued keeps its file for now: the player may already hold its address. */
     private suspend fun shrinkOldOnes(app: EarshotApp) {
         for (wav in File(app.filesDir, DIR).listFiles { f -> f.extension == "wav" }.orEmpty()) {
             val id = wav.nameWithoutExtension
-            if (id == PlaybackService.protectedEpisodeId || app.db.episodes().get(id) == null) continue
+            val episode = app.db.episodes().get(id) ?: continue
+            if (id == PlaybackService.protectedEpisodeId || episode.queuePosition != null) continue
             val m4a = File(wav.parentFile, "$id.m4a")
             try {
                 AacEncoder.encode(wav, m4a)

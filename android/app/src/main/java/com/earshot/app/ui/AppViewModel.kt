@@ -347,6 +347,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Data ----
     val library = repo.observeLibrary().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val inbox = repo.observeInbox().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val snoozed = repo.observeSnoozed().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val queue = repo.observeQueue().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     /** Phase 13: started, unfinished episodes that aren't queued (top of the Queue tab). */
     val continueListening = repo.episodes.observeContinue(20).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -1241,6 +1242,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             repo.archive(item.episode.id)
             1
         }
+    }
+
+    /** Out of New Episodes until that morning; Undo puts it straight back. */
+    fun snooze(item: EpisodeWithPodcast, choice: com.earshot.app.data.Snooze.Choice) {
+        val until = com.earshot.app.data.Snooze.until(System.currentTimeMillis(), choice.days)
+        undoable(listOf(item.episode.id), { "Snoozed until ${formatDate(until)}" }) {
+            repo.snooze(item.episode.id, until)
+            1
+        }
+    }
+
+    fun wake(item: EpisodeWithPodcast) {
+        viewModelScope.launch { repo.wake(item.episode.id) }
     }
 
     fun archiveInbox() {

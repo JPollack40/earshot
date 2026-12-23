@@ -69,6 +69,11 @@ Edge Functions > the function > Code, paste the file, Deploy updates. Secrets li
 - `028_keep_heard.sql` (needs only 001 and 009): a write with no listening state never replaces a row that has been
   played. Protects v1.0.0 phones too, which upload such rows at their first sync. Tests: `tests/keep_heard.test.mjs`.
 
+### 029: Snooze, trailers and bonus episodes
+
+- `029_snooze_types.sql`: `episodes.snoozed_until` and `podcasts.skip_types`. Until it has been run the phone keeps
+  both to itself and the web player doesn't offer Snooze. Tests: `tests/snooze.test.mjs`.
+
 ## Tests
 
 `tests/` checks the sync rules in an in-memory Postgres (PGlite), no Supabase project needed:

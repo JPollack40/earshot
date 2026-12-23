@@ -10,6 +10,7 @@ import * as notes from "../notes";
 import { pickRange, type Direction } from "../markRange";
 import { Glyph } from "./Icons";
 import { SendDialog } from "./ForYou";
+import { snoozeChoices, snoozeUntil, weekdayOf } from "../snooze";
 import * as social from "../social";
 import { queueEarlierFirst } from "../triage";
 
@@ -315,6 +316,23 @@ export function EpisodeSheet({
         )}
         <button onClick={act(() => store.setPlayed(e, !e.played, feed))}>{e.played ? "Mark unplayed" : "Mark played"}</button>
         {e.in_inbox && <button onClick={triage(() => store.archive(e))}>Archive</button>}
+        {e.in_inbox && store.canSnooze() && (
+          <select
+            aria-label="Snooze until"
+            value=""
+            onChange={(ev) => {
+              const days = Number(ev.target.value);
+              if (days) triage(() => store.snooze(e, snoozeUntil(new Date(), days)))();
+            }}
+          >
+            <option value="">Snooze…</option>
+            {snoozeChoices(weekdayOf(new Date())).map((c) => (
+              <option key={c.days} value={c.days}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        )}
         {/* Row 36 (D10): a keep-flag, synced with the phone. */}
         <button onClick={() => store.setStarred(e, !e.starred, feed)} aria-pressed={!!e.starred}>
           {e.starred ? "★ Starred" : "☆ Star"}

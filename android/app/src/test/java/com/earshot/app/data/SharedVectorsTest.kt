@@ -116,6 +116,20 @@ class SharedVectorsTest {
     }
 
     @Test
+    fun snooze() {
+        val v = vectors("snooze.json").getJSONArray("choices")
+        for (i in 0 until v.length()) {
+            val c = v.getJSONObject(i)
+            val out = c.getJSONArray("out")
+            val expected = (0 until out.length()).map { Snooze.Choice(out.getJSONArray(it).getString(0), out.getJSONArray(it).getInt(1)) }
+            assertEquals(expected, Snooze.choices(java.time.DayOfWeek.of(c.getInt("weekday"))))
+        }
+        val zone = java.time.ZoneId.of("America/New_York")
+        val late = java.time.ZonedDateTime.of(2026, 12, 31, 23, 50, 0, 0, zone).toInstant().toEpochMilli()
+        assertEquals(java.time.ZonedDateTime.of(2027, 1, 1, 6, 0, 0, 0, zone).toInstant().toEpochMilli(), Snooze.until(late, 1, zone))
+    }
+
+    @Test
     fun finishThreshold() {
         val v = vectors("finishThreshold.json")
         for (c in v.getJSONArray("cases").objects()) {

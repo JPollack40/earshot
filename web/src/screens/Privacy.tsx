@@ -68,7 +68,7 @@ export function PrivacyPage({ onBack }: { onBack?: () => void }) {
             is also sent to Deepgram with that show's transcripts, to spell names right).
           </li>
           <li>
-            <strong>Stars:</strong> which episodes you starred.
+            <strong>Stars and snoozes:</strong> which episodes you starred, and which you snoozed and until when.
           </li>
           <li>
             <strong>Friends and alerts</strong> (only if you turn them on): the name friends see and your opt-ins; episodes and moments you sent or were

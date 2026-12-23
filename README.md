@@ -87,7 +87,7 @@ friends, and the data below is used only to make the app work. The web player ha
   servers (the web player fetches feeds through Earshot's `feed-proxy` function), so each host
   sees your IP address, as with any podcast app.
 - **Your account and library:** sign-in, subscriptions, pins, per-show settings, queue, playback
-  positions, listening history, stars, playlists, bookmarks, transcripts, AI results, speaker names
+  positions, listening history, stars, snoozes, playlists, bookmarks, transcripts, AI results, speaker names
   and each show's "Names and terms" are stored in Earshot's Supabase project so they sync between
   your phone and the web player. The owner runs that project and can see what's stored there; the
   owner console shows people, devices and crash reports.

@@ -185,7 +185,7 @@ interface PodcastDao {
     /** Automation rules (phase 7); null = not set. */
     @Query(
         "UPDATE podcasts SET newEpisodeAction = :action, includeWords = :includeWords, excludeWords = :excludeWords, " +
-            "minMinutes = :minMinutes, maxMinutes = :maxMinutes, inboxDays = :inboxDays, inboxKeep = :inboxKeep, $TOUCH " +
+            "minMinutes = :minMinutes, maxMinutes = :maxMinutes, inboxDays = :inboxDays, inboxKeep = :inboxKeep, skipTypes = :skipTypes, $TOUCH " +
             "WHERE id = :id",
     )
     suspend fun updateRules(
@@ -197,7 +197,18 @@ interface PodcastDao {
         maxMinutes: Int?,
         inboxDays: Int?,
         inboxKeep: Int?,
+        skipTypes: String?,
     )
+
+    @Query("UPDATE podcasts SET skipTypes = :skipTypes WHERE id = :id")
+    suspend fun applyRemoteSkipTypes(id: Long, skipTypes: String?)
+
+    /** v20: the feed is read from [url] from now on (null = its own address again), in full the first time. */
+    @Query("UPDATE podcasts SET fetchUrl = :url, feedEtag = NULL, feedLastModified = NULL WHERE id = :id")
+    suspend fun setFetchUrl(id: Long, url: String?)
+
+    @Query("UPDATE podcasts SET redirectUrl = :url WHERE id = :id")
+    suspend fun setRedirectUrl(id: Long, url: String?)
 
     // ---- Sync ----
 
@@ -332,22 +343,54 @@ interface EpisodeDao {
 
     // ---- Inbox ----
 
-    @Query("$EPISODE_JOIN WHERE e.inInbox = 1 ORDER BY e.pubDate DESC")
+    @Query("$EPISODE_JOIN WHERE e.inInbox = 1 ORDER BY MAX(e.pubDate, e.returnedAt) DESC")
     fun observeInbox(): Flow<List<EpisodeWithPodcast>>
 
-    @Query("$EPISODE_JOIN WHERE e.inInbox = 1 ORDER BY e.pubDate DESC")
+    @Query("$EPISODE_JOIN WHERE e.inInbox = 1 ORDER BY MAX(e.pubDate, e.returnedAt) DESC")
     suspend fun getInbox(): List<EpisodeWithPodcast>
 
-    @Query("UPDATE episodes SET inInbox = :inInbox, dirty = CASE WHEN inInbox IS NOT :inInbox THEN 1 ELSE dirty END, " +
-            "changedAt = CASE WHEN inInbox IS NOT :inInbox THEN $NOW_MS ELSE changedAt END WHERE id = :id")
+    /** Also ends a snooze: queued, archived or put back by hand, it mustn't return on its own later. */
+    @Query("UPDATE episodes SET inInbox = :inInbox, snoozedUntil = 0, " +
+            "dirty = CASE WHEN inInbox IS NOT :inInbox OR snoozedUntil != 0 THEN 1 ELSE dirty END, " +
+            "changedAt = CASE WHEN inInbox IS NOT :inInbox OR snoozedUntil != 0 THEN $NOW_MS ELSE changedAt END WHERE id = :id")
     suspend fun setInInbox(id: String, inInbox: Boolean)
 
     @Query("UPDATE episodes SET inInbox = 0, $TOUCH WHERE inInbox = 1")
     suspend fun archiveInbox(): Int
 
     /** New Episodes entries, for the tidy-up rules (which leave starred ones alone, row 36, D10). */
-    @Query("SELECT id, podcastId, pubDate, starred FROM episodes WHERE inInbox = 1")
+    @Query("SELECT id, podcastId, MAX(pubDate, returnedAt) AS pubDate, starred FROM episodes WHERE inInbox = 1")
     suspend fun inboxEntries(): List<com.earshot.app.data.Automation.InboxEntry>
+
+    // ---- Snooze (v20) ----
+
+    @Query("UPDATE episodes SET inInbox = 0, snoozedUntil = :until, $TOUCH WHERE id = :id AND played = 0 AND queuePosition IS NULL")
+    suspend fun snooze(id: String, until: Long)
+
+    /** Snoozed and still wanted: one queued or played meanwhile isn't listed and won't come back. */
+    @Query("$EPISODE_JOIN WHERE e.snoozedUntil > 0 AND e.played = 0 AND e.queuePosition IS NULL AND p.subscribed = 1 ORDER BY e.snoozedUntil, e.pubDate DESC")
+    fun observeSnoozed(): Flow<List<EpisodeWithPodcast>>
+
+    @Query("SELECT MIN(snoozedUntil) FROM episodes WHERE snoozedUntil > 0")
+    suspend fun nextSnoozeEnd(): Long?
+
+    /** Ends every snooze that is due: back in New Episodes, unless it was queued or played meanwhile or the show is unfollowed. */
+    @Query(
+        "UPDATE episodes SET inInbox = CASE WHEN played = 0 AND queuePosition IS NULL " +
+            "AND podcastId IN (SELECT id FROM podcasts WHERE subscribed = 1) THEN 1 ELSE inInbox END, " +
+            "returnedAt = :now, snoozedUntil = 0, $TOUCH WHERE snoozedUntil > 0 AND snoozedUntil <= :now",
+    )
+    suspend fun wakeSnoozed(now: Long): Int
+
+    @Query("UPDATE episodes SET inInbox = 1, returnedAt = :now, snoozedUntil = 0, $TOUCH WHERE id = :id AND snoozedUntil > 0")
+    suspend fun wake(id: String, now: Long)
+
+    /** From another device, after [applyRemote]; one that came back there counts its tidy-up days from now. */
+    @Query(
+        "UPDATE episodes SET returnedAt = CASE WHEN :until = 0 AND snoozedUntil > 0 AND inInbox = 1 THEN :now ELSE returnedAt END, " +
+            "snoozedUntil = :until WHERE id = :id",
+    )
+    suspend fun applyRemoteSnooze(id: String, until: Long, now: Long)
 
     // ---- Row 36 ----
 
@@ -451,7 +494,7 @@ interface EpisodeDao {
             "audioUrl = :audioUrl, mimeType = :mimeType, durationMs = CASE WHEN :durationMs > 0 THEN :durationMs ELSE durationMs END, " +
             "imageUrl = :imageUrl, chaptersUrl = :chaptersUrl, transcriptUrl = :transcriptUrl, transcriptType = :transcriptType, " +
             "season = :season, episodeNo = :episodeNo, personsJson = :personsJson, feedDurationMs = :durationMs, " +
-            "enclosureBytes = CASE WHEN :enclosureBytes > 0 THEN :enclosureBytes ELSE enclosureBytes END " +
+            "enclosureBytes = CASE WHEN :enclosureBytes > 0 THEN :enclosureBytes ELSE enclosureBytes END, episodeType = :episodeType " +
             "WHERE id = :id",
     )
     suspend fun updateMeta(
@@ -470,6 +513,7 @@ interface EpisodeDao {
         episodeNo: Double?,
         personsJson: String?,
         enclosureBytes: Long,
+        episodeType: String?,
     )
 
     @Query("UPDATE episodes SET skippedChapters = :skipped, $TOUCH WHERE id = :id")
@@ -503,7 +547,7 @@ interface EpisodeDao {
     suspend fun setPlayed(id: String, played: Boolean)
 
     /** Phase 16 Undo: puts an episode's played / position / New Episodes state back. */
-    @Query("UPDATE episodes SET played = :played, positionMs = :positionMs, inInbox = :inInbox, $TOUCH WHERE id = :id")
+    @Query("UPDATE episodes SET played = :played, positionMs = :positionMs, inInbox = :inInbox, snoozedUntil = 0, $TOUCH WHERE id = :id")
     suspend fun restoreState(id: String, played: Boolean, positionMs: Long, inInbox: Boolean)
 
     @Query("UPDATE episodes SET positionMs = :positionMs, $TOUCH WHERE id = :id")

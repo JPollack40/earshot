@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -85,11 +86,14 @@ fun InboxList(vm: AppViewModel, modifier: Modifier = Modifier) {
     val lastLooked = remember { vm.inboxLastLooked() }
     DisposableEffect(Unit) { onDispose { vm.markInboxLooked() } }
     var expanded by remember { mutableStateOf(emptySet<String>()) }
+    val snoozed by vm.snoozed.collectAsStateWithLifecycle()
+    var snoozedOpen by remember { mutableStateOf(false) }
 
     if (inbox.isEmpty()) {
         androidx.compose.foundation.layout.Column(modifier) {
             ForYouRow(vm)
             EmptyMessage("All caught up", "New episodes from your podcasts show up here. Swipe right to queue, left to archive.", Modifier.weight(1f))
+            LazyColumn(Modifier.heightIn(max = 280.dp)) { snoozedSection(snoozed, snoozedOpen, { snoozedOpen = !snoozedOpen }, vm::wake) }
         }
         return
     }
@@ -103,7 +107,7 @@ fun InboxList(vm: AppViewModel, modifier: Modifier = Modifier) {
                 show = e.podcastId.toString(),
                 showTitle = it.podcastTitle,
                 title = e.title,
-                pubDate = e.pubDate,
+                pubDate = maxOf(e.pubDate, e.returnedAt), // back from a snooze: listed as new that day
                 durationMs = if (e.feedDurationMs > 0) e.feedDurationMs else e.durationMs,
                 downloaded = e.downloadState == DownloadState.DONE,
                 pinned = e.podcastId in pinnedIds,
@@ -261,6 +265,7 @@ fun InboxList(vm: AppViewModel, modifier: Modifier = Modifier) {
                 }
             }
         }
+        snoozedSection(snoozed, snoozedOpen, { snoozedOpen = !snoozedOpen }, vm::wake)
     }
     val openItem = openId?.let { byId[it] }
     val index = openId?.let { shownIds.indexOf(it) } ?: -1
@@ -278,6 +283,47 @@ fun InboxList(vm: AppViewModel, modifier: Modifier = Modifier) {
             )
         } else null,
     ) { openId = null }
+}
+
+/** Snoozed episodes, closed until tapped, at the end of New Episodes. */
+private fun androidx.compose.foundation.lazy.LazyListScope.snoozedSection(
+    snoozed: List<EpisodeWithPodcast>,
+    open: Boolean,
+    onToggle: () -> Unit,
+    onWake: (EpisodeWithPodcast) -> Unit,
+) {
+    if (snoozed.isEmpty()) return
+    item(key = "snoozed") {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Snoozed (${snoozed.size})", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+            Icon(
+                if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = if (open) "Hide snoozed episodes" else "Show snoozed episodes",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    if (open) {
+        items(snoozed, key = { "z:" + it.episode.id }) { item ->
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Artwork(item.artworkUrl, 36)
+                Spacer(Modifier.size(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(item.episode.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                    Text(
+                        "${item.podcastTitle} · back ${com.earshot.app.ui.formatDate(item.episode.snoozedUntil)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+                TextButton(onClick = { onWake(item) }) { Text("Bring back") }
+            }
+        }
+    }
 }
 
 /** Local midnight today. */

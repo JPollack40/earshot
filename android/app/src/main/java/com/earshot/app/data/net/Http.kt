@@ -18,10 +18,17 @@ object Http {
      * which HttpURLConnection will not follow on its own. Caller must disconnect().
      * Row 28 (K2): a 304 Not Modified (only ever sent for a conditional request) is returned as is;
      * the caller checks [HttpURLConnection.getResponseCode].
+     * [onMoved] gets the new address when every redirect on the way was a permanent one (301 or 308).
      */
     @Throws(IOException::class)
-    fun open(url: String, maxRedirects: Int = 6, headers: Map<String, String> = emptyMap()): HttpURLConnection {
+    fun open(
+        url: String,
+        maxRedirects: Int = 6,
+        headers: Map<String, String> = emptyMap(),
+        onMoved: ((String) -> Unit)? = null,
+    ): HttpURLConnection {
         var current = URL(url)
+        var permanent = true
         for (attempt in 0..maxRedirects) {
             val conn = current.openConnection() as HttpURLConnection
             conn.instanceFollowRedirects = false
@@ -33,6 +40,7 @@ object Http {
             val code = conn.responseCode
             if (code == HttpURLConnection.HTTP_NOT_MODIFIED) return conn
             if (code in 300..399) {
+                if (code != HttpURLConnection.HTTP_MOVED_PERM && code != 308) permanent = false
                 val location = conn.getHeaderField("Location")
                 conn.disconnect()
                 if (location.isNullOrBlank()) throw IOException("Redirect with no location from $current")
@@ -43,6 +51,7 @@ object Http {
                 conn.disconnect()
                 throw IOException("Server returned HTTP $code for $current")
             }
+            if (attempt > 0 && permanent) onMoved?.invoke(current.toString())
             return conn
         }
         throw IOException("Too many redirects for $url")

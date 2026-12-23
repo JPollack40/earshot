@@ -73,6 +73,7 @@ class EarshotApp : Application() {
         }
         RefreshWorker.schedule(this)
         CleanupWorker.schedule(this)
+        com.earshot.app.work.SnoozeWorker.check(this)
         com.earshot.app.data.AutoBackup.start(this)
         sync.start()
         cleanupDownloads("app start")

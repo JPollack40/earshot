@@ -83,7 +83,19 @@ data class Podcast(
      * in the queue plays to its end before the next item (true), or one chapter at a time (false, the default).
      */
     @ColumnInfo(defaultValue = "0") val bookWhole: Boolean = false,
-)
+    /** v20, synced as podcasts.skip_types: which new trailers and bonus episodes are skipped ([com.earshot.app.data.Automation.SkipTypes] key); null = app default. */
+    val skipTypes: String? = null,
+    /**
+     * v20, this phone only: where the feed is read now that the show has moved it ([com.earshot.app.data.feed.FeedMove]).
+     * [feedUrl] never changes: episode ids and sync are built on it. Null = still at [feedUrl].
+     */
+    val fetchUrl: String? = null,
+    /** v20, this phone only: where [feedUrl] last redirected to for good; read only when the other addresses fail. */
+    val redirectUrl: String? = null,
+) {
+    /** The address to read the feed from. */
+    val readUrl: String get() = fetchUrl ?: feedUrl
+}
 
 @Entity(
     tableName = "episodes",
@@ -149,6 +161,12 @@ data class Episode(
     @ColumnInfo(defaultValue = "0") val audioUpdatedAt: Long = 0,
     /** Row 36 (v17, D10), synced: starred, a keep-flag. Never tidied out of New Episodes; its download is kept. */
     @ColumnInfo(defaultValue = "0") val starred: Boolean = false,
+    /** v20, synced: snoozed out of New Episodes until this time (ms); 0 = not snoozed. */
+    @ColumnInfo(defaultValue = "0") val snoozedUntil: Long = 0,
+    /** v20, this phone only: when it last came back from a snooze, so tidy-up counts its days from then. */
+    @ColumnInfo(defaultValue = "0") val returnedAt: Long = 0,
+    /** v20, from the feed: itunes:episodeType when it is "trailer" or "bonus" (null = a full episode). */
+    val episodeType: String? = null,
 )
 
 object DownloadState {

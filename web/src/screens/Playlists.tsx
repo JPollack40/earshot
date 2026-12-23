@@ -2,7 +2,7 @@ import { withRerunWords } from "../triage";
 import { useMemo, useState } from "react";
 import * as store from "../store";
 import { DAY_CHOICES, DEFAULT_FILTERS, filtersOf, LIMIT_CHOICES, select, SORT_LABELS, STATUS_LABELS, summary, type PlaylistFilters, type PlaylistSort, type PlaylistStatus } from "../playlists";
-import { INBOX_DAY_CHOICES, INBOX_KEEP_CHOICES, MINUTE_CHOICES, NEW_EPISODE_ACTIONS, type NewEpisodeAction, type PodcastRow } from "../types";
+import { INBOX_DAY_CHOICES, INBOX_KEEP_CHOICES, MINUTE_CHOICES, NEW_EPISODE_ACTIONS, SKIP_TYPES, type NewEpisodeAction, type PodcastRow } from "../types";
 import { feedKey } from "../util";
 import { EpisodeItem, Sheet, type Nav } from "./common";
 import { Glyph, Icon } from "./Icons";
@@ -353,6 +353,17 @@ export function RulesPanel({ podcast }: { podcast: PodcastRow }) {
         </select>
       </label>
       <label>
+        Trailers and bonus episodes{" "}
+        <select value={podcast.skip_types ?? ""} onChange={(e) => update({ skip_types: e.target.value || null })}>
+          <option value="">Default ({(SKIP_TYPES.find((t) => t.key === d.skipTypes) ?? SKIP_TYPES[0]).label.toLowerCase()})</option>
+          {SKIP_TYPES.map((t) => (
+            <option key={t.key} value={t.key}>
+              {t.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
         Archive New Episodes after{" "}
         <select value={podcast.inbox_days ?? ""} onChange={(e) => update({ inbox_days: e.target.value === "" ? null : Number(e.target.value) })}>
           <option value="">Default ({daysLabel(d.inboxDays ?? 0).toLowerCase()})</option>
@@ -401,6 +412,16 @@ export function TidyPanel() {
           {INBOX_KEEP_CHOICES.map((v) => (
             <option key={v} value={v}>
               {keepLabel(v)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        New trailers and bonus episodes{" "}
+        <select value={d.skipTypes ?? "none"} onChange={(e) => store.updateDefaults({ skipTypes: e.target.value })}>
+          {SKIP_TYPES.map((t) => (
+            <option key={t.key} value={t.key}>
+              {t.label}
             </option>
           ))}
         </select>

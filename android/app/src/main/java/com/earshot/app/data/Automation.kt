@@ -12,6 +12,9 @@ import com.earshot.app.data.db.Podcast
  *  - one that passes goes where [NewEpisodeAction] says: New Episodes (the default), the top of
  *    the queue (play next), the end of the queue, or nowhere (skip).
  *
+ * Trailers and bonus episodes ([SkipTypes], from the feed's itunes:episodeType) can be skipped too, per
+ * podcast or for all of them; a podcast's own choice wins.
+ *
  * Tidy-up rules keep New Episodes short. Both are off by default; each podcast can override the
  * app-wide default (Settings > Automation):
  *  - archive New Episodes released more than N days ago;
@@ -29,6 +32,19 @@ object Automation {
 
         companion object {
             fun of(key: String?): NewEpisodeAction = entries.firstOrNull { it.key == key } ?: INBOX
+        }
+    }
+
+    /** Which new trailers and bonus episodes are skipped. Stored in [Podcast.skipTypes] (null = the app default). */
+    enum class SkipTypes(val key: String, val label: String, val types: Set<String>) {
+        NONE("none", "Add both", emptySet()),
+        TRAILERS("trailer", "Skip trailers", setOf("trailer")),
+        BONUS("bonus", "Skip bonus", setOf("bonus")),
+        BOTH("trailer,bonus", "Skip both", setOf("trailer", "bonus")),
+        ;
+
+        companion object {
+            fun of(key: String?): SkipTypes = entries.firstOrNull { it.key == key } ?: NONE
         }
     }
 
@@ -71,9 +87,17 @@ object Automation {
         return true
     }
 
-    /** What to do with a new episode of [podcast]. */
-    fun actionFor(podcast: Podcast, title: String, durationMs: Long): NewEpisodeAction =
-        if (!passesFilters(title, durationMs, podcast.includeWords, podcast.excludeWords, podcast.minMinutes, podcast.maxMinutes)) {
+    /** What to do with a new episode of [podcast]. [episodeType]: "trailer", "bonus" or null; [skipDefault]: the app-wide [SkipTypes] key. */
+    fun actionFor(
+        podcast: Podcast,
+        title: String,
+        durationMs: Long,
+        episodeType: String? = null,
+        skipDefault: String? = null,
+    ): NewEpisodeAction =
+        if (episodeType != null && episodeType in SkipTypes.of(podcast.skipTypes ?: skipDefault).types) {
+            NewEpisodeAction.SKIP
+        } else if (!passesFilters(title, durationMs, podcast.includeWords, podcast.excludeWords, podcast.minMinutes, podcast.maxMinutes)) {
             NewEpisodeAction.SKIP
         } else {
             NewEpisodeAction.of(podcast.newEpisodeAction)
@@ -84,7 +108,7 @@ object Automation {
         NewEpisodeAction.of(p.newEpisodeAction) != NewEpisodeAction.INBOX ||
             words(p.includeWords).isNotEmpty() || words(p.excludeWords).isNotEmpty() ||
             (p.minMinutes ?: 0) > 0 || (p.maxMinutes ?: 0) > 0 ||
-            p.inboxDays != null || p.inboxKeep != null
+            p.inboxDays != null || p.inboxKeep != null || p.skipTypes != null
 
     /** A New Episodes entry, as far as tidying is concerned. [starred] (row 36, D10): never tidied away. */
     data class InboxEntry(val id: String, val podcastId: Long, val pubDate: Long, val starred: Boolean = false)
@@ -119,4 +143,9 @@ object Automation {
 }
 
 /** App-wide tidy-up defaults (Settings > Automation). Synced with the playback defaults. 0 = off. */
-data class TidyDefaults(val inboxDays: Int = 0, val inboxKeep: Int = 0)
+data class TidyDefaults(
+    val inboxDays: Int = 0,
+    val inboxKeep: Int = 0,
+    /** An [Automation.SkipTypes] key: new trailers and bonus episodes skipped for every podcast without its own choice. */
+    val skipTypes: String = Automation.SkipTypes.NONE.key,
+)

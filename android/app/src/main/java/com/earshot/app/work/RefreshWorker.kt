@@ -16,6 +16,7 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     override suspend fun doWork(): Result {
         val app = applicationContext as EarshotApp
         return try {
+            app.repository.wakeSnoozed() // before the tidy-up that ends a refresh
             app.repository.refreshAll()
             // Free feed transcripts for queued, new and played episodes (never Gemini).
             runCatching { app.transcripts.fetchMissingFeedTranscripts() }

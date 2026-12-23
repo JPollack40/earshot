@@ -100,6 +100,7 @@ export async function pull() {
     });
     await pullTable<EpisodeRow>("episodes", (r) => {
       const local = state.episodes.get(r.id);
+      if ("snoozed_until" in r) snoozeReady = true;
       if (!local || r.changed_at >= local.changed_at) state.episodes.set(r.id, r);
     });
     await pullTable<{ playback: Partial<PlaybackDefaults>; changed_at: number; rev?: number }>("settings", (r) => {
@@ -121,6 +122,7 @@ export async function pull() {
     }
     state.loaded = true;
     state.error = null;
+    wakeSnoozed();
     // Transcripts and bookmarks (skipped quietly until 002_transcripts_bookmarks.sql has been run).
     await pullNotes();
     // Row 33: each show's Names and terms and word fixes (skipped quietly until 021 has been run).
@@ -162,6 +164,10 @@ let phase10 = true;
 const R36_PODCAST_KEYS = ["pin_order"] as const;
 const R36_EPISODE_KEYS = ["starred"] as const;
 let row36 = true;
+/** Columns added by 029_snooze_types.sql; left out of uploads until it has been run. */
+const V29_PODCAST_KEYS = ["skip_types"] as const;
+const V29_EPISODE_KEYS = ["snoozed_until"] as const;
+let row29 = true;
 const without = (row: object, keys: readonly string[]) => {
   const r: Record<string, unknown> = { ...row };
   for (const k of keys) delete r[k];
@@ -196,27 +202,35 @@ export async function flush() {
   };
   try {
     if (podcasts.length) {
-      const p36 = (p: PodcastRow) => (row36 ? strip(p) : without(strip(p), R36_PODCAST_KEYS));
+      const p29 = (p: PodcastRow) => (row29 ? strip(p) : without(strip(p), V29_PODCAST_KEYS));
+      const p36 = (p: PodcastRow) => (row36 ? p29(p) : without(p29(p), R36_PODCAST_KEYS));
       let { error } = await supabase
         .from("podcasts")
         .upsert(podcasts.map((p) => (phase10 ? p36(p) : without(p36(p), P10_PODCAST_KEYS))), { onConflict: "user_id,feed_url" });
+      if (error && missingSchema(error.message) && row29) {
+        // 029 hasn't been run: save everything except its column.
+        row29 = false;
+        ({ error } = await supabase
+          .from("podcasts")
+          .upsert(podcasts.map((p) => (phase10 ? p36(p) : without(p36(p), P10_PODCAST_KEYS))), { onConflict: "user_id,feed_url" }));
+      }
       if (error && missingSchema(error.message) && row36) {
         // 026 hasn't been run: save everything except the row 36 columns.
         row36 = false;
         ({ error } = await supabase
           .from("podcasts")
-          .upsert(podcasts.map((p) => without(strip(p), phase10 ? R36_PODCAST_KEYS : [...R36_PODCAST_KEYS, ...P10_PODCAST_KEYS])), { onConflict: "user_id,feed_url" }));
+          .upsert(podcasts.map((p) => without(p29(p), phase10 ? R36_PODCAST_KEYS : [...R36_PODCAST_KEYS, ...P10_PODCAST_KEYS])), { onConflict: "user_id,feed_url" }));
       }
       if (error && missingSchema(error.message) && phase10) {
         // 004 hasn't been run: save everything except the phase 10 columns.
         phase10 = false;
-        ({ error } = await supabase.from("podcasts").upsert(podcasts.map((p) => without(strip(p), [...P10_PODCAST_KEYS, ...R36_PODCAST_KEYS])), { onConflict: "user_id,feed_url" }));
+        ({ error } = await supabase.from("podcasts").upsert(podcasts.map((p) => without(p29(p), [...P10_PODCAST_KEYS, ...R36_PODCAST_KEYS])), { onConflict: "user_id,feed_url" }));
       }
       if (error && missingSchema(error.message)) {
         // 003 hasn't been run: save everything except the rules.
         state.phase7 = false;
         const plain = podcasts.map((p) => {
-          return without(strip(p), [...RULE_KEYS, ...P10_PODCAST_KEYS, ...R36_PODCAST_KEYS]);
+          return without(p29(p), [...RULE_KEYS, ...P10_PODCAST_KEYS, ...R36_PODCAST_KEYS]);
         });
         const retry = await supabase.from("podcasts").upsert(plain, { onConflict: "user_id,feed_url" });
         if (retry.error) throw new Error(retry.error.message);
@@ -227,11 +241,17 @@ export async function flush() {
       if (error) throw new Error(error.message);
     }
     for (let i = 0; i < episodes.length; i += 500) {
-      const rows = episodes
+      let rows: object[] = episodes
         .slice(i, i + 500)
-        .map((e) => (row36 ? strip(e) : without(strip(e), R36_EPISODE_KEYS)))
+        .map((e) => (row29 ? strip(e) : without(strip(e), V29_EPISODE_KEYS)))
+        .map((e) => (row36 ? e : without(e, R36_EPISODE_KEYS)))
         .map((e) => (phase10 ? e : without(e, P10_EPISODE_KEYS)));
       let { error } = await supabase.from("episodes").upsert(rows, { onConflict: "user_id,id" });
+      if (error && missingSchema(error.message) && row29) {
+        row29 = false;
+        rows = rows.map((r) => without(r, V29_EPISODE_KEYS));
+        ({ error } = await supabase.from("episodes").upsert(rows, { onConflict: "user_id,id" }));
+      }
       if (error && missingSchema(error.message) && row36) {
         row36 = false;
         ({ error } = await supabase.from("episodes").upsert(rows.map((r) => without(r, R36_EPISODE_KEYS)), { onConflict: "user_id,id" }));
@@ -265,6 +285,8 @@ export const hasPending = () => pendingEpisodes.size + pendingPodcasts.size + pe
 
 function putEpisode(e: EpisodeRow, delayMs = 1000) {
   const row = { ...e, changed_at: Math.max(Date.now(), e.changed_at + 1) };
+  // Queued or played: a snooze set earlier is over.
+  if (row.snoozed_until && (row.in_inbox || row.played || row.queue_position != null)) row.snoozed_until = null;
   state.episodes.set(row.id, row);
   pendingEpisodes.set(row.id, row);
   scheduleFlush(delayMs);
@@ -425,6 +447,34 @@ export function markPlayedMany(rows: EpisodeRow[]): number {
   }
   if (n) emit();
   return n;
+}
+
+// ---- Snooze ----
+
+/** True once the server has the column (029_snooze_types.sql): without it a snoozed episode would never come back elsewhere. */
+let snoozeReady = false;
+export const canSnooze = () => snoozeReady;
+
+/** Snoozed and still wanted, soonest first: one queued or played meanwhile isn't listed and won't come back. */
+export function snoozed(s: State = state): EpisodeRow[] {
+  return [...s.episodes.values()]
+    .filter((e) => e.snoozed_until && !e.played && e.queue_position == null && s.podcasts.get(e.feed_url)?.subscribed)
+    .sort((a, b) => a.snoozed_until! - b.snoozed_until!);
+}
+
+export function snooze(e: EpisodeRow, until: number) {
+  putEpisode({ ...known(e), in_inbox: false, snoozed_until: until });
+  emit();
+}
+
+export function wake(e: EpisodeRow) {
+  putEpisode({ ...known(e), in_inbox: true, snoozed_until: null });
+  emit();
+}
+
+/** Puts back every snoozed episode whose time has come (the phone does the same). */
+function wakeSnoozed(now = Date.now()) {
+  for (const e of snoozed()) if (e.snoozed_until! <= now) putEpisode({ ...e, in_inbox: true, snoozed_until: null });
 }
 
 export function archive(e: EpisodeRow) {

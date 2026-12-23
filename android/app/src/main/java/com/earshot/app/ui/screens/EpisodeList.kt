@@ -114,6 +114,7 @@ fun EpisodeSheetFor(
         notes = notes,
         onQueueEarlierParts = notes?.part?.earlierUnplayed?.takeIf { it.isNotEmpty() }?.let { ids -> { vm.queueEarlierPartsFirst(item, ids) } },
         stepper = stepper,
+        onSnooze = { vm.snooze(item, it) },
         onSend = { sending = true },
         onFollowPerson = { name -> vm.forYou.follow(name) },
     )

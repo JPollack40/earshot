@@ -135,7 +135,7 @@ object Settings {
     private fun tidyFlow(context: Context): MutableStateFlow<TidyDefaults> = synchronized(this) {
         tidy ?: run {
             val p = prefs(context)
-            MutableStateFlow(TidyDefaults(p.getInt("inbox_days", 0), p.getInt("inbox_keep", 0))).also { tidy = it }
+            MutableStateFlow(TidyDefaults(p.getInt("inbox_days", 0), p.getInt("inbox_keep", 0), p.getString("skip_types", null) ?: "none")).also { tidy = it }
         }
     }
 
@@ -146,6 +146,7 @@ object Settings {
         prefs(context).edit()
             .putInt("inbox_days", t.inboxDays)
             .putInt("inbox_keep", t.inboxKeep)
+            .putString("skip_types", t.skipTypes)
             .putLong("playback_changed_at", System.currentTimeMillis())
             .putBoolean("playback_dirty", true)
             .apply()
@@ -155,7 +156,7 @@ object Settings {
     fun applyRemoteTidy(context: Context, t: TidyDefaults) {
         val flow = tidyFlow(context)
         synchronized(this) { flow.value = t }
-        prefs(context).edit { putInt("inbox_days", t.inboxDays).putInt("inbox_keep", t.inboxKeep) }
+        prefs(context).edit { putInt("inbox_days", t.inboxDays).putInt("inbox_keep", t.inboxKeep).putString("skip_types", t.skipTypes) }
     }
 
     // ---- Found ads (phase 11), synced in the same settings row: "auto", "button" or "off" ----
