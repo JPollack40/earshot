@@ -258,7 +258,7 @@ def prepare_device():
 
 
 def open_app():
-    shell("logcat -c", check=False)
+    shell("logcat -b crash -c", check=False)
     shell(f"am start -W -n {ACTIVITY}")
 
 
