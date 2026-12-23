@@ -646,6 +646,27 @@ interface BookmarkDao {
     )
     suspend fun untitledWithTranscript(limit: Int): List<Bookmark>
 
+    /** Audiobook bookmarks whose words haven't been transcribed yet, newest first ("book-": see Books). */
+    @Query("SELECT * FROM bookmarks WHERE deleted = 0 AND quote IS NULL AND episodeId LIKE 'book-%' ORDER BY createdAt DESC LIMIT :limit")
+    suspend fun booksWithoutQuote(limit: Int): List<Bookmark>
+
+    /** Audiobook bookmarks that have their words but no title yet, newest first. */
+    @Query(
+        "SELECT * FROM bookmarks WHERE deleted = 0 AND episodeId LIKE 'book-%' AND quote IS NOT NULL AND quote != '' " +
+            "AND (title IS NULL OR title = '') ORDER BY createdAt DESC LIMIT :limit",
+    )
+    suspend fun untitledWithQuote(limit: Int): List<Bookmark>
+
+    /**
+     * Saves the words of a bookmark, unless it was deleted or its stretch changed while they were being
+     * transcribed. Returns the rows changed (0 or 1).
+     */
+    @Query(
+        "UPDATE bookmarks SET quote = :quote, dirty = 1, changedAt = :now " +
+            "WHERE id = :id AND deleted = 0 AND startMs = :startMs AND endMs = :endMs",
+    )
+    suspend fun setQuote(id: String, startMs: Long, endMs: Long, quote: String, now: Long): Int
+
     /** Phase 14: how many bookmarks of [episodeId] have no title yet. */
     @Query("SELECT COUNT(*) FROM bookmarks WHERE episodeId = :episodeId AND deleted = 0 AND (title IS NULL OR title = '')")
     suspend fun untitledCount(episodeId: String): Int

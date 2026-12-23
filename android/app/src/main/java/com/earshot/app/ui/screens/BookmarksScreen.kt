@@ -57,9 +57,11 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.earshot.app.data.books.Books
 import com.earshot.app.data.db.Bookmark
 import com.earshot.app.data.transcript.LoadedTranscript
 import com.earshot.app.data.transcript.TranscriptFormat
+import com.earshot.app.data.transcript.Transcripts
 import com.earshot.app.ui.AppViewModel
 import com.earshot.app.ui.Screen
 import com.earshot.app.ui.formatClock
@@ -160,7 +162,8 @@ private fun EpisodeGroupHeader(vm: AppViewModel, episodeId: String, sample: Book
 @Composable
 private fun BookmarkRow(vm: AppViewModel, b: Bookmark, onOpen: (LoadedTranscript?) -> Unit) {
     val transcript by remember(b.episodeId) { vm.transcript(b.episodeId) }.collectAsStateWithLifecycle(null)
-    val quote = transcript?.let { TranscriptFormat.quote(it.segments, it.timed, b.startMs, b.endMs) }
+    val book = Books.isBook(b.episodeId)
+    val quote = transcript?.let { TranscriptFormat.quote(it.segments, it.timed, b.startMs, b.endMs) } ?: b.quote?.ifBlank { null }
     val title = b.title?.takeIf { it.isNotBlank() }
     var expanded by remember(b.id) { mutableStateOf(false) }
     val episode by remember(b.episodeId) { vm.episode(b.episodeId) }.collectAsStateWithLifecycle(null)
@@ -184,12 +187,14 @@ private fun BookmarkRow(vm: AppViewModel, b: Bookmark, onOpen: (LoadedTranscript
                 Text(it, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             // A titled bookmark shows only its title; the arrow opens the transcript text (Serena, phase 13).
-            if (title == null || expanded) {
+            // An audiobook bookmark shows its words under the title too, so she can read what she marked
+            // before playing it (Serena, 2026-12-23); the arrow opens the rest.
+            if (title == null || expanded || (book && quote != null)) {
                 if (quote != null) {
                     Text(quote, style = MaterialTheme.typography.bodySmall, maxLines = if (expanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis)
                 } else {
                     Text(
-                        "No transcript for this moment yet",
+                        if (book) bookQuoteMissing(b) else "No transcript for this moment yet",
                         style = MaterialTheme.typography.bodySmall,
                         fontStyle = FontStyle.Italic,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -224,6 +229,10 @@ private fun BookmarkRow(vm: AppViewModel, b: Bookmark, onOpen: (LoadedTranscript
     if (sending && ep != null) SendDialog(vm, ep, startMs = b.startMs, endMs = b.endMs) { sending = false }
 }
 
+/** Why an audiobook bookmark shows no text. */
+private fun bookQuoteMissing(b: Bookmark) =
+    if (b.quote == null) "The text of this moment isn't here yet. It arrives by itself when you're online and signed in." else "No speech at this moment"
+
 /**
  * Edit a bookmark: widen or trim the quoted stretch, add a note, play from it, or delete it.
  * The quote updates as the window changes.
@@ -234,7 +243,11 @@ fun BookmarkDialog(vm: AppViewModel, bookmark: Bookmark, transcript: LoadedTrans
     var end by remember(bookmark.id) { mutableLongStateOf(bookmark.endMs) }
     var note by remember(bookmark.id) { mutableStateOf(bookmark.note) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val quote = transcript?.let { TranscriptFormat.quote(it.segments, it.timed, start, end) }
+    val book = Books.isBook(bookmark.episodeId)
+    val quote = transcript?.let { TranscriptFormat.quote(it.segments, it.timed, start, end) } ?: bookmark.quote?.ifBlank { null }
+    // An audiobook's text is made for one stretch, so a new stretch gets new text after Save.
+    val stretchChanged = book && (start != bookmark.startMs || end != bookmark.endMs)
+    val longest = if (book) Transcripts.BOOK_QUOTE_MAX_MS else Long.MAX_VALUE
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -244,22 +257,29 @@ fun BookmarkDialog(vm: AppViewModel, bookmark: Bookmark, transcript: LoadedTrans
                 Text(bookmark.episodeTitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    quote ?: "No transcript for this moment yet. Open the transcript page to get one.",
+                    quote ?: if (book) bookQuoteMissing(bookmark) else "No transcript for this moment yet. Open the transcript page to get one.",
                     style = MaterialTheme.typography.bodySmall,
                     fontStyle = if (quote == null) FontStyle.Italic else FontStyle.Normal,
                     modifier = Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
                 )
                 Spacer(Modifier.height(12.dp))
                 Text("Quote from ${formatClock(start)} to ${formatClock(end)}", style = MaterialTheme.typography.labelMedium)
+                if (stretchChanged) {
+                    Text(
+                        "Save to get the text of the new stretch.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Start", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(40.dp))
-                    TextButton(onClick = { start = (start - 15_000).coerceAtLeast(0) }) { Text("−15 s") }
+                    TextButton(onClick = { start = (start - 15_000).coerceAtLeast(maxOf(0, end - longest)) }) { Text("−15 s") }
                     TextButton(onClick = { start = (start + 15_000).coerceAtMost(maxOf(0, end - 5_000)) }) { Text("+15 s") }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("End", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(40.dp))
                     TextButton(onClick = { end = (end - 5_000).coerceAtLeast(start + 5_000) }) { Text("−5 s") }
-                    TextButton(onClick = { end += 15_000 }) { Text("+15 s") }
+                    TextButton(onClick = { end = if (book) minOf(end + 15_000, start + longest) else end + 15_000 }) { Text("+15 s") }
                 }
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
@@ -279,7 +299,7 @@ fun BookmarkDialog(vm: AppViewModel, bookmark: Bookmark, transcript: LoadedTrans
                     OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete") }
                 }
                 // Phase 13: a short title from the passage (Gemini).
-                if (transcript?.timed == true) {
+                if (transcript?.timed == true || !bookmark.quote.isNullOrBlank()) {
                     TextButton(onClick = { vm.titleBookmark(bookmark); onDismiss() }) {
                         Text(if (bookmark.title.isNullOrBlank()) "Make a title from the transcript" else "Make a new title")
                     }

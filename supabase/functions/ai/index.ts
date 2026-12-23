@@ -6,7 +6,8 @@
 //   "ads":      ad reads and sponsor segments, so players can skip them
 //   "ask":      (phase 13) { question }: an answer from the transcript with quotes and their times; not saved.
 //               Row 27: each quote also carries found (true when its words are in the transcript near its time)
-//   "title":    (phase 13) { startMs, endMs }: a short title for a bookmark's passage; not saved
+//   "title":    (phase 13) { startMs, endMs }: a short title for a bookmark's passage; not saved.
+//               With { passage } (audiobook bookmarks) it titles that text and reads no transcript
 // Reads the user's saved transcript (it must have timings), asks Gemini, checks the answer, saves it in
 // public.episode_ai (006_ai.sql) as the user, and returns { kind, data, model }.
 //
@@ -338,6 +339,21 @@ function serviceHeaders(): Record<string, string> {
   return h;
 }
 
+/** Phase 13: a short title for a bookmarked passage of [what] ("a podcast" or "an audiobook"). */
+async function titleFor(key: string, what: string, context: string, passage: string, episodeId: string): Promise<Response> {
+  const prompt =
+    `Write a short, specific title (3 to 8 words) for this moment of ${what}, as a note to find it again later. ` +
+    "Name the topic or claim, not the speaker's manner. No quotation marks, no final full stop.\n\n" +
+    `${context}\n\nPassage:\n${passage}`;
+  const g = await gemini(key, prompt, { type: "OBJECT", properties: { title: { type: "STRING" } }, required: ["title"] }, 0.3, true);
+  if (g.error) return g.error;
+  const o = await answerOf(g.res, g.model);
+  const title = String(o?.title ?? "").replace(/^["'“”]+|["'“”.]+$/g, "").trim().slice(0, 80);
+  if (!title) return json({ error: "Gemini didn't give a title. Try again." }, 502);
+  console.log(`Gemini ${g.model}: title for ${episodeId} OK`);
+  return json({ kind: "title", data: { title }, model: g.model });
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "Use POST" }, 405);
@@ -362,7 +378,7 @@ Deno.serve(async (req: Request) => {
   if (!base) return json({ error: "Sign in first" }, 401);
 
   let body: {
-    episodeId?: string; kind?: string; title?: string; podcast?: string; question?: string; startMs?: number; endMs?: number;
+    episodeId?: string; kind?: string; title?: string; podcast?: string; question?: string; startMs?: number; endMs?: number; passage?: string;
     upToMs?: number; lastMinutes?: number; description?: string; podcasts?: { feed?: string; title?: string }[];
   };
   try {
@@ -448,6 +464,14 @@ Deno.serve(async (req: Request) => {
     return json({ kind, data: { name: String(o.name ?? "").trim().slice(0, 40) || "Playlist", filters }, model: g.model });
   }
 
+  // Audiobook bookmarks: the phone sends the words around the bookmark. A book has no transcript on the server.
+  if (kind === "title" && body.passage !== undefined) {
+    const passage = String(body.passage).replace(/\s+/g, " ").trim().slice(0, 4_000);
+    if (!passage) return json({ error: "No transcript text at this bookmark" }, 400);
+    const about = [body.podcast ? `Book: ${body.podcast}` : "", body.title ? `Part: ${body.title}` : ""].filter(Boolean).join("\n");
+    return await titleFor(key, "an audiobook", about, passage, episodeId);
+  }
+
   // The user's own transcript (row-level security keeps it to theirs).
   const tr = await fetch(`${base}/rest/v1/transcripts?select=segments,timed&episode_id=eq.${encodeURIComponent(episodeId)}${userFilter}`, { headers: asUser });
   if (!tr.ok) return json({ error: `Couldn't read the transcript (HTTP ${tr.status})` }, 502);
@@ -515,17 +539,7 @@ Deno.serve(async (req: Request) => {
     const to = Number(body.endMs ?? 0) + 5_000;
     const passage = t.segments.filter((s) => (s.e || s.s) >= from && s.s <= to).map((s) => s.t.replace(/\s+/g, " ").trim()).join(" ").slice(0, 4_000);
     if (!passage) return json({ error: "No transcript text at this bookmark" }, 400);
-    const prompt =
-      "Write a short, specific title (3 to 8 words) for this moment of a podcast, as a note to find it again later. " +
-      "Name the topic or claim, not the speaker's manner. No quotation marks, no final full stop.\n\n" +
-      `${context}\n\nPassage:\n${passage}`;
-    const g = await gemini(key, prompt, { type: "OBJECT", properties: { title: { type: "STRING" } }, required: ["title"] }, 0.3, true);
-    if (g.error) return g.error;
-    const o = await answerOf(g.res, g.model);
-    const title = String(o?.title ?? "").replace(/^["'“”]+|["'“”.]+$/g, "").trim().slice(0, 80);
-    if (!title) return json({ error: "Gemini didn't give a title. Try again." }, 502);
-    console.log(`Gemini ${g.model}: title for ${episodeId} OK`);
-    return json({ kind, data: { title }, model: g.model });
+    return await titleFor(key, "a podcast", context, passage, episodeId);
   }
 
   // Phase 19 (A2): "Catch me up": a recap of only the part already heard (no spoilers), or of the last few

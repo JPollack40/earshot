@@ -141,7 +141,7 @@ class GlobalSearchModel(private val app: EarshotApp, private val scope: Coroutin
             app.transcripts.allBookmarks(),
             q,
             { it.title?.takeIf { t -> t.isNotBlank() } ?: it.episodeTitle },
-            { listOf(it.note, it.episodeTitle, it.podcastTitle).joinToString(" \n ") },
+            { listOf(it.note, it.quote.orEmpty(), it.episodeTitle, it.podcastTitle).joinToString(" \n ") },
         )
 
         LocalResults(

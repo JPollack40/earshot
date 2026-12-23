@@ -22,6 +22,11 @@
 //            "segments": [ { "s": 1200, "e": 5400, "t": "Hello and welcome", "sp": "spk_1" }, ... ] }
 //   Always one part (the reply shape is kept from the earlier part-by-part version, so older app
 //   builds still work). A request for part 1 or later answers done with no segments.
+//
+// Audiobook bookmarks: a book is a file on the phone, so there is no address for Deepgram to fetch.
+//   body: { "clipBase64": "<a WAV file, base64>" }   the seconds around one bookmark
+//   Returns: { "text": "what was said" } ("" when there's no speech). The clip is passed straight on to
+//   Deepgram; neither it nor its text is stored here.
 // Errors: { "error": "message" } with HTTP 4xx/5xx (429 and 5xx from Deepgram are passed on, so
 //   the app retries).
 
@@ -37,6 +42,27 @@ const LISTEN =
 export const MAX_KEYTERMS = 50;
 export const MAX_KEYTERM_LENGTH = 60;
 export const MAX_KEYTERM_CHARS = 1000;
+
+/** A clip needs one speaker's words only, so it leaves out the speaker labels (a paid add-on). */
+export const CLIP_LISTEN = LISTEN.replace("&diarize_model=latest", "");
+/** Three minutes of 16 kHz mono WAV is 5.8 MB, 7.7 MB as base64. The app never sends more. */
+export const MAX_CLIP_BASE64 = 8_000_000;
+
+/** The WAV bytes of a clip, or the reason it can't be used. */
+export function decodeClip(raw: unknown): { bytes: Uint8Array<ArrayBuffer> } | { error: string; status: number } {
+  if (typeof raw !== "string" || !raw) return { error: "Missing clip", status: 400 };
+  if (raw.length > MAX_CLIP_BASE64) return { error: "That clip is too long", status: 413 };
+  let bin: string;
+  try {
+    bin = atob(raw);
+  } catch (_) {
+    return { error: "The clip isn't readable", status: 400 };
+  }
+  if (bin.slice(0, 4) !== "RIFF" || bin.slice(8, 12) !== "WAVE") return { error: "The clip isn't a WAV file", status: 400 };
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return { bytes };
+}
 
 /** The caller's key terms, cleaned: strings only, spaces collapsed, no repeats (any case), within the limits. */
 export function cleanKeyterms(raw: unknown): string[] {
@@ -166,6 +192,17 @@ async function handle(req: Request): Promise<Response> {
     body = await req.json();
   } catch (_) {
     return json({ error: "Send JSON" }, 400);
+  }
+  if (body?.clipBase64 !== undefined) {
+    const clip = decodeClip(body.clipBase64);
+    if ("error" in clip) return json({ error: clip.error }, clip.status);
+    const res = await fetch(CLIP_LISTEN, {
+      method: "POST",
+      headers: { Authorization: `Token ${key}`, "Content-Type": "audio/wav" },
+      body: clip.bytes,
+    });
+    if (!res.ok) throw await deepgramError(res);
+    return json({ text: wordsOf(await res.json()).text.replace(/\s+/g, " ").trim() });
   }
   const part = Number.isInteger(body?.part) && body.part >= 0 ? body.part : 0;
   const durationMs = typeof body?.durationMs === "number" && body.durationMs > 0 ? body.durationMs : 0;

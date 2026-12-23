@@ -241,6 +241,12 @@ data class Bookmark(
     val note: String = "",
     /** Phase 13 (v10): a short title made from the transcript passage (null = none yet). */
     val title: String? = null,
+    /**
+     * v19, audiobooks only: the words said from [startMs] to [endMs], transcribed from the book's file
+     * for this bookmark. Null = not transcribed yet, "" = no speech there. Podcast bookmarks quote
+     * their episode's transcript instead.
+     */
+    val quote: String? = null,
     val createdAt: Long,
     @ColumnInfo(defaultValue = "0") val deleted: Boolean = false,
     @ColumnInfo(defaultValue = "1") val dirty: Boolean = true,

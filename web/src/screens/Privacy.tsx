@@ -142,11 +142,12 @@ export function PrivacyPage({ onBack }: { onBack?: () => void }) {
             <strong>Deepgram</strong> (transcripts): when a transcript is made, the server sends Deepgram the episode's public audio address, and Deepgram
             fetches the audio and sends back the text, along with that show's "Names and terms" list. Nothing about you is sent. Deepgram keeps audio and
             transcripts to improve its own models unless the request opts out (its <code>mip_opt_out=true</code> setting); Earshot sends that opt-out with
-            every request.
+            every request. Audiobooks are files on your phone, so when you bookmark a moment in one, the phone sends the 15 seconds either side of it (or
+            the stretch you set, up to 3 minutes) through the server to Deepgram. The server doesn't store that audio or its text.
           </li>
           <li>
             <strong>Google Gemini</strong> (the AI features): summaries, chapters, Find ads, Ask about this episode, bookmark titles and Browse suggestions
-            send Gemini the transcript text, your question, the bookmarked passage, or the names of your favourite shows. Earshot uses Gemini's free tier.
+            send Gemini the transcript text, your question, the bookmarked passage (for an audiobook, with the book's title), or the names of your favourite shows. Earshot uses Gemini's free tier.
             Under its terms, Google may use what is sent to improve its products, and{" "}
             <strong>Google's human reviewers may read it</strong>, so please don't type anything private into Ask. Google's terms also don't allow the free
             tier for people in the European Economic Area, Switzerland or the UK. If you live there, tell me before you use the AI features.
