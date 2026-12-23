@@ -1,7 +1,8 @@
 // Phase 21 (D1, D2): the owner console. Only accounts in public.app_owners can open it (the database
 // refuses everyone else; see supabase/migrations/014_owner_console.sql). Friends' accounts and app
 // versions, the device count against the 20 allowed, crash reports, the phase 16 switches, the
-// Deepgram credit, and Create friend account (through the "owner" function).
+// Deepgram credit, the database size (019, warning at 300 MB) and Create friend account (through the
+// "owner" function).
 import { useEffect, useState } from "react";
 import { callFunction, supabase } from "../supabase";
 import type { Nav } from "./common";
@@ -117,6 +118,16 @@ interface Usage {
   prepared_count?: number;
 }
 
+interface DbSize {
+  bytes: number;
+  warn_bytes: number;
+  quota_bytes: number;
+  crash_reports: number;
+  tables: { name: string; bytes: number }[];
+}
+
+const mb = (bytes: number) => `${(Number(bytes) / (1024 * 1024)).toFixed(Number(bytes) < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "never");
 
 const SWITCHES: { key: keyof Config; label: string }[] = [
@@ -144,6 +155,8 @@ export function OwnerPage({ nav }: { nav: Nav }) {
   const [config, setConfig] = useState<Config | null>(null);
   const [draft, setDraft] = useState<Partial<Config>>({});
   const [usage, setUsage] = useState<Usage | null>(null);
+  const [dbSize, setDbSize] = useState<DbSize | null>(null);
+  const [dbSizeMissing, setDbSizeMissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
@@ -165,6 +178,10 @@ export function OwnerPage({ nav }: { nav: Nav }) {
       setConfig((cfg.data as Config) ?? null);
       setDraft({});
       setUsage((u.data as Usage) ?? null);
+      // Its own read, so a database without 019 yet still shows the rest of the console.
+      const size = await supabase.rpc("owner_db_size");
+      setDbSizeMissing(Boolean(size.error));
+      setDbSize(size.error ? null : ((size.data as DbSize) ?? null));
     })();
   }, [owner, tick]);
 
@@ -250,6 +267,43 @@ export function OwnerPage({ nav }: { nav: Nav }) {
           </>
         ) : (
           <p className="muted">Run 014_owner_console.sql to turn this on.</p>
+        )}
+      </section>
+
+      <section className="owner-card">
+        <h2>Database size</h2>
+        {dbSize ? (
+          <>
+            <p className={`owner-big${Number(dbSize.bytes) >= Number(dbSize.warn_bytes) ? " error" : ""}`}>{mb(dbSize.bytes)}</p>
+            {Number(dbSize.bytes) >= Number(dbSize.warn_bytes) ? (
+              <p className="error">
+                Over {mb(dbSize.warn_bytes)}. The Free plan locks every request for the whole organisation when the average passes{" "}
+                {mb(dbSize.quota_bytes)}: delete old transcripts or crash reports now (Table Editor), and empty the rehearsal project.
+              </p>
+            ) : (
+              <p className="muted">
+                Warning at {mb(dbSize.warn_bytes)}; the Free plan's limit is {mb(dbSize.quota_bytes)}. Crash reports older than 90 days and job
+                logs older than 7 days are deleted every night ({dbSize.crash_reports} crash reports kept now).
+              </p>
+            )}
+            {dbSize.tables.length > 0 && (
+              <details>
+                <summary className="muted">Biggest tables</summary>
+                <table className="owner-table">
+                  <tbody>
+                    {dbSize.tables.map((t) => (
+                      <tr key={t.name}>
+                        <td>{t.name}</td>
+                        <td>{mb(t.bytes)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </details>
+            )}
+          </>
+        ) : (
+          <p className="muted">{dbSizeMissing ? "Run 019_tidy_and_db_size.sql to turn this on." : "Loading…"}</p>
         )}
       </section>
 
