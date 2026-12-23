@@ -487,12 +487,18 @@ def upgrade_test(old_apk, new_apk, old_version, new_version, out):
         seed_book_audio(out)
     open_app()
     wait_for_library(old, titles, out)
+    if head_loads:
+        # Closed by swiping, this build saves the book's place a minute early (fixed in PR 56). Seeing that in
+        # the list below shows the same check on the new build would notice it.
+        time.sleep(10)
+        swipe_away()
     close_app()
     before = out / "before.db"
     pull_db(DB, before)
     problems = compare(seed, before, old_version)
     if old_version == 18:
-        # That build moves the place of a queue head it can't load (fixed in PR 56), so put the library back.
+        if not any("positionMs was 433210" in p for p in problems):
+            raise Failed("The older build's known fault didn't show, so this test can't be trusted to notice it")
         print("The older build's own changes, undone before the update:\n  " + "\n  ".join(problems or ["none"]))
         push_library(seed)
         pull_db(DB, before)
