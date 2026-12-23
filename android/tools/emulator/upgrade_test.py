@@ -243,12 +243,13 @@ def step(text):
 def prepare_device():
     if shell("getprop ro.kernel.qemu") != "1" and shell("getprop ro.boot.qemu") != "1":
         raise Failed("This isn't an emulator. The test replaces Earshot's data, so it only runs on one.")
-    run("adb", "root")
-    run("adb", "wait-for-device")
+    # adb restarts itself to become root and drops the connection meanwhile, so ask until it is.
     for _ in range(30):
+        run("adb", "root", check=False)
+        run("adb", "wait-for-device")
         if shell("id -u", check=False) == "0":
             break
-        time.sleep(1)
+        time.sleep(2)
     else:
         raise Failed("adb root didn't work (use a google_apis or default image, not google_apis_playstore)")
     # Offline: nothing made-up leaves the emulator, and a feed refresh can't change the library mid-test.
