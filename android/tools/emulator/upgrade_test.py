@@ -173,8 +173,8 @@ def add_version_18(library, now, podcast, episode):
     for e in library["episodes"]:
         if e["queuePosition"] is not None:
             e["queuePosition"] += 1  # the book goes first
-    # Left 7 min 13 s into part 2, two days ago, and its audio loads: reopening such a book backs up a whole
-    # minute, which must never be saved unless it's played. (From v1.0.0, the top of the queue can't load.)
+    # Left 7 min 13 s into part 2, two days ago: reopening such a book backs up a whole minute, which must never
+    # be saved unless it's played. It is opened once without its audio file and once with it.
     places = [dict(played=1, positionMs=0, lastPlayedAt=now - 3 * day),
               dict(positionMs=433_210, lastPlayedAt=now - 2 * day, queuePosition=0,
                    audioUrl=f"file://{BOOK_APP_PATH}"), dict()]
@@ -482,24 +482,22 @@ def upgrade_test(old_apk, new_apk, old_version, new_version, out):
     push_library(seed)
     seed_settings(out)
     download_hash = seed_download()
-    head_loads = old_version >= 18
-    if head_loads:
-        seed_book_audio(out)
+    has_book = old_version >= 18
     open_app()
     wait_for_library(old, titles, out)
-    if head_loads:
-        # Closed by swiping, this build saves the book's place a minute early (fixed in PR 56). Seeing that in
-        # the list below shows the same check on the new build would notice it.
+    if has_book:
         time.sleep(10)
-        swipe_away()
     close_app()
     before = out / "before.db"
     pull_db(DB, before)
     problems = compare(seed, before, old_version)
-    if old_version == 18:
-        if not any("positionMs was 433210" in p for p in problems):
-            raise Failed("The older build's known fault didn't show, so this test can't be trusted to notice it")
-        print("The older build's own changes, undone before the update:\n  " + "\n  ".join(problems or ["none"]))
+    if has_book:
+        # The book's audio isn't there yet. This build then saves its place a minute early (fixed in PR 56);
+        # seeing that here proves the same check on the new build would notice it. Then put the library back.
+        if not any("positionMs was 433210, now 373210" in p for p in problems):
+            raise Failed("The older build's known fault didn't show, so this test can't be trusted to notice it:\n  "
+                         + "\n  ".join(problems))
+        print("The older build's known fault, undone before the update:\n  " + "\n  ".join(problems))
         push_library(seed)
         pull_db(DB, before)
         problems = compare(seed, before, old_version)
@@ -509,7 +507,7 @@ def upgrade_test(old_apk, new_apk, old_version, new_version, out):
 
     step("Install the new build over it")
     run("adb", "install", "-r", "-g", new_apk)
-    open_and_swipe_away("New build", titles, out, head_loads)
+    open_and_swipe_away("New build", titles, out, head_loads=False)
 
     step("Compare the library before and after")
     after = out / "after.db"
@@ -517,7 +515,9 @@ def upgrade_test(old_apk, new_apk, old_version, new_version, out):
     problems = compare(before, after, new_version)
 
     step("Open and close the new build a second time, and compare again")
-    open_and_swipe_away("New build again", titles, out, head_loads)
+    if has_book:
+        seed_book_audio(out)  # this time the book loads
+    open_and_swipe_away("New build again", titles, out, head_loads=has_book)
     again = out / "after-again.db"
     pull_db(DB, again)
     problems += [f"second opening: {p}" for p in compare(before, again, new_version) if p not in problems]
