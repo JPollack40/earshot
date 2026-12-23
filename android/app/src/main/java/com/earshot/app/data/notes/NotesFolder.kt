@@ -89,6 +89,9 @@ object NotesFolder {
     }
 
     private fun releaseQuietly(context: Context, tree: Uri) {
+        // The weekly backup and the Audiobooks folder may use the same folder: they still need the access.
+        val p = prefs(context)
+        if (tree.toString() == p.getString("auto_backup_tree", null) || tree.toString() == p.getString("books_folder", null)) return
         runCatching {
             context.contentResolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         }

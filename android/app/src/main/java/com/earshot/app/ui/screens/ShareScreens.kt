@@ -40,6 +40,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.earshot.app.BuildConfig
+import com.earshot.app.data.AutoBackup
+import com.earshot.app.data.AutoBackupFiles
 import com.earshot.app.data.Backup
 import com.earshot.app.data.Updates
 import com.earshot.app.ui.AppViewModel
@@ -119,6 +121,8 @@ fun ShareSettings(vm: AppViewModel, divider: @Composable () -> Unit) {
         onClick = { if (!vm.backupBusy) open.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
     ) {}
     divider()
+    AutoBackupRow()
+    divider()
 
     SectionHeader("Updates")
     SettingRow(
@@ -151,6 +155,32 @@ fun ShareSettings(vm: AppViewModel, divider: @Composable () -> Unit) {
             confirmButton = { TextButton(onClick = vm::confirmRestore) { Text("Restore and restart") } },
             dismissButton = { TextButton(onClick = vm::cancelRestore) { Text("Cancel") } },
         )
+    }
+}
+
+/** Phase 22: the weekly backup's folder, when it last ran and what went wrong. */
+@Composable
+private fun AutoBackupRow() {
+    val context = LocalContext.current
+    val state by AutoBackup.state(context).collectAsStateWithLifecycle()
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching { AutoBackup.choose(context, uri) }.onFailure {
+                android.widget.Toast.makeText(context, "Android didn't give access to that folder", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    SettingRow(
+        title = "Weekly backup",
+        subtitle = when {
+            !state.on -> "Off. Pick a folder once and Earshot saves the same file there every week, keeping the newest ${AutoBackupFiles.KEEP}."
+            state.error != null -> "Last try failed: ${state.error}"
+            state.lastAt > 0 -> "In ${state.name}. Last one ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(state.lastAt))}."
+            else -> "In ${state.name}. Making the first one…"
+        },
+        onClick = { pick.launch(null) },
+    ) {
+        if (state.on) TextButton(onClick = { AutoBackup.turnOff(context) }) { Text("Turn off") }
     }
 }
 

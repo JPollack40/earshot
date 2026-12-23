@@ -431,6 +431,10 @@ interface EpisodeDao {
     @Query("SELECT id, audioUrl, enclosureBytes, downloadState, localPath FROM episodes WHERE podcastId = :podcastId")
     suspend fun audioForPodcast(podcastId: Long): List<EpisodeAudio>
 
+    /** An article's audio was made smaller: same sound, another file. */
+    @Query("UPDATE episodes SET audioUrl = :audioUrl, mimeType = :mimeType WHERE id = :id")
+    suspend fun setAudio(id: String, audioUrl: String, mimeType: String)
+
     /** Row 28 (A19): this phone only. */
     @Query("UPDATE episodes SET audioUpdatedAt = :at WHERE id = :id")
     suspend fun setAudioUpdatedAt(id: String, at: Long)

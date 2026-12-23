@@ -60,6 +60,7 @@ object SettingsIndex {
         g("Found ads", "AI from transcripts", "skip ad button ads"),
         g("Notes folder", "Notes folder", "bookmarks markdown obsidian logseq export"),
         g("Backup and restore", "Car, backup and updates", "back up restore export library"),
+        g("Weekly backup", "Car, backup and updates", "automatic scheduled backup folder"),
         g("Check for updates", "Car, backup and updates", "update beta version"),
         g("What's new", "About", "release notes version"),
         g("Report a problem", "About", "bug log crash"),
