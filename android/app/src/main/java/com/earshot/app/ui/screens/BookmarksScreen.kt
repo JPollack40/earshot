@@ -2,6 +2,7 @@
 
 package com.earshot.app.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,12 +23,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
@@ -46,13 +52,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,10 +70,13 @@ import com.earshot.app.data.books.Books
 import com.earshot.app.data.db.Bookmark
 import com.earshot.app.data.transcript.LoadedTranscript
 import com.earshot.app.data.transcript.TranscriptFormat
+import com.earshot.app.data.transcript.Revisit
 import com.earshot.app.data.transcript.Transcripts
 import com.earshot.app.ui.AppViewModel
+import com.earshot.app.ui.BookmarkReel
 import com.earshot.app.ui.Screen
 import com.earshot.app.ui.formatClock
+import kotlinx.coroutines.launch
 
 /** Every bookmark, grouped by episode (most recent first), with quotes from the transcripts. */
 @Composable
@@ -72,8 +84,20 @@ fun BookmarksScreen(vm: AppViewModel) {
     val bookmarks by vm.bookmarks.collectAsStateWithLifecycle()
     val groups = remember(bookmarks) { bookmarks.groupBy { it.episodeId }.toList() }
     var editing by remember { mutableStateOf<Pair<Bookmark, LoadedTranscript?>?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val defaults by vm.playbackDefaults.collectAsStateWithLifecycle()
+    val reel = remember { BookmarkReel(context.applicationContext) }
+    DisposableEffect(Unit) { onDispose { reel.stop() } }
+    // Revisit: three older bookmarks, the same ones all week.
+    val revisit = remember(bookmarks) {
+        Revisit.pick(bookmarks, System.currentTimeMillis(), Revisit.week(java.time.LocalDate.now().toEpochDay()), { it.id }, { it.createdAt })
+    }
+    // In the order they are listed.
+    val playAll = { list: List<Bookmark> -> scope.launch { reel.start(vm.reelClips(list), defaults.speed) }; Unit }
 
     Scaffold(
+        bottomBar = { ReelBar(reel) },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
@@ -85,6 +109,9 @@ fun BookmarksScreen(vm: AppViewModel) {
                 },
                 actions = {
                     if (bookmarks.isNotEmpty()) {
+                        IconButton(onClick = { playAll(groups.flatMap { (_, list) -> list.sortedBy { it.positionMs } }) }) {
+                            Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = "Play all bookmarks back to back")
+                        }
                         IconButton(onClick = vm::exportAllBookmarks) {
                             Icon(Icons.Outlined.Share, contentDescription = "Export all bookmarks (Markdown)")
                         }
@@ -111,6 +138,19 @@ fun BookmarksScreen(vm: AppViewModel) {
             return@Scaffold
         }
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
+            if (revisit.isNotEmpty()) {
+                item(key = "revisit") {
+                    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Revisit", style = MaterialTheme.typography.titleSmall)
+                            Text("Older bookmarks, new ones every Monday", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(onClick = { playAll(revisit) }) { Text("Play these") }
+                    }
+                }
+                items(revisit, key = { "r-" + it.id }) { b -> BookmarkRow(vm, b, showEpisode = true) { t -> editing = b to t } }
+                item(key = "revisit-end") { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp) }
+            }
             groups.forEach { (episodeId, list) ->
                 item(key = "h-$episodeId") {
                     EpisodeGroupHeader(vm, episodeId, list.first())
@@ -124,6 +164,33 @@ fun BookmarksScreen(vm: AppViewModel) {
     }
 
     editing?.let { (b, t) -> BookmarkDialog(vm, b, t) { editing = null } }
+}
+
+/** The bookmark reel's controls, while it plays. */
+@Composable
+private fun ReelBar(reel: BookmarkReel) {
+    val clip = reel.current ?: return
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 12.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            Text(clip.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                "Bookmark ${reel.index + 1} of ${reel.clips.size} · ${clip.showTitle}" + if (reel.skipped > 0) " · ${reel.skipped} couldn't be played" else "",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        IconButton(onClick = reel::previous) { Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous bookmark") }
+        IconButton(onClick = reel::toggle) {
+            Icon(if (reel.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = if (reel.playing) "Pause" else "Play")
+        }
+        IconButton(onClick = reel::next) { Icon(Icons.Filled.SkipNext, contentDescription = "Next bookmark") }
+        IconButton(onClick = reel::stop) { Icon(Icons.Filled.Close, contentDescription = "Stop") }
+    }
 }
 
 @Composable
@@ -160,7 +227,7 @@ private fun EpisodeGroupHeader(vm: AppViewModel, episodeId: String, sample: Book
 }
 
 @Composable
-private fun BookmarkRow(vm: AppViewModel, b: Bookmark, onOpen: (LoadedTranscript?) -> Unit) {
+private fun BookmarkRow(vm: AppViewModel, b: Bookmark, showEpisode: Boolean = false, onOpen: (LoadedTranscript?) -> Unit) {
     val transcript by remember(b.episodeId) { vm.transcript(b.episodeId) }.collectAsStateWithLifecycle(null)
     val book = Books.isBook(b.episodeId)
     val quote = transcript?.let { TranscriptFormat.quote(it.segments, it.timed, b.startMs, b.endMs) } ?: b.quote?.ifBlank { null }
@@ -179,9 +246,11 @@ private fun BookmarkRow(vm: AppViewModel, b: Bookmark, onOpen: (LoadedTranscript
         Spacer(Modifier.width(6.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                formatClock(b.positionMs),
+                formatClock(b.positionMs) + if (showEpisode) " · ${b.podcastTitle}: ${b.episodeTitle}" else "",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             title?.let {
                 Text(it, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)

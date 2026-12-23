@@ -86,6 +86,14 @@ export function App() {
   // Wire the player to the store: positions, durations, and what happens when an episode ends.
   useEffect(() => {
     player.hooks.onPosition = (id, ms, soon) => store.savePosition(id, ms, soon);
+    player.hooks.onNext = () => {
+      const next = store.queue().find((e) => e.id !== player.current()?.id);
+      if (next) player.load(next, true);
+    };
+    player.hooks.describe = (e) => {
+      const pod = store.getState().podcasts.get(e.feed_url);
+      return { show: pod?.title ?? "", artwork: pod?.image_url ?? null };
+    };
     player.hooks.onDuration = (id, ms) => store.setDuration(id, ms);
     player.hooks.onEnded = (e, stop) => {
       store.setPlayed(e, true); // also takes it out of the queue

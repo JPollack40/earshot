@@ -1,5 +1,6 @@
 package com.earshot.app.ui.screens
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -39,24 +40,33 @@ fun EpisodeList(
 ) {
     val now by vm.nowPlaying.collectAsStateWithLifecycle()
     var openId by remember { mutableStateOf<String?>(null) }
+    // Long-press selects; only episodes still on screen count (a search or another tab may hide some).
+    var selectedIds by remember { mutableStateOf(emptySet<String>()) }
+    val picked = remember(selectedIds, episodes) { episodes.filter { it.episode.id in selectedIds } }
 
-    LazyColumn(modifier = modifier, contentPadding = PaddingValues(bottom = 8.dp)) {
-        header()
-        items(episodes, key = { it.episode.id }) { item ->
-            val isCurrent = now.episodeId == item.episode.id
-            EpisodeRow(
-                item = item,
-                showPodcast = showPodcast,
-                isCurrent = isCurrent,
-                isPlaying = now.isPlaying,
-                onOpen = { openId = item.episode.id },
-                onPlay = { if (isCurrent) vm.player.togglePlay() else vm.play(item) },
-                onDownload = { vm.download(item) },
-                snippet = snippets[item.episode.id],
-                onOpenPodcast = if (showPodcast) ({ vm.openPodcastPage(item.episode.podcastId) }) else null,
-                chips = notes[item.episode.id]?.chips.orEmpty(),
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
+    Column(modifier) {
+        if (picked.isNotEmpty()) SelectionBar(vm, episodes, picked) { selectedIds = it }
+        LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 8.dp)) {
+            header()
+            items(episodes, key = { it.episode.id }) { item ->
+                val isCurrent = now.episodeId == item.episode.id
+                EpisodeRow(
+                    item = item,
+                    showPodcast = showPodcast,
+                    isCurrent = isCurrent,
+                    isPlaying = now.isPlaying,
+                    onOpen = { openId = item.episode.id },
+                    onPlay = { if (isCurrent) vm.player.togglePlay() else vm.play(item) },
+                    onDownload = { vm.download(item) },
+                    snippet = snippets[item.episode.id],
+                    onOpenPodcast = if (showPodcast && picked.isEmpty()) ({ vm.openPodcastPage(item.episode.podcastId) }) else null,
+                    chips = notes[item.episode.id]?.chips.orEmpty(),
+                    selecting = picked.isNotEmpty(),
+                    selected = item.episode.id in selectedIds,
+                    onSelect = { selectedIds = toggled(selectedIds, item.episode.id) },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
+            }
         }
     }
 

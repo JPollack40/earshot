@@ -121,6 +121,10 @@ fun InboxList(vm: AppViewModel, modifier: Modifier = Modifier) {
     // The order on screen, for the sheet's "3 of 12" and moving on.
     val shownIds = if (view.byShow) groups.flatMap { g -> g.episodes.map { it.id } } else entries.mapNotNull { (it as? Triage.Entry.Item)?.ep?.id }
     val filtering = view.pinned || view.short || view.downloaded
+    // Long-press selects; only episodes on screen count, so a filter never acts on what it hides.
+    var selectedIds by remember { mutableStateOf(emptySet<String>()) }
+    val picked = remember(selectedIds, shownIds, byId) { shownIds.filter { it in selectedIds }.mapNotNull { byId[it] } }
+    val selecting = picked.isNotEmpty()
 
     @Composable
     fun InboxRow(item: EpisodeWithPodcast) {
@@ -137,7 +141,7 @@ fun InboxList(vm: AppViewModel, modifier: Modifier = Modifier) {
             SwipeAction(Icons.Filled.Archive, "Archive", MaterialTheme.colorScheme.surfaceContainerHighest) { vm.archive(item) }
         }
         val n = notes[item.episode.id]
-        SwipeRow(startToEnd = right, endToStart = left) {
+        SwipeRow(startToEnd = right.takeIf { !selecting }, endToStart = left.takeIf { !selecting }) {
             EpisodeRow(
                 item = item,
                 showPodcast = true,
@@ -146,126 +150,132 @@ fun InboxList(vm: AppViewModel, modifier: Modifier = Modifier) {
                 onOpen = { openId = item.episode.id },
                 onPlay = { if (isCurrent) vm.player.togglePlay() else vm.play(item) },
                 onDownload = { vm.download(item) },
-                onOpenPodcast = { vm.openPodcastPage(item.episode.podcastId) },
+                onOpenPodcast = if (selecting) null else ({ vm.openPodcastPage(item.episode.podcastId) }),
                 chips = n?.chips.orEmpty(),
                 why = n?.why?.takeIf { whyOn },
+                selecting = selecting,
+                selected = item.episode.id in selectedIds,
+                onSelect = { selectedIds = toggled(selectedIds, item.episode.id) },
             )
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
     }
 
-    LazyColumn(modifier = modifier, contentPadding = PaddingValues(bottom = 8.dp)) {
-        item(key = "foryou") { ForYouRow(vm) }
-        item(key = "header") {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "${inbox.size} new · swipe right to ${if (swipes.first == Settings.SWIPE_QUEUE_NEXT) "play next" else "queue"}, left to ${if (swipes.second == Settings.SWIPE_MARK_PLAYED) "mark played" else "archive"}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                if (filtering) {
-                    // Only what is shown: the filters never act on what they hide.
-                    TextButton(onClick = { vm.archiveMany(filtered.shown.map { it.id }) }, enabled = filtered.shown.isNotEmpty()) { Text("Archive shown") }
-                } else {
-                    TextButton(onClick = vm::archiveInbox) { Text("Archive all") }
-                }
-            }
-            // D6: view and quick filters.
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FilterChip(selected = view.byShow, onClick = { vm.setInboxView(view.copy(byShow = !view.byShow)) }, label = { Text("By show") })
-                FilterChip(selected = view.pinned, onClick = { vm.setInboxView(view.copy(pinned = !view.pinned)) }, label = { Text("Pinned") })
-                FilterChip(selected = view.short, onClick = { vm.setInboxView(view.copy(short = !view.short)) }, label = { Text("Short") })
-                FilterChip(selected = view.downloaded, onClick = { vm.setInboxView(view.copy(downloaded = !view.downloaded)) }, label = { Text("Downloaded") })
-            }
-            if (filtered.text.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(modifier) {
+        if (picked.isNotEmpty()) SelectionBar(vm, shownIds.mapNotNull { byId[it] }, picked) { selectedIds = it }
+        LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 8.dp)) {
+            item(key = "foryou") { ForYouRow(vm) }
+            item(key = "header") {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        filtered.text,
+                        "${inbox.size} new · swipe right to ${if (swipes.first == Settings.SWIPE_QUEUE_NEXT) "play next" else "queue"}, left to ${if (swipes.second == Settings.SWIPE_MARK_PLAYED) "mark played" else "archive"}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { vm.setInboxView(view.copy(pinned = false, short = false, downloaded = false)) }) { Text("Show all") }
+                    if (filtering) {
+                        // Only what is shown: the filters never act on what they hide.
+                        TextButton(onClick = { vm.archiveMany(filtered.shown.map { it.id }) }, enabled = filtered.shown.isNotEmpty()) { Text("Archive shown") }
+                    } else {
+                        TextButton(onClick = vm::archiveInbox) { Text("Archive all") }
+                    }
                 }
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
-        }
-        if (!view.byShow) {
-            items(entries, key = {
-                when (it) {
-                    is Triage.Entry.Heading -> "h:" + it.label
-                    is Triage.Entry.NewLine -> "new-since"
-                    is Triage.Entry.Item -> it.ep.id
+                // D6: view and quick filters.
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilterChip(selected = view.byShow, onClick = { vm.setInboxView(view.copy(byShow = !view.byShow)) }, label = { Text("By show") })
+                    FilterChip(selected = view.pinned, onClick = { vm.setInboxView(view.copy(pinned = !view.pinned)) }, label = { Text("Pinned") })
+                    FilterChip(selected = view.short, onClick = { vm.setInboxView(view.copy(short = !view.short)) }, label = { Text("Short") })
+                    FilterChip(selected = view.downloaded, onClick = { vm.setInboxView(view.copy(downloaded = !view.downloaded)) }, label = { Text("Downloaded") })
                 }
-            }) { entry ->
-                when (entry) {
-                    is Triage.Entry.Heading -> Text(
-                        entry.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 2.dp),
-                    )
-                    is Triage.Entry.NewLine -> Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), thickness = 0.5.dp)
+                if (filtered.text.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            "New since ${sinceLabel(lastLooked)} · ${entry.count}",
+                            filtered.text,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 8.dp),
+                            modifier = Modifier.weight(1f),
                         )
-                        HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), thickness = 0.5.dp)
+                        TextButton(onClick = { vm.setInboxView(view.copy(pinned = false, short = false, downloaded = false)) }) { Text("Show all") }
                     }
-                    is Triage.Entry.Item -> byId[entry.ep.id]?.let { InboxRow(it) }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
             }
-        } else {
-            for (g in groups) {
-                item(key = "g:" + g.show) {
-                    val open = g.show in expanded
-                    val first = byId[g.newest.id]
-                    Row(
-                        Modifier.fillMaxWidth().clickable { expanded = if (open) expanded - g.show else expanded + g.show }
-                            .padding(start = 12.dp, end = 4.dp, top = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Artwork(first?.artworkUrl, 36)
-                        Spacer(Modifier.size(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(g.showTitle, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+            if (!view.byShow) {
+                items(entries, key = {
+                    when (it) {
+                        is Triage.Entry.Heading -> "h:" + it.label
+                        is Triage.Entry.NewLine -> "new-since"
+                        is Triage.Entry.Item -> it.ep.id
+                    }
+                }) { entry ->
+                    when (entry) {
+                        is Triage.Entry.Heading -> Text(
+                            entry.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 2.dp),
+                        )
+                        is Triage.Entry.NewLine -> Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), thickness = 0.5.dp)
                             Text(
-                                "${g.episodes.size} new · newest ${com.earshot.app.ui.formatDate(g.newest.pubDate)}",
+                                "New since ${sinceLabel(lastLooked)} · ${entry.count}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                            )
+                            HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), thickness = 0.5.dp)
+                        }
+                        is Triage.Entry.Item -> byId[entry.ep.id]?.let { InboxRow(it) }
+                    }
+                }
+            } else {
+                for (g in groups) {
+                    item(key = "g:" + g.show) {
+                        val open = g.show in expanded
+                        val first = byId[g.newest.id]
+                        Row(
+                            Modifier.fillMaxWidth().clickable { expanded = if (open) expanded - g.show else expanded + g.show }
+                                .padding(start = 12.dp, end = 4.dp, top = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Artwork(first?.artworkUrl, 36)
+                            Spacer(Modifier.size(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(g.showTitle, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                                Text(
+                                    "${g.episodes.size} new · newest ${com.earshot.app.ui.formatDate(g.newest.pubDate)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(
+                                if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = if (open) "Hide episodes" else "Show episodes",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Icon(
-                            if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                            contentDescription = if (open) "Hide episodes" else "Show episodes",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Row(Modifier.fillMaxWidth().padding(start = 52.dp), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                            // Oldest first, so a show's episodes play in order.
+                            TextButton(onClick = { vm.queueAllLast(g.episodes.reversed().map { it.id }) }) { Text("Queue all") }
+                            TextButton(onClick = { vm.archiveMany(g.episodes.map { it.id }) }) { Text("Archive all") }
+                            if (g.episodes.size > 1) TextButton(onClick = { vm.archiveMany(g.allButNewest) }) { Text("Keep newest") }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
                     }
-                    Row(Modifier.fillMaxWidth().padding(start = 52.dp), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
-                        // Oldest first, so a show's episodes play in order.
-                        TextButton(onClick = { vm.queueAllLast(g.episodes.reversed().map { it.id }) }) { Text("Queue all") }
-                        TextButton(onClick = { vm.archiveMany(g.episodes.map { it.id }) }) { Text("Archive all") }
-                        if (g.episodes.size > 1) TextButton(onClick = { vm.archiveMany(g.allButNewest) }) { Text("Keep newest") }
+                    if (g.show in expanded) {
+                        items(g.episodes, key = { it.id }) { ep -> byId[ep.id]?.let { InboxRow(it) } }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
-                }
-                if (g.show in expanded) {
-                    items(g.episodes, key = { it.id }) { ep -> byId[ep.id]?.let { InboxRow(it) } }
                 }
             }
+            snoozedSection(snoozed, snoozedOpen, { snoozedOpen = !snoozedOpen }, vm::wake)
         }
-        snoozedSection(snoozed, snoozedOpen, { snoozedOpen = !snoozedOpen }, vm::wake)
     }
     val openItem = openId?.let { byId[it] }
     val index = openId?.let { shownIds.indexOf(it) } ?: -1

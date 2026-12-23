@@ -4,7 +4,7 @@ import * as store from "../store";
 import { SKIPS_MS, SPEEDS } from "../types";
 import { plainText, safeHtml, searchTerms, skipName, snippet, speedName } from "../util";
 import { useArtColor } from "../appearance";
-import { Art, EpisodeItem, type Nav } from "./common";
+import { Art, EpisodeItem, playEpisode, type Nav } from "./common";
 import { SimilarList } from "./Browse";
 import { Glyph } from "./Icons";
 import { RulesPanel } from "./Playlists";
@@ -97,6 +97,7 @@ export function PodcastPage({ feedUrl, nav }: { feedUrl: string; nav: Nav }) {
   };
 
   const subscribed = !!podcast?.subscribed;
+  const trailer = feed?.trailerId ? feed.episodes.find((e) => e.id === feed.trailerId) : undefined;
   const title = feed?.title || podcast?.title || url;
   const image = feed?.imageUrl ?? podcast?.image_url;
   const tint = useArtColor(image, url);
@@ -173,6 +174,7 @@ export function PodcastPage({ feedUrl, nav }: { feedUrl: string; nav: Nav }) {
                   <button className="primary" disabled={!feed} onClick={() => feed && store.subscribe(url, feed)}>
                     Subscribe
                   </button>
+                  {trailer && <button onClick={() => playEpisode(trailer, feed ?? undefined)}>Play trailer</button>}
                   <span className="muted small">Not subscribed. Episodes you play or queue stay in your queue until played.</span>
                 </>
               )}

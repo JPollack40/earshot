@@ -1206,6 +1206,34 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Selected episodes, queued ones included (they leave the queue). */
+    fun setManyPlayed(ids: List<String>) {
+        if (ids.isEmpty()) return
+        undoable(ids, { n -> "Marked $n episode${if (n == 1) "" else "s"} played" }) {
+            for (id in ids) repo.setPlayed(id, true)
+            app.cleanupDownloads("marked played")
+            ids.size
+        }
+    }
+
+    /** Selected episodes; videos and streams that can't be saved are left out (one alone asks or says why). */
+    fun downloadMany(items: List<EpisodeWithPodcast>) {
+        if (items.size == 1) return download(items.single())
+        val audio = items.filter { com.earshot.app.playback.MediaSupport.of(it.episode.audioUrl, it.episode.mimeType) == null }
+        viewModelScope.launch {
+            var n = 0
+            for (item in audio) {
+                if (!repo.download(item.episode.id)) {
+                    sayOverStorageCap()
+                    return@launch
+                }
+                n++
+            }
+            val left = items.size - n
+            say("Downloading $n episode${if (n == 1) "" else "s"}" + if (left > 0) ". $left can't be downloaded this way." else "")
+        }
+    }
+
     // ---- Inbox and queue ----
     fun queueNext(item: EpisodeWithPodcast) {
         viewModelScope.launch { repo.queueNext(item.episode.id) }
@@ -1756,6 +1784,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** [cause]: why, for the jump record (row 34, B2) when the episode is already playing. */
+    /** What the bookmark reel plays for [list], in that order: downloaded audio first, else the stream. */
+    suspend fun reelClips(list: List<Bookmark>): List<ReelClip> = list.mapNotNull { b ->
+        val e = repo.episodes.get(b.episodeId)
+        val file = e?.localPath?.let { java.io.File(it) }?.takeIf { e.downloadState == com.earshot.app.data.db.DownloadState.DONE && it.exists() }
+        val uri = file?.let { android.net.Uri.fromFile(it).toString() } ?: e?.audioUrl ?: b.audioUrl ?: return@mapNotNull null
+        if (com.earshot.app.playback.MediaSupport.of(uri, e?.mimeType) == com.earshot.app.playback.MediaSupport.Kind.HLS) return@mapNotNull null
+        ReelClip(b.id, b.title?.ifBlank { null } ?: b.episodeTitle, b.podcastTitle, uri, b.startMs, b.endMs)
+    }
+
     fun playAt(episodeId: String, positionMs: Long, cause: String = com.earshot.app.data.history.JumpCause.SEEK) {
         viewModelScope.launch {
             val item = repo.episodes.getWithPodcast(episodeId)

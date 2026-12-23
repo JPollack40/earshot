@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.activity.compose.BackHandler
@@ -432,6 +433,16 @@ fun PodcastScreen(vm: AppViewModel, podcastId: Long) {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.weight(1f),
                                     )
+                                }
+                            }
+                            // Browse and previews: hear what the show is about first.
+                            val trailer = remember(episodes) { episodes.filter { it.episode.episodeType == "trailer" }.maxByOrNull { it.episode.pubDate } }
+                            if (previewing && trailer != null) {
+                                Spacer(Modifier.height(6.dp))
+                                OutlinedButton(onClick = { vm.play(trailer) }) {
+                                    Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Play trailer")
                                 }
                             }
                             // Podcasting 2.0 extras (phase 10): people, funding, finished shows.

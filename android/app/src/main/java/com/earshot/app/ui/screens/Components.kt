@@ -12,6 +12,7 @@ import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.filled.VerticalAlignBottom
 import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,6 +72,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.earshot.app.data.db.DownloadState
@@ -154,14 +157,24 @@ fun EpisodeRow(
     /** Row 36: small labels ("Part 2 of 3", "Rerun") and a quiet "why it's here" line. */
     chips: List<String> = emptyList(),
     why: String? = null,
+    /** Long-press starts selecting; while [selecting], a tap adds or removes the row. */
+    selecting: Boolean = false,
+    selected: Boolean = false,
+    onSelect: (() -> Unit)? = null,
 ) {
     val e = item.episode
+    val isSelected = selected
     Row(
         modifier = Modifier
             .fillMaxWidth()
             // Opaque, so a swipe's coloured background only shows where the row has moved away.
-            .background(MaterialTheme.colorScheme.surface)
-            .clickable(onClick = onOpen)
+            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)
+            .combinedClickable(
+                onClick = if (selecting && onSelect != null) onSelect else onOpen,
+                onLongClick = onSelect,
+                onLongClickLabel = if (onSelect == null) null else if (selected) "Deselect" else "Select",
+            )
+            .then(if (selecting) Modifier.semantics { this.selected = isSelected } else Modifier)
             .padding(start = if (leading != null) 0.dp else 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
