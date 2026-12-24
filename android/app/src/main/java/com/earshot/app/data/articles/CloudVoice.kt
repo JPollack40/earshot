@@ -100,18 +100,7 @@ object CloudVoice {
     suspend fun speak(app: EarshotApp, voice: Voice, text: String): Wav.Pcm = withContext(Dispatchers.IO) {
         val file = fileFor(app, voice, text)
         if (file.length() > 0) return@withContext pcm(file.readBytes())
-        var tries = 0
-        val samples: ByteArray
-        while (true) {
-            try {
-                samples = app.sync.supabase.functionForFile("speak", JSONObject().put("text", text).put("voice", voice.id), 90_000)
-                break
-            } catch (e: SupabaseException) {
-                if (!passing(e.status) || ++tries >= 3) throw e
-                Log.i(TAG, "The article voice is busy (${e.status}), trying again")
-                delay(3_000L * tries)
-            }
-        }
+        val samples = ask(app, voice, text)
         val pcm = pcm(samples)
         file.parentFile?.mkdirs()
         // Written beside it first: a half-written piece must never be taken for a whole one.
@@ -119,6 +108,20 @@ object CloudVoice {
         part.writeBytes(samples)
         if (!part.renameTo(file)) part.delete()
         pcm
+    }
+
+    /** The samples from the server, asked again a little later when it's only busy. */
+    private suspend fun ask(app: EarshotApp, voice: Voice, text: String): ByteArray {
+        var tries = 0
+        while (true) {
+            try {
+                return app.sync.supabase.functionForFile("speak", JSONObject().put("text", text).put("voice", voice.id), 90_000)
+            } catch (e: SupabaseException) {
+                if (!passing(e.status) || ++tries >= 3) throw e
+                Log.i(TAG, "The article voice is busy (${e.status}), trying again")
+                delay(3_000L * tries)
+            }
+        }
     }
 
     /** Deletes the kept pieces of an article that's finished, and any left behind by one that never was. */
