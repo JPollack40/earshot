@@ -24,7 +24,7 @@
 
 ## Open issues
 - The topic and highlight prompts have not been tried against real episodes yet (unverified quality).
-- Three full DISGRACELAND episodes get Skip intro on their content warning. Serena to decide.
+- Decided: Skip intro may cover a content warning (three full DISGRACELAND episodes); Serena is fine with it as it is.
 - A name the transcript misspells badly is missed (one Gom Jabbar episode). A show with "Code" in its name never matches
   by its full name (the word before is taken for a promo code).
 
