@@ -93,7 +93,6 @@ jobs:
           rm -f app/src/test/screenshots/*.png
           ./gradlew --no-daemon -Pearshot.screenshots=record testDebugUnitTest --tests '*ScreenshotTest' < /dev/null
       - name: Save them to the branch
-        if: always() # TEMPORARY
         env:
           BRANCH: ${{ github.ref_name }}
         run: |

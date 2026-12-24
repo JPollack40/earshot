@@ -37,6 +37,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.IOException
+import java.lang.reflect.Modifier
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ProxySelector
@@ -70,6 +71,7 @@ class ScreenshotTest {
     @Before
     fun setUp() {
         SystemClock.setCurrentTimeMillis(NOW)
+        forgetLastTestsApp()
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         // The screens open the player service, which has no sound to play here: let that fail as a refused connection.
         shadowOf(app).declareComponentUnbindable(ComponentName(app, PlaybackService::class.java))
@@ -173,6 +175,17 @@ class ScreenshotTest {
 
     // ---- The app ----
 
+    /**
+     * AndroidX keeps the first Application it sees for making view models. Every test here starts a new one, so
+     * without this the screens would keep showing the first test's library.
+     */
+    private fun forgetLastTestsApp() {
+        val factory = ViewModelProvider.AndroidViewModelFactory::class.java
+        val kept = factory.declaredFields.filter { Modifier.isStatic(it.modifiers) && it.type == factory }
+        check(kept.isNotEmpty()) { "AndroidX keeps the application somewhere else now; see forgetLastTestsApp" }
+        kept.forEach { it.apply { isAccessible = true }.set(null, null) }
+    }
+
     private fun open(theme: String, playing: Boolean = false): AppViewModel {
         Settings.setAppTheme(app, theme)
         lateinit var vm: AppViewModel
@@ -180,6 +193,7 @@ class ScreenshotTest {
             s.onActivity { vm = ViewModelProvider(it)[AppViewModel::class.java] }
         }
         compose.waitForIdle()
+        check(vm.getApplication<EarshotApp>() === app) { "The screens belong to another test's app" }
         if (playing) show { nowPlaying().value = PLAYING }
         return vm
     }
@@ -198,7 +212,7 @@ class ScreenshotTest {
         try {
             compose.waitUntil(20_000) { compose.onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty() }
         } catch (e: ComposeTimeoutException) {
-            throw AssertionError("\"$waitFor\" never showed. On screen:\n" + compose.onAllNodes(isRoot()).printToString(), e)
+            throw AssertionError("\"$waitFor\" never showed. On screen:\n" + compose.onAllNodes(isRoot()).printToString(maxDepth = 50), e)
         }
         compose.waitForIdle()
         captureScreenRoboImage("src/test/screenshots/$name.png", RoborazziOptions())
