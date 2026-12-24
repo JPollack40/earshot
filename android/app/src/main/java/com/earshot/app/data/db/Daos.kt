@@ -914,6 +914,10 @@ interface EpisodeAiDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(row: EpisodeAi)
+
+    /** Audiobook parts only: their results are kept nowhere else, so this is for a file that was replaced. */
+    @Query("DELETE FROM episode_ai WHERE episodeId = :episodeId")
+    suspend fun deleteAll(episodeId: String)
 }
 
 /** An episode's id and length (Stats page). */
@@ -943,6 +947,47 @@ interface PodcastTermsDao {
     suspend fun markClean(feedUrl: String, changedAt: Long)
 
     /** The saved transcripts of one show (lower-cased text), to count a word fix across the show. */
-    @Query("SELECT t.plain FROM transcripts t JOIN episodes e ON e.id = t.episodeId WHERE e.podcastId = :podcastId")
+    @Query(
+        "SELECT t.plain FROM transcripts t JOIN episodes e ON e.id = t.episodeId WHERE e.podcastId = :podcastId " +
+            "UNION ALL SELECT b.plain FROM book_texts b JOIN episodes e ON e.id = b.episodeId WHERE e.podcastId = :podcastId",
+    )
     suspend fun transcriptTexts(podcastId: Long): List<String>
+}
+
+/** v22: which stretch of a part has its text (see [BookText]). */
+data class BookTextSpan(val episodeId: String, val startMs: Long, val endMs: Long)
+
+@Dao
+interface BookTextDao {
+    @Query("SELECT * FROM book_texts WHERE episodeId = :episodeId ORDER BY startMs")
+    fun observe(episodeId: String): Flow<List<BookText>>
+
+    @Query("SELECT * FROM book_texts WHERE episodeId = :episodeId ORDER BY startMs")
+    suspend fun get(episodeId: String): List<BookText>
+
+    @Query("SELECT episodeId, startMs, endMs FROM book_texts WHERE episodeId = :episodeId ORDER BY startMs")
+    suspend fun spans(episodeId: String): List<BookTextSpan>
+
+    @Query(
+        "SELECT t.episodeId, t.startMs, t.endMs FROM book_texts t JOIN episodes e ON e.id = t.episodeId " +
+            "WHERE e.podcastId = :podcastId ORDER BY t.startMs",
+    )
+    fun observeSpans(podcastId: Long): Flow<List<BookTextSpan>>
+
+    @Query("SELECT DISTINCT episodeId FROM book_texts")
+    fun observeIds(): Flow<List<String>>
+
+    /** Like [TranscriptDao.search]: pieces containing every one of up to 6 terms (unused terms are ""). */
+    @Query(
+        "SELECT * FROM book_texts WHERE plain LIKE '%' || :a || '%' AND plain LIKE '%' || :b || '%' " +
+            "AND plain LIKE '%' || :c || '%' AND plain LIKE '%' || :d || '%' AND plain LIKE '%' || :e || '%' " +
+            "AND plain LIKE '%' || :f || '%' ORDER BY episodeId, startMs LIMIT :limit",
+    )
+    suspend fun search(a: String, b: String, c: String, d: String, e: String, f: String, limit: Int): List<BookText>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(t: BookText)
+
+    @Query("DELETE FROM book_texts WHERE episodeId = :episodeId")
+    suspend fun delete(episodeId: String)
 }

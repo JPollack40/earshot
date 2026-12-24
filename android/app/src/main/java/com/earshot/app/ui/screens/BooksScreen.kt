@@ -320,6 +320,7 @@ fun BookScreen(vm: AppViewModel, podcastId: Long) {
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
             }
+            item { BookChaptersLink(vm, podcastId) } // B4
             if (parts.size > 1) {
                 item {
                     Text(

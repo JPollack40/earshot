@@ -185,12 +185,21 @@ class Supabase(context: Context) {
         JSONObject(authed("POST", "/functions/v1/$name", body.toString(), null, readTimeoutMs))
     }
 
-    private suspend fun authed(method: String, path: String, body: String?, prefer: String?, readTimeoutMs: Int = 60_000): String {
+    /** Like [function], for a function that takes a file: [bytes] go up as they are, as [type]. [query] is "a=b&c=d". */
+    suspend fun functionWithFile(name: String, query: String, type: String, bytes: ByteArray, readTimeoutMs: Int): JSONObject =
+        withContext(Dispatchers.IO) {
+            JSONObject(authedBytes("POST", "/functions/v1/$name?$query", bytes, type, null, readTimeoutMs))
+        }
+
+    private suspend fun authed(method: String, path: String, body: String?, prefer: String?, readTimeoutMs: Int = 60_000): String =
+        authedBytes(method, path, body?.toByteArray(), JSON_TYPE, prefer, readTimeoutMs)
+
+    private suspend fun authedBytes(method: String, path: String, body: ByteArray?, type: String, prefer: String?, readTimeoutMs: Int): String {
         return try {
-            request(method, path, body, auth = true, token = accessToken(), prefer = prefer, readTimeoutMs = readTimeoutMs)
+            requestBytes(method, path, body, type, auth = true, token = accessToken(), prefer = prefer, readTimeoutMs = readTimeoutMs)
         } catch (e: SupabaseException) {
             if (e.status != 401) throw e
-            request(method, path, body, auth = true, token = accessToken(forceRefresh = true), prefer = prefer, readTimeoutMs = readTimeoutMs)
+            requestBytes(method, path, body, type, auth = true, token = accessToken(forceRefresh = true), prefer = prefer, readTimeoutMs = readTimeoutMs)
         }
     }
 
@@ -202,6 +211,17 @@ class Supabase(context: Context) {
         token: String? = null,
         prefer: String? = null,
         readTimeoutMs: Int = 60_000,
+    ): String = requestBytes(method, path, body?.toByteArray(), JSON_TYPE, auth, token, prefer, readTimeoutMs)
+
+    private fun requestBytes(
+        method: String,
+        path: String,
+        body: ByteArray?,
+        type: String,
+        auth: Boolean,
+        token: String?,
+        prefer: String?,
+        readTimeoutMs: Int,
     ): String {
         if (!configured) throw IOException("Sync isn't set up in this build (no Supabase URL/key)")
         val conn = URL(base + path).openConnection() as HttpURLConnection
@@ -215,8 +235,8 @@ class Supabase(context: Context) {
             if (prefer != null) conn.setRequestProperty("Prefer", prefer)
             if (body != null) {
                 conn.doOutput = true
-                conn.setRequestProperty("Content-Type", "application/json")
-                conn.outputStream.use { it.write(body.toByteArray()) }
+                conn.setRequestProperty("Content-Type", type)
+                conn.outputStream.use { it.write(body) }
             }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
@@ -237,6 +257,7 @@ class Supabase(context: Context) {
     }
 
     private companion object {
+        const val JSON_TYPE = "application/json"
         const val KEY_ENDED_AT = "session_ended_at"
     }
 }

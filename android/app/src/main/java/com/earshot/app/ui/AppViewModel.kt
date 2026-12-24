@@ -88,6 +88,8 @@ sealed interface Screen {
     data object Activity : Screen
     /** Audiobooks phase 1: one book's page. */
     data class BookDetail(val podcastId: Long) : Screen
+    /** Audiobooks B4: a book's chapters, to transcribe and read about. */
+    data class BookChapters(val podcastId: Long) : Screen
     /** Row 33b: Sent to you, Sent, topic alerts, people you follow. */
     data object ForYou : Screen
     /** Row 32 (D3): the one search field. */
@@ -1155,6 +1157,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** A book file Earshot had to leave out (encrypted by a work app), shown once in the Books tab. */
     val booksProblem: StateFlow<String?> = app.books.problem
 
+    /** Audiobooks B4: chapter transcripts and what's made from them. */
+    val bookText: BookTextModel by lazy {
+        BookTextModel(
+            app, viewModelScope, ::say,
+            place = { item ->
+                nowPlaying.value.takeIf { it.episodeId == item.episode.id }?.positionMs
+                    ?: if (item.episode.played) item.episode.durationMs else item.episode.positionMs
+            },
+            playAt = { id, ms, cause -> playAt(id, ms, cause) },
+        )
+    }
+
     fun dismissBooksProblem() = app.books.clearProblem()
     var booksFolder by mutableStateOf(Settings.booksFolder(app))
         private set
@@ -1801,7 +1815,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun transcript(episodeId: String): Flow<LoadedTranscript?> = transcripts.observe(episodeId)
 
     /** Ids of episodes with a saved transcript. */
-    val transcriptIds: StateFlow<Set<String>> = app.db.transcripts().observeIds().map { it.toSet() }
+    val transcriptIds: StateFlow<Set<String>> = app.db.transcripts().observeIds()
+        .combine(app.db.bookTexts().observeIds()) { episodes, books -> (episodes + books).toSet() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
     val transcribing: StateFlow<Map<String, TranscribeState>> = transcripts.transcribing
@@ -1945,6 +1960,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun transcribeWithGemini(episodeId: String) {
+        // Audiobooks B4: a book is transcribed by the chapter, with the cost shown first.
+        if (com.earshot.app.data.books.Books.isBook(episodeId)) {
+            viewModelScope.launch { repo.episodes.get(episodeId)?.let { navigate(Screen.BookChapters(it.podcastId)) } }
+            return
+        }
         if (!app.sync.canSync) {
             say("Sign in first (Settings > Sync): transcribing goes through your Supabase project")
             return

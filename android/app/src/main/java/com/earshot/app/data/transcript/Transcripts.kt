@@ -88,12 +88,20 @@ class Transcripts(private val app: EarshotApp) {
 
     // ------------------------------------------------------------ reading
 
-    fun observe(episodeId: String): Flow<LoadedTranscript?> = dao.observe(episodeId)
-        .distinctUntilChanged()
-        .map { it?.let(::load) }
-        .flowOn(Dispatchers.Default)
+    fun observe(episodeId: String): Flow<LoadedTranscript?> =
+        (if (Books.isBook(episodeId)) app.db.bookTexts().observe(episodeId).distinctUntilChanged().map(::loadBook)
+        else dao.observe(episodeId).distinctUntilChanged().map { it?.let(::load) })
+            .flowOn(Dispatchers.Default)
 
-    suspend fun get(episodeId: String): LoadedTranscript? = withContext(Dispatchers.Default) { dao.get(episodeId)?.let(::load) }
+    suspend fun get(episodeId: String): LoadedTranscript? = withContext(Dispatchers.Default) {
+        if (Books.isBook(episodeId)) loadBook(app.db.bookTexts().get(episodeId)) else dao.get(episodeId)?.let(::load)
+    }
+
+    /** Audiobooks B4: the chapters transcribed so far as one transcript (with holes where there's no text yet). */
+    private fun loadBook(rows: List<com.earshot.app.data.db.BookText>): LoadedTranscript? {
+        val lines = rows.flatMap { r -> runCatching { TranscriptFormat.fromJson(r.segmentsJson) }.getOrDefault(emptyList()) }
+        return if (lines.isEmpty()) null else LoadedTranscript(rows[0].episodeId, lines, timed = true, source = SOURCE_DEEPGRAM)
+    }
 
     /**
      * Phase 19 (A5): the show's usual intro in this episode, learned by comparing its transcript with up to
@@ -247,11 +255,8 @@ class Transcripts(private val app: EarshotApp) {
      */
     suspend fun transcribeWithGemini(episode: Episode, onPart: suspend (done: Int, parts: Int) -> Unit) {
         com.earshot.app.data.RemoteConfig.require { it.transcribeOn } // phase 16 kill switch
-        // Audiobooks phase 1: a book file lives only on this phone, and the transcriber fetches audio from a
-        // web address. Books get their own way in a later phase (sent from the phone, a chapter at a time).
-        if (Books.isBook(episode.id)) {
-            throw IllegalStateException("Transcripts for audiobooks aren't ready yet: they come in a later phase. Podcasts work as before.")
-        }
+        // Audiobooks go a chapter at a time, from the phone (data/books/BookTexts.kt).
+        if (Books.isBook(episode.id)) throw IllegalStateException("Pick the chapters to transcribe on the book's page")
         val supabase = app.sync.supabase
         if (!app.sync.canSync) throw IllegalStateException("Sign in (Settings > Sync) to transcribe episodes")
         // Own transcript: replacing one already saved (usually the feed's) means its ads are found again after.
@@ -338,6 +343,16 @@ class Transcripts(private val app: EarshotApp) {
                 podcastId = ep?.episode?.podcastId,
                 feedUrl = b?.feedUrl.orEmpty(),
             )
+        }
+        // Audiobooks B4: the chapters that have text, one result per file.
+        val pieces = app.db.bookTexts().search(like[0], like[1], like[2], like[3], like[4], like[5], 200)
+        for ((id, rows) in pieces.groupBy { it.episodeId }) {
+            if (out.size >= maxEpisodes) break
+            val lines = loadBook(rows)?.segments ?: continue
+            val idx = TranscriptFormat.matchingSegments(lines, terms)
+            if (idx.isEmpty()) continue
+            val ep = episodeDao.getWithPodcast(id) ?: continue // the book was removed
+            out += TranscriptHit(id, ep.episode.title, ep.podcastTitle, ep.artworkUrl, idx.take(20).map { lines[it] }, ep.episode.podcastId)
         }
         out
     }
@@ -428,6 +443,11 @@ class Transcripts(private val app: EarshotApp) {
     private suspend fun transcribeQuote(bookmark: Bookmark): Boolean = quoteLock.withLock {
         val b = bookmarkDao.get(bookmark.id) ?: return@withLock false // it may have changed while waiting
         if (b.deleted || b.quote != null || !Books.isBook(b.episodeId)) return@withLock false
+        // B4: in a transcribed chapter the words are already here, so nothing needs sending.
+        if (app.bookTexts.hasAll(b.episodeId, b.startMs, b.endMs)) {
+            val here = TranscriptFormat.quote(app.bookTexts.lines(b.episodeId), true, b.startMs, b.endMs).orEmpty()
+            return@withLock bookmarkDao.setQuote(b.id, b.startMs, b.endMs, here, System.currentTimeMillis()) > 0
+        }
         if (!app.sync.canSync || !com.earshot.app.data.RemoteConfig.current.transcribeOn) return@withLock false
         val file = episodeDao.getWithPodcast(b.episodeId)?.episode?.audioUrl ?: b.audioUrl
             ?: throw IllegalStateException("The book's file isn't known any more")

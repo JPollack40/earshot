@@ -11,6 +11,8 @@
 //               Row 27: each quote also carries found (true when its words are in the transcript near its time)
 //   "title":    (phase 13) { startMs, endMs }: a short title for a bookmark's passage; not saved.
 //               With { passage } (audiobook bookmarks) it titles that text and reads no transcript
+// Audiobook chapters: { segments: [{s, e, t}] } sent along with "summary", "mentions", "ask" or "recap". A book's
+// transcript is kept only on the phone, so the text comes with the request, and nothing is saved here.
 // Reads the user's saved transcript (it must have timings), asks Gemini, checks the answer, saves it in
 // public.episode_ai (006_ai.sql) as the user, and returns { kind, data, model }.
 //
@@ -168,6 +170,38 @@ const PROMPTS: Record<Kind, string> = {
     "housekeeping, and don't give away the ending of a story. For each give the start timestamp, the end timestamp (the " +
     "timestamp of the first transcript line after the passage) and a label of up to 8 words saying what it is about.",
 };
+
+/** Audiobook chapters: the same kinds, worded for a book. */
+const BOOK_PROMPTS: Partial<Record<Kind, string>> = {
+  summary:
+    "Summarise this chapter of an audiobook for someone who has listened to it and wants to remember what happened. " +
+    "Write 2 to 4 short paragraphs in plain language (no headings, no bullet characters, no Markdown). Then list 3 to 8 " +
+    "key moments, each with the transcript timestamp where it starts and one sentence describing it.",
+  mentions:
+    "List the people and places that matter in this chapter of an audiobook, so the listener can look up who is who. " +
+    "At most 25, each once, at the timestamp where it first comes up in this chapter. name: exactly as spoken in the " +
+    "transcript. type: person, place, or other for things, groups and titles that matter. note: up to 20 words on who " +
+    "or what it is, going only by this chapter. Leave out the author, the narrator and the publisher. If there are none, return an empty list.",
+};
+/** The model may know a famous book by heart, and must not give anything away. */
+const BOOK_RULE =
+  "You may know this book. Use only the transcript below: never add, hint at or correct anything from outside it, and " +
+  "never say what happens later in the book. Names may be misspelt, because the transcript was made from the audio.\n";
+const BOOK_KINDS = ["summary", "mentions", "ask", "recap"];
+const MAX_BOOK_SEGMENTS = 20_000;
+
+/** The transcript lines the phone sent for an audiobook: only well-formed ones, in order. */
+export function bookSegments(raw: unknown): Segment[] {
+  if (!Array.isArray(raw)) return [];
+  const out: Segment[] = [];
+  for (const x of raw.slice(0, MAX_BOOK_SEGMENTS)) {
+    const s = Number(x?.s);
+    const e = Number(x?.e);
+    if (typeof x?.t !== "string" || !x.t.trim() || !isFinite(s) || s < 0) continue;
+    out.push({ s, e: isFinite(e) && e > s ? e : s, t: x.t.slice(0, 5_000) });
+  }
+  return out.sort((a, b) => a.s - b.s);
+}
 
 const SPANS = {
   type: "ARRAY",
@@ -489,6 +523,35 @@ async function titleFor(key: string, what: string, context: string, passage: str
   return json({ kind: "title", data: { title }, model: g.model });
 }
 
+/** The user's own transcript (row-level security keeps it to theirs), or an error answer. */
+async function savedTranscript(
+  base: string, asUser: Record<string, string>, episodeId: string, userFilter: string, serverCall: boolean,
+): Promise<{ segments: Segment[]; timed: boolean } | undefined | Response> {
+  const tr = await fetch(`${base}/rest/v1/transcripts?select=segments,timed&episode_id=eq.${encodeURIComponent(episodeId)}${userFilter}`, { headers: asUser });
+  if (!tr.ok) return json({ error: `Couldn't read the transcript (HTTP ${tr.status})` }, 502);
+  const rows = await tr.json() as { segments: Segment[]; timed: boolean }[];
+  let t = rows[0];
+  // Phase 18-pre: after 012 the text lives in the shared copy (episode_transcripts); the person's row is a pointer.
+  // Server calls (phase 21) may also find only the shared copy; for people, the read rule needs their own row.
+  if ((t && (!Array.isArray(t.segments) || t.segments.length === 0)) || (!t && serverCall)) {
+    const sh = await fetch(`${base}/rest/v1/episode_transcripts?select=segments,timed&episode_id=eq.${encodeURIComponent(episodeId)}`, { headers: asUser });
+    if (sh.ok) {
+      const s0 = (await sh.json() as { segments: Segment[]; timed: boolean }[])[0];
+      if (s0 && Array.isArray(s0.segments)) {
+        if (t) {
+          t.segments = s0.segments;
+          t.timed = s0.timed;
+        } else {
+          rows.push({ segments: s0.segments, timed: s0.timed });
+        }
+      }
+    } else {
+      await sh.body?.cancel(); // 011 not run yet: nothing shared to read
+    }
+  }
+  return t ?? rows[0];
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "Use POST" }, 405);
@@ -514,7 +577,7 @@ Deno.serve(async (req: Request) => {
 
   let body: {
     episodeId?: string; kind?: string; title?: string; podcast?: string; question?: string; startMs?: number; endMs?: number; passage?: string;
-    upToMs?: number; lastMinutes?: number; topics?: unknown; description?: string; podcasts?: { feed?: string; title?: string }[];
+    upToMs?: number; lastMinutes?: number; topics?: unknown; segments?: unknown; description?: string; podcasts?: { feed?: string; title?: string }[];
   };
   try {
     body = await req.json();
@@ -607,42 +670,35 @@ Deno.serve(async (req: Request) => {
     return await titleFor(key, "an audiobook", about, passage, episodeId);
   }
 
-  // The user's own transcript (row-level security keeps it to theirs).
-  const tr = await fetch(`${base}/rest/v1/transcripts?select=segments,timed&episode_id=eq.${encodeURIComponent(episodeId)}${userFilter}`, { headers: asUser });
-  if (!tr.ok) return json({ error: `Couldn't read the transcript (HTTP ${tr.status})` }, 502);
-  const rows = await tr.json() as { segments: Segment[]; timed: boolean }[];
-  let t = rows[0];
-  // Phase 18-pre: after 012 the text lives in the shared copy (episode_transcripts); the person's row is a pointer.
-  // Server calls (phase 21) may also find only the shared copy; for people, the read rule needs their own row.
-  if ((t && (!Array.isArray(t.segments) || t.segments.length === 0)) || (!t && serverCall)) {
-    const sh = await fetch(`${base}/rest/v1/episode_transcripts?select=segments,timed&episode_id=eq.${encodeURIComponent(episodeId)}`, { headers: asUser });
-    if (sh.ok) {
-      const s0 = (await sh.json() as { segments: Segment[]; timed: boolean }[])[0];
-      if (s0 && Array.isArray(s0.segments)) {
-        if (t) {
-          t.segments = s0.segments;
-          t.timed = s0.timed;
-        } else {
-          rows.push({ segments: s0.segments, timed: s0.timed });
-        }
-      }
-    } else {
-      await sh.body?.cancel(); // 011 not run yet: nothing shared to read
-    }
+  // Audiobook chapters: the text comes from the phone and isn't kept.
+  const book = body.segments !== undefined;
+  let t: { segments: Segment[]; timed: boolean } | undefined;
+  if (book) {
+    if (serverCall || !BOOK_KINDS.includes(kind)) return json({ error: "That isn't available for audiobooks" }, 400);
+    t = { segments: bookSegments(body.segments), timed: true };
+    if (!t.segments.length) return json({ error: "This chapter has no transcript yet" }, 400);
+  } else {
+    const saved = await savedTranscript(base, asUser, episodeId, userFilter, serverCall);
+    if (saved instanceof Response) return saved;
+    t = saved;
   }
-  t = t ?? rows[0];
   if (!t || !Array.isArray(t.segments) || t.segments.length === 0) return json({ error: "This episode has no transcript yet. Get one first (Transcript)." }, 400);
   if (!t.timed) return json({ error: "This episode's transcript has no timings, so moments can't be placed. Transcribe it instead." }, 400);
   const lastMs = Math.max(...t.segments.map((s) => s.e || s.s || 0));
-  const context = [body.podcast ? `Podcast: ${body.podcast}` : "", body.title ? `Episode: ${body.title}` : ""].filter(Boolean).join("\n");
+  const context = [
+    body.podcast ? `${book ? "Book" : "Podcast"}: ${body.podcast}` : "",
+    body.title ? `${book ? "Chapter" : "Episode"}: ${body.title}` : "",
+  ].filter(Boolean).join("\n");
 
   // Phase 13: a typed question, answered from the transcript with quotes and their times. Not saved.
   if (kind === "ask") {
     const question = String(body.question ?? "").trim().slice(0, 500);
     if (!question) return json({ error: "Type a question first" }, 400);
     const prompt =
-      "Answer the listener's question about this podcast episode using only what is said in the transcript below. " +
-      "Answer in plain language in 1 to 4 short paragraphs (no headings, no bullet characters, no Markdown). If the episode " +
+      (book
+        ? `${BOOK_RULE}Answer the listener's question about this audiobook. The transcript ends where they have got to; if the answer isn't in it, don't say whether it comes up later. `
+        : "Answer the listener's question about this podcast episode using only what is said in the transcript below. ") +
+      `Answer in plain language in 1 to 4 short paragraphs (no headings, no bullet characters, no Markdown). If the ${book ? "transcript" : "episode"} ` +
       "doesn't cover it, say so plainly in one sentence instead of guessing. Then give up to 4 short quotes from the " +
       "transcript that support the answer, each with the timestamp of the transcript line where it is said, copied exactly.\n" +
       `Timestamps are h:mm:ss or m:ss, exactly as written at the start of the transcript lines.\n\n${context}\n\nQuestion: ${question}\n\nTranscript:\n${transcriptText(t.segments)}`;
@@ -686,13 +742,15 @@ Deno.serve(async (req: Request) => {
     const from = lastMinutes > 0 ? Math.max(0, upTo - lastMinutes * 60_000) : 0;
     const heard = t.segments.filter((x) => x.s >= from && x.s <= upTo);
     if (!heard.length) return json({ error: "No transcript for the part you've heard" }, 400);
+    const what = book ? "audiobook" : "podcast episode";
     const prompt =
+      (book ? BOOK_RULE : "") +
       (lastMinutes > 0
-        ? `Recap the last ${lastMinutes} minutes of this podcast episode for a listener who drifted off. `
-        : "Recap this podcast episode up to where the listener stopped, for someone coming back to it after a few days. ") +
+        ? `Recap the last ${lastMinutes} minutes of this ${what} for a listener who drifted off. `
+        : `Recap this ${what} up to where the listener stopped, for someone coming back to it after a few days. `) +
       "Use only the transcript below, which ends where they are now: never mention or guess anything after it. " +
       "Write 1 to 3 short paragraphs in plain language (no headings, no bullet characters, no Markdown), ending with what was " +
-      "being discussed just now. Then list up to 5 key moments, each with the transcript timestamp where it starts and one " +
+      `${book ? "happening" : "being discussed"} just now. Then list up to 5 key moments, each with the transcript timestamp where it starts and one ` +
       "sentence describing it. Leave out ads.\n" +
       `Timestamps are h:mm:ss or m:ss, exactly as written at the start of the transcript lines.\n\n${context}\n\nTranscript so far:\n${transcriptText(heard)}`;
     const g = await gemini(key, prompt, SCHEMAS.summary, 0.2);
@@ -709,7 +767,8 @@ Deno.serve(async (req: Request) => {
   if (kind === "topics" && !topics.length) return json({ error: "Name a topic to mute first (Settings, AI from transcripts)" }, 400);
   if (kind === "highlights" && lastMs < HIGHLIGHTS_MIN_EPISODE_MS) return json({ error: "This episode is under 10 minutes, so there's nothing to preview: just play it." }, 400);
   const muted = topics.length ? `\n\nMuted topics:\n${topics.map((x) => `- ${x}`).join("\n")}` : "";
-  const prompt = `${PROMPTS[kind]}${muted}\nTimestamps are h:mm:ss or m:ss, exactly as written at the start of the transcript lines.\n\n${context}\n\nTranscript:\n${transcriptText(t.segments)}`;
+  const ask = book ? BOOK_RULE + BOOK_PROMPTS[kind] : PROMPTS[kind];
+  const prompt = `${ask}${muted}\nTimestamps are h:mm:ss or m:ss, exactly as written at the start of the transcript lines.\n\n${context}\n\nTranscript:\n${transcriptText(t.segments)}`;
 
   const g = await gemini(key, prompt, SCHEMAS[kind], 0.2);
   if (g.error) return g.error;
@@ -724,6 +783,8 @@ Deno.serve(async (req: Request) => {
   if (kind === "chapters" && (data as { chapters: unknown[] }).chapters.length < 2) return json({ error: "Gemini couldn't find chapters in this episode." }, 502);
 
   if (kind === "highlights" && (data as { highlights: unknown[] }).highlights.length < 2) return json({ error: "Gemini couldn't pick highlights in this episode." }, 502);
+
+  if (book) return json({ kind, data, model, saved: false });
 
   const now = Date.now();
   const save = await fetch(`${base}/rest/v1/episode_ai?on_conflict=user_id,episode_id,kind`, {

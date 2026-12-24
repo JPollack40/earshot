@@ -515,6 +515,7 @@ private fun ScreenContent(vm: AppViewModel, screen: Screen) {
         Screen.ForYou -> com.earshot.app.ui.screens.ForYouScreen(vm) // row 33b
         Screen.GlobalSearch -> com.earshot.app.ui.screens.GlobalSearchScreen(vm)
         Screen.FreeBooks -> com.earshot.app.ui.screens.FreeBooksScreen(vm)
+        is Screen.BookChapters -> com.earshot.app.ui.screens.BookChaptersScreen(vm, screen.podcastId)
         is Screen.BookDetail -> com.earshot.app.ui.screens.BookScreen(vm, screen.podcastId) // audiobooks phase 1
     }
 }

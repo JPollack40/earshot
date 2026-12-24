@@ -275,7 +275,7 @@ fun PlayerSheet(
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 AssistChip(
                     onClick = {
-                        vm.catchMeUp(awayEpisode)
+                        if (com.earshot.app.data.books.Books.isBook(awayEpisode.episode.id)) vm.bookText.recap(awayEpisode) else vm.catchMeUp(awayEpisode)
                         aiDialog = true
                     },
                     label = { Text("Catch me up on what I've heard") },

@@ -120,13 +120,7 @@ class EpisodeAiStore(private val app: EarshotApp) {
             readTimeoutMs = 180_000,
         )
         val data = res.optJSONObject("data") ?: throw IllegalStateException(res.optString("error").ifBlank { "No answer" })
-        val a = data.optJSONArray("quotes") ?: JSONArray()
-        val quotes = (0 until a.length()).mapNotNull { i ->
-            val q = a.optJSONObject(i) ?: return@mapNotNull null
-            val found = if (q.opt("found") is Boolean) q.getBoolean("found") else null
-            AnswerQuote(q.optLong("at"), q.optString("text").trim(), found).takeIf { it.text.isNotEmpty() }
-        }
-        return EpisodeAnswer(question, data.optString("answer").trim(), quotes, res.optString("model"))
+        return parseAnswer(question, data, res.optString("model"))
     }
 
     /**
@@ -258,6 +252,16 @@ class EpisodeAiStore(private val app: EarshotApp) {
             }
             EpisodeSummary(o.optString("summary").trim(), points, model)
         }.getOrNull()
+
+        fun parseAnswer(question: String, data: JSONObject, model: String): EpisodeAnswer {
+            val a = data.optJSONArray("quotes") ?: JSONArray()
+            val quotes = (0 until a.length()).mapNotNull { i ->
+                val q = a.optJSONObject(i) ?: return@mapNotNull null
+                val found = if (q.opt("found") is Boolean) q.getBoolean("found") else null
+                AnswerQuote(q.optLong("at"), q.optString("text").trim(), found).takeIf { it.text.isNotEmpty() }
+            }
+            return EpisodeAnswer(question, data.optString("answer").trim(), quotes, model)
+        }
 
         fun parseMentions(json: String): List<Mention> = runCatching {
             val a = JSONObject(json).optJSONArray("mentions") ?: JSONArray()
