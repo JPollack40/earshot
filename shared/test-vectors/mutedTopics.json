@@ -1,0 +1,14 @@
+{
+  "about": "Phase 19 (A6): the muted topic list as typed, and which topics an episode still has to be checked for.",
+  "parse": [
+    { "in": "election, spoilers for Severance", "out": ["election", "spoilers for Severance"] },
+    { "in": " Election \n\nelection,  the   Royal Family ,", "out": ["Election", "the Royal Family"] },
+    { "in": "a,b,c,d,e,f,g,h,i,j,k", "out": ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"] },
+    { "in": " , \n", "out": [] }
+  ],
+  "unchecked": [
+    { "muted": ["Election", "crypto"], "asked": ["election"], "out": ["crypto"] },
+    { "muted": ["election"], "asked": ["Election", "crypto"], "out": [] },
+    { "muted": ["election"], "asked": [], "out": ["election"] }
+  ]
+}

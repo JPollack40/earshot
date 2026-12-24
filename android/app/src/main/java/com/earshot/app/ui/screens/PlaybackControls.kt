@@ -69,7 +69,7 @@ import com.earshot.app.ui.formatSpeed
 
 /** Player skip button: tap to skip, long-press to choose the length. */
 @Composable
-fun SkipButton(lengthMs: Long, forward: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, skipAd: Boolean = false) {
+fun SkipButton(lengthMs: Long, forward: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, skipLabel: String? = null) {
     val haptics = LocalHapticFeedback.current
     Box(
         Modifier
@@ -85,11 +85,11 @@ fun SkipButton(lengthMs: Long, forward: Boolean, onClick: () -> Unit, onLongClic
             ),
         contentAlignment = Alignment.Center,
     ) {
-        // Phase 14: during a found ad the forward button skips the ad (as in the car).
-        if (skipAd) {
+        // Phase 14: during a found ad the forward button skips the ad (as in the car); phase 19: or the intro or topic.
+        if (skipLabel != null) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(androidx.compose.material.icons.Icons.Filled.FastForward, contentDescription = "Skip ad", modifier = Modifier.size(32.dp))
-                Text("Skip ad", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Icon(androidx.compose.material.icons.Icons.Filled.FastForward, contentDescription = skipLabel, modifier = Modifier.size(32.dp))
+                Text(skipLabel, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
             return@Box
         }

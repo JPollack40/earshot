@@ -32,6 +32,17 @@ object PlayerButtons {
     const val SAY_AGAIN = "com.earshot.app.SAY_AGAIN"
     val sayAgainCommand = SessionCommand(SAY_AGAIN, Bundle.EMPTY)
 
+    /**
+     * Phase 19 (A7): the highlights preview. Only Earshot's own app may send it. Arguments: [ARG_EPISODE], and the
+     * passages as [ARG_STARTS], [ARG_ENDS] and [ARG_LABELS]; without an episode it stops the preview.
+     */
+    const val HIGHLIGHTS = "com.earshot.app.HIGHLIGHTS"
+    const val ARG_EPISODE = "episode"
+    const val ARG_STARTS = "starts"
+    const val ARG_ENDS = "ends"
+    const val ARG_LABELS = "labels"
+    val highlightsCommand = SessionCommand(HIGHLIGHTS, Bundle.EMPTY)
+
     /** "1.3x", "2x" */
     fun speedLabel(speed: Float): String =
         String.format(Locale.US, "%.2f", speed).trimEnd('0').trimEnd('.') + "x"
@@ -56,20 +67,20 @@ object PlayerButtons {
 
     /**
      * Skip back and forward in their usual places, then Bookmark and Mark played. [bookmarked] shows
-     * the filled bookmark for a moment after a tap, so the driver can see it worked. [skipAd] swaps
-     * the forward button for Skip ad.
+     * the filled bookmark for a moment after a tap, so the driver can see it worked. [skipLabel] ("Skip ad",
+     * or phase 19 "Skip intro" / "Skip topic") swaps the forward button for that.
      */
     @OptIn(UnstableApi::class)
-    fun all(backMs: Long, forwardMs: Long, bookmarked: Boolean = false, skipAd: Boolean = false): ImmutableList<CommandButton> {
+    fun all(backMs: Long, forwardMs: Long, bookmarked: Boolean = false, skipLabel: String? = null): ImmutableList<CommandButton> {
         val skips = skipButtons(backMs, forwardMs)
         return ImmutableList.builder<CommandButton>()
             .add(skips[0])
             .add(
-                if (skipAd) {
+                if (skipLabel != null) {
                     // Phase 13: while a found ad plays (Manual ad skipping), forward becomes Skip ad.
                     CommandButton.Builder(CommandButton.ICON_NEXT)
                         .setSessionCommand(skipAdCommand)
-                        .setDisplayName("Skip ad")
+                        .setDisplayName(skipLabel)
                         .setSlots(CommandButton.SLOT_FORWARD)
                         .build()
                 } else {

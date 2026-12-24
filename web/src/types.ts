@@ -99,6 +99,10 @@ export interface PlaybackDefaults {
   skipTypes?: string;
   /** Phase 11: found ads are skipped ("auto"), get a Skip ad button ("button"), or are ignored ("off"). */
   adSkip?: string;
+  /** Phase 19 (A5): a Skip intro button where a show repeats its opening words. */
+  skipIntro?: boolean;
+  /** Phase 19 (A6): topics that get a Skip topic button once an episode has been checked for them. */
+  mutedTopics?: string[];
   /** Phase 13: back up a little when resuming after a pause (phone, car and web). */
   resumeRewind?: boolean;
   /** Row 35 (B4): leaving an episode with this little left (ms) marks it played; 0 = at the end only. */
@@ -114,6 +118,8 @@ export const DEFAULT_PLAYBACK: PlaybackDefaults = {
   inboxDays: 0,
   inboxKeep: 0,
   adSkip: "button",
+  skipIntro: true,
+  mutedTopics: [],
   resumeRewind: true,
 };
 

@@ -41,11 +41,11 @@ same rules (feed keys, keywords, mark range, playlists).
 
 ## Build, lint, test
 
-Android builds only run on Serena's Windows VM (`C:\repos\earshot`); the cloud can't reach Google's SDK
-servers. From Git Bash on the VM, in `android/`:
+Android builds run on Serena's desktop, jrpDesktop (`C:\Dev\earshot`; since 2026-12-23, not the old VM); the cloud
+can't reach Google's SDK servers. From Git Bash there, in `android/`:
 
 ```
-export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"   # not set on the VM
+export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"   # if it isn't set
 ./gradlew assembleDebug        < /dev/null   # debug APK (2 to 6 min; ~30 min with a cold cache)
 ./gradlew testDebugUnitTest    < /dev/null   # unit tests (what CI runs)
 ./gradlew lintDebug            < /dev/null   # lint, expect 0 errors
@@ -54,10 +54,12 @@ export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"   # not set on th
 
 **Always close Gradle's stdin (`< /dev/null`) when it runs from a tool or script, or it can hang.**
 From PowerShell use `.\gradlew.bat ...`. `android/local.properties` (gitignored) holds the Supabase URL and
-publishable key.
+publishable key. **Builds for Serena's phone must be signed with the old VM's debug key**, or the phone refuses the
+update: for the Gradle command only, set `ANDROID_USER_HOME` to `C:\Dev\earshot-move` (never replace the desktop's own
+key, never commit that folder, never uninstall Earshot to get around a signature error).
 
 Web, in `web/`: `npm ci`, `npm test`, `npm run typecheck`, `npm run build` (typecheck + Vite).
-On the VM, Node may need `$env:Path = "C:\Program Files\nodejs;$env:Path"`.
+On Windows, Node may need `$env:Path = "C:\Program Files\nodejs;$env:Path"`.
 Server, in `supabase/tests/`: `npm ci && npm test`.
 CI (`.github/workflows/checks.yml`) runs web, server and phone unit tests on every PR.
 `emulator.yml` runs on PRs that touch `android/`: the published v1.0.0 app, and the first audiobooks

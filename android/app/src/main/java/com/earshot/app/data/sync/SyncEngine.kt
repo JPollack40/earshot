@@ -483,6 +483,8 @@ class SyncEngine(private val app: EarshotApp) {
             .put("skipTypes", t.skipTypes)
             .put("adSkip", Settings.adSkip(app).value)
             .put("resumeRewind", Settings.resumeRewind(app).value)
+            .put("skipIntro", Settings.skipIntro(app).value) // phase 19
+            .put("mutedTopics", JSONArray(Settings.mutedTopics(app).value))
             .put("finishThresholdMs", d.finishThresholdMs) // row 35 (B4): the web player uses it too
         supabase.upsert("settings", "user_id", JSONArray().put(JSONObject().put("playback", playback).put("changed_at", changedAt)))
         Settings.markPlaybackClean(app, Settings.playbackChangedAt(app))
@@ -888,6 +890,8 @@ class SyncEngine(private val app: EarshotApp) {
         )
         Settings.applyRemoteTidy(app, newTidy)
         if (p.has("adSkip")) Settings.applyRemoteAdSkip(app, p.optString("adSkip"))
+        if (p.has("skipIntro")) Settings.applyRemoteSkipIntro(app, p.optBoolean("skipIntro", true))
+        p.optJSONArray("mutedTopics")?.let { a -> Settings.applyRemoteMutedTopics(app, (0 until a.length()).map { a.optString(it) }) }
         if (p.has("resumeRewind")) Settings.applyRemoteResumeRewind(app, p.optBoolean("resumeRewind", true))
         Settings.applyRemotePlayback(
             app,

@@ -5,6 +5,8 @@
 //   "summary":  a short summary plus key moments with timestamps
 //   "ads":      ad reads and sponsor segments, so players can skip them
 //   "mentions": books, films, people, places and podcasts talked about, with times (030_ai_mentions.sql)
+//   "topics":   (phase 19) { topics: [text] }: where the listener's muted topics come up (032_topics_highlights.sql)
+//   "highlights": (phase 19) the key passages, about 5 minutes in all, for a preview (032_topics_highlights.sql)
 //   "ask":      (phase 13) { question }: an answer from the transcript with quotes and their times; not saved.
 //               Row 27: each quote also carries found (true when its words are in the transcript near its time)
 //   "title":    (phase 13) { startMs, endMs }: a short title for a bookmark's passage; not saved.
@@ -37,7 +39,7 @@ function json(body: unknown, status = 200): Response {
 }
 
 type Segment = { s: number; e: number; t: string; sp?: string | null };
-type Kind = "chapters" | "summary" | "ads" | "mentions";
+type Kind = "chapters" | "summary" | "ads" | "mentions" | "topics" | "highlights";
 const MENTION_TYPES = ["book", "film", "person", "place", "podcast", "other"];
 
 function clock(ms: number): string {
@@ -152,6 +154,24 @@ const PROMPTS: Record<Kind, string> = {
     "today's guests and everything in ads. At most 30, each once, at the timestamp where it is first talked about. " +
     "name: exactly as spoken in the transcript, for a book or film its title only. type: book, film, person, place, podcast or other. " +
     "note: up to 12 words on what was said about it. If there are none, return an empty list.",
+  topics:
+    "The listener has muted the topics listed below and wants a button to skip past them. Find every stretch of this " +
+    "podcast episode that is about one of them. For each give the start timestamp (where the talk turns to the topic), the " +
+    "end timestamp (where it moves on to something else) and label: the topic, exactly as written in the list. Only " +
+    "stretches of at least 15 seconds that are really about the topic, not a passing mention, and never a different topic " +
+    "that is merely related. If a topic doesn't come up, leave it out; if none do, return an empty list.",
+  highlights:
+    "Pick the passages of this podcast episode that together let a listener decide, in about 5 minutes, whether to play the " +
+    "whole thing. 5 to 8 passages, each 20 to 75 seconds long, about 5 minutes in total, in the order they occur and spread " +
+    "over the episode. Each must make sense heard on its own: start at the beginning of a sentence and end where a thought " +
+    "ends. Prefer the most interesting claims, stories and exchanges. Leave out ads, the stock introduction, credits and " +
+    "housekeeping, and don't give away the ending of a story. For each give the start timestamp, the end timestamp (the " +
+    "timestamp of the first transcript line after the passage) and a label of up to 8 words saying what it is about.",
+};
+
+const SPANS = {
+  type: "ARRAY",
+  items: { type: "OBJECT", properties: { start: { type: "STRING" }, end: { type: "STRING" }, label: { type: "STRING" } }, required: ["start", "end", "label"] },
 };
 
 // Gemini structured output (OpenAPI-style schema).
@@ -192,7 +212,80 @@ const SCHEMAS: Record<Kind, unknown> = {
     },
     required: ["mentions"],
   },
+  topics: { type: "OBJECT", properties: { topics: SPANS }, required: ["topics"] },
+  highlights: { type: "OBJECT", properties: { highlights: SPANS }, required: ["highlights"] },
 };
+
+type Span = { start: number; end: number; label: string };
+
+/** The {start, end, label} rows of Gemini's answer with readable times inside the episode, in order. */
+function spansOf(list: unknown, lastMs: number): Span[] {
+  // deno-lint-ignore no-explicit-any
+  return (Array.isArray(list) ? list : []).map((a: any) => ({
+    start: parseClock(a?.start),
+    end: parseClock(a?.end),
+    label: String(a?.label ?? "").replace(/\s+/g, " ").trim().slice(0, 80),
+  }))
+    .filter((a): a is Span => a.start != null && a.end != null && a.start < lastMs && a.end > a.start)
+    .map((a) => ({ ...a, end: Math.min(a.end, lastMs) }))
+    .sort((a, b) => a.start - b.start);
+}
+
+export const MAX_TOPICS = 10;
+
+/** The topics sent with a "topics" request: text only, trimmed, each once, at most MAX_TOPICS. */
+export function cleanTopics(raw: unknown): string[] {
+  const out: string[] = [];
+  for (const t of Array.isArray(raw) ? raw : []) {
+    const s = typeof t === "string" ? t.replace(/\s+/g, " ").trim().slice(0, 60).trim() : "";
+    if (s && !out.some((o) => o.toLowerCase() === s.toLowerCase())) out.push(s);
+  }
+  return out.slice(0, MAX_TOPICS);
+}
+
+/** Stretches about one of the [asked] topics, 10 s or longer; stretches of one topic that touch are joined. */
+// deno-lint-ignore no-explicit-any
+export function checkTopics(o: any, asked: string[], lastMs: number): { asked: string[]; topics: Span[] } {
+  const topics: Span[] = [];
+  for (const s of spansOf(o?.topics, lastMs)) {
+    const topic = asked.find((a) => a.toLowerCase() === s.label.toLowerCase());
+    if (!topic) continue;
+    const last = topics.findLast((t) => t.label === topic);
+    if (last && s.start <= last.end + 5_000) last.end = Math.max(last.end, s.end);
+    else topics.push({ ...s, label: topic });
+  }
+  return { asked, topics: topics.filter((t) => t.end - t.start >= 10_000) };
+}
+
+/** A preview shorter than this isn't worth making one for. */
+export const HIGHLIGHTS_MIN_EPISODE_MS = 10 * 60_000;
+const HIGHLIGHT_MIN_MS = 10_000;
+const HIGHLIGHT_MAX_MS = 120_000;
+const HIGHLIGHTS_TOTAL_MS = 7 * 60_000;
+
+/** The passages moved to transcript line starts, without overlaps, 10 s to 2 min each and 7 minutes in all at most. */
+// deno-lint-ignore no-explicit-any
+export function checkHighlights(o: any, segments: Segment[], lastMs: number): { highlights: Span[] } {
+  const starts = segments.map((s) => s.s);
+  /** The line start nearest to [ms] when there is one within 5 s. */
+  const snap = (ms: number) => {
+    let best = ms;
+    let gap = 5_001;
+    for (const s of starts) if (Math.abs(s - ms) < gap) [best, gap] = [s, Math.abs(s - ms)];
+    return best;
+  };
+  const out: Span[] = [];
+  let total = 0;
+  for (const p of spansOf(o?.highlights, lastMs)) {
+    const start = Math.max(snap(p.start), out.at(-1)?.end ?? 0);
+    const end = Math.min(p.end >= lastMs ? lastMs : snap(p.end), start + HIGHLIGHT_MAX_MS);
+    if (end - start < HIGHLIGHT_MIN_MS) continue;
+    if (total + end - start > HIGHLIGHTS_TOTAL_MS) break;
+    total += end - start;
+    out.push({ start, end, label: p.label });
+  }
+  return { highlights: out };
+}
 
 /** The mentions whose name is in the transcript near its time (so nothing made up is listed), each once, in order. */
 // deno-lint-ignore no-explicit-any
@@ -421,7 +514,7 @@ Deno.serve(async (req: Request) => {
 
   let body: {
     episodeId?: string; kind?: string; title?: string; podcast?: string; question?: string; startMs?: number; endMs?: number; passage?: string;
-    upToMs?: number; lastMinutes?: number; description?: string; podcasts?: { feed?: string; title?: string }[];
+    upToMs?: number; lastMinutes?: number; topics?: unknown; description?: string; podcasts?: { feed?: string; title?: string }[];
   };
   try {
     body = await req.json();
@@ -437,7 +530,7 @@ Deno.serve(async (req: Request) => {
   const userFilter = actAs ? `&user_id=eq.${actAs}` : "";
   const kind = body.kind as Kind | "ask" | "title" | "recap" | "playlist";
   if (!(kind in PROMPTS || kind === "ask" || kind === "title" || kind === "recap" || kind === "playlist") || (!episodeId && kind !== "playlist")) {
-    return json({ error: "episodeId and kind (chapters, summary, ads, mentions, ask, title, recap or playlist) are required" }, 400);
+    return json({ error: "episodeId and kind (chapters, summary, ads, mentions, topics, highlights, ask, title, recap or playlist) are required" }, 400);
   }
 
   const cfg = await readAppConfig(base, apikey);
@@ -612,16 +705,25 @@ Deno.serve(async (req: Request) => {
     return json({ kind, data, model: g.model });
   }
 
-  const prompt = `${PROMPTS[kind]}\nTimestamps are h:mm:ss or m:ss, exactly as written at the start of the transcript lines.\n\n${context}\n\nTranscript:\n${transcriptText(t.segments)}`;
+  const topics = kind === "topics" ? cleanTopics(body.topics) : [];
+  if (kind === "topics" && !topics.length) return json({ error: "Name a topic to mute first (Settings, AI from transcripts)" }, 400);
+  if (kind === "highlights" && lastMs < HIGHLIGHTS_MIN_EPISODE_MS) return json({ error: "This episode is under 10 minutes, so there's nothing to preview: just play it." }, 400);
+  const muted = topics.length ? `\n\nMuted topics:\n${topics.map((x) => `- ${x}`).join("\n")}` : "";
+  const prompt = `${PROMPTS[kind]}${muted}\nTimestamps are h:mm:ss or m:ss, exactly as written at the start of the transcript lines.\n\n${context}\n\nTranscript:\n${transcriptText(t.segments)}`;
 
   const g = await gemini(key, prompt, SCHEMAS[kind], 0.2);
   if (g.error) return g.error;
   const model = g.model;
   const parsed = await answerOf(g.res, model);
   if (parsed == null) return json({ error: "Gemini's answer wasn't readable. Try again." }, 502);
-  const data = kind === "mentions" ? { mentions: checkMentions(parsed, t.segments) } : normalise(kind, parsed, lastMs);
+  const data = kind === "mentions" ? { mentions: checkMentions(parsed, t.segments) }
+    : kind === "topics" ? checkTopics(parsed, topics, lastMs)
+    : kind === "highlights" ? checkHighlights(parsed, t.segments, lastMs)
+    : normalise(kind, parsed, lastMs);
   console.log(`Gemini ${model}: ${kind} for ${episodeId} OK`);
   if (kind === "chapters" && (data as { chapters: unknown[] }).chapters.length < 2) return json({ error: "Gemini couldn't find chapters in this episode." }, 502);
+
+  if (kind === "highlights" && (data as { highlights: unknown[] }).highlights.length < 2) return json({ error: "Gemini couldn't pick highlights in this episode." }, 502);
 
   const now = Date.now();
   const save = await fetch(`${base}/rest/v1/episode_ai?on_conflict=user_id,episode_id,kind`, {

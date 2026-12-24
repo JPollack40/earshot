@@ -51,6 +51,19 @@ jobs:
           java-version: 25
 
       - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: false # these tests never run on main, where the cache is normally saved
+
+      # Without a cache everything is downloaded, and a download server now and then refuses one file. Only this
+      # download step is tried again; the builds and tests after it are not.
+      - name: Download the build tools
+        working-directory: android
+        run: &tools |
+          for try in 1 2 3; do
+            ./gradlew --no-daemon help < /dev/null && exit 0
+            sleep $((try * 20))
+          done
+          exit 1
 
       - name: Check the comparison itself
         run: python3 android/tools/emulator/upgrade_test.py --self-test
@@ -143,6 +156,14 @@ jobs:
           java-version: 25
 
       - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: false # these tests never run on main, where the cache is normally saved
+
+      # Without a cache everything is downloaded, and a download server now and then refuses one file. Only this
+      # download step is tried again; the builds and tests after it are not.
+      - name: Download the build tools
+        working-directory: android
+        run: *tools
 
       - name: Build the test app
         working-directory: android

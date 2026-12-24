@@ -38,6 +38,8 @@ function tick() {
   const p = player.snapshot();
   const e = p.episode;
   // Background tabs run timers as rarely as once a minute, so gaps up to 2 minutes still count.
+  // Phase 19: a highlights preview stays out of the history, as on the phone.
+  if (p.highlights) return finish();
   if (!p.playing || !e || elapsed <= 0 || elapsed > 120_000) {
     if (!p.playing) finish();
     return;

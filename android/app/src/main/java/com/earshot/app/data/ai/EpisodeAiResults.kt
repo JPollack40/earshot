@@ -9,13 +9,35 @@ object AiKinds {
     const val SUMMARY = "summary"
     const val ADS = "ads"
     const val MENTIONS = "mentions"
+    /** Phase 19 (A6): where the muted topics come up. */
+    const val TOPICS = "topics"
+    /** Phase 19 (A7): the passages of the highlights preview. */
+    const val HIGHLIGHTS = "highlights"
+    /** Phase 19 (A7): the feed's own podcast:soundbite clips. Read from the feed on this phone, never synced. */
+    const val SOUNDBITES = "soundbites"
 }
 
 /** Something talked about in the episode. [type]: "book", "film", "person", "place", "podcast" or "other". */
 data class Mention(val atMs: Long, val name: String, val type: String, val note: String)
 
-/** One ad read or ad break, from [startMs] to where the episode's own content resumes ([endMs]). */
-data class AdSpan(val startMs: Long, val endMs: Long, val label: String)
+/**
+ * One stretch with a Skip button, from [startMs] to where the episode's own content resumes ([endMs]): an ad read or
+ * ad break, or (phase 19) the show's usual intro or a muted topic. Only ads can be skipped automatically.
+ */
+data class AdSpan(val startMs: Long, val endMs: Long, val label: String, val type: String = AD) {
+    /** "Skip ad", "Skip intro", "Skip topic". */
+    val action: String get() = when (type) {
+        INTRO -> "Skip intro"
+        TOPIC -> "Skip topic"
+        else -> "Skip ad"
+    }
+
+    companion object {
+        const val AD = "ad"
+        const val INTRO = "intro"
+        const val TOPIC = "topic"
+    }
+}
 
 /** A key moment in a summary. */
 data class SummaryPoint(val atMs: Long, val text: String)
@@ -77,17 +99,30 @@ object AdSkip {
      * Where automatic skipping should jump to from [positionMs], or null to carry on. Back-to-back
      * ads (gap under 5 s) are skipped together. Ads already skipped once while this episode was
      * loaded ([alreadySkipped], by start time) are left alone, so going back into one plays it.
+     * Phase 19: only stretches of the same kind go together, so Skip intro never takes an ad or a topic with it.
      */
     fun skipTarget(ads: List<AdSpan>, positionMs: Long, alreadySkipped: Set<Long> = emptySet()): Long? {
         var ad = current(ads, positionMs) ?: return null
         if (ad.startMs in alreadySkipped) return null
         var end = ad.endMs
         while (true) {
-            val next = ads.firstOrNull { it.startMs > ad.startMs && it.startMs <= end + 5_000 && it.endMs > end } ?: break
+            val next = ads.firstOrNull { it.type == ad.type && it.startMs > ad.startMs && it.startMs <= end + 5_000 && it.endMs > end } ?: break
             ad = next
             end = next.endMs
         }
         return end
+    }
+
+    /**
+     * Phase 19: everything that gets a Skip button now, start order: [ads] (only when [showAds]), the usual [intro]
+     * and the muted [topics]. An intro mostly covered by a found ad is left out, so one stretch has one button.
+     */
+    fun withButtons(ads: List<AdSpan>, showAds: Boolean, intro: List<AdSpan>, topics: List<AdSpan>): List<AdSpan> {
+        val shown = if (showAds) ads else emptyList()
+        val own = intro.filter { i ->
+            shown.sumOf { a -> (minOf(i.endMs, a.endMs) - maxOf(i.startMs, a.startMs)).coerceAtLeast(0) } * 2 < i.endMs - i.startMs
+        }
+        return (shown + own + topics).sortedBy { it.startMs }
     }
 
     /** Phase 17: how much of the ad's end Smart Next leaves to play, so the show's return isn't clipped. */

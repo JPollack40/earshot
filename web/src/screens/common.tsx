@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Route } from "../App";
 import type { Tab } from "./Library";
 import type { ParsedFeed } from "../feed";
+import { PlayHighlightsButton } from "./Highlights";
 import * as player from "../player";
 import * as store from "../store";
 import type { EpisodeRow } from "../types";
@@ -374,6 +375,7 @@ export function EpisodeSheet({
           <button onClick={act(() => navHolder.current?.open({ name: "transcript", episodeId: e.id }))}>
             {transcribing?.kind === "running" ? "Transcript (transcribing…)" : bookmarkCount ? `Transcript · ${bookmarkCount} bookmark${bookmarkCount === 1 ? "" : "s"}` : "Transcript"}
           </button>
+          {hasTranscript && <PlayHighlightsButton episode={e} podcastTitle={podcastTitle ?? feed?.title ?? ""} onStarted={onClose} />}
           {!hasTranscript && !e.transcript_url && transcribing?.kind !== "running" && (
             <button
               title="Uses your free Deepgram credit; keep the page open while it runs (about a minute)"

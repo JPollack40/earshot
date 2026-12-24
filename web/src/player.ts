@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { EpisodeRow, PlaybackDefaults } from "./types";
+import { highlightStep } from "./skipSpans";
 import { adSkipTarget, currentAd, type AdSpan } from "./ai";
 
 // Two <audio> elements. "fx" is cross-origin and feeds a Web Audio chain:
@@ -22,6 +23,10 @@ export interface PlayerState {
   errorDetails: string | null;
   /** After a big jump: where "Back to mm:ss" returns to, shown for a few seconds (phase 10). */
   jumpBack: { episodeId: string; fromMs: number } | null;
+  /** Phase 19 (A7): a highlights preview is playing. The episode's place stays at returnMs meanwhile. */
+  highlights: { episodeId: string; ranges: AdSpan[]; returnMs: number } | null;
+  /** The episode whose highlights just played to the end, until something is chosen. */
+  highlightsDone: EpisodeRow | null;
 }
 
 let state: PlayerState = {
@@ -36,6 +41,8 @@ let state: PlayerState = {
   error: null,
   errorDetails: null,
   jumpBack: null,
+  highlights: null,
+  highlightsDone: null,
 };
 const listeners = new Set<() => void>();
 function set(patch: Partial<PlayerState>) {
@@ -182,6 +189,16 @@ function mediaErrorText(el: HTMLAudioElement): string {
   }
 }
 
+let previewEnded = false;
+
+/** Saves the place, except during a highlights preview, which leaves it alone. */
+function savePlace(id: string, ms: number, soon: boolean) {
+  if (state.highlights?.episodeId !== id) hooks.onPosition(id, ms, soon);
+}
+
+/** Where the loaded episode really is: its own place during a highlights preview, else where it's playing. */
+export const placeMs = (): number => state.highlights?.returnMs ?? state.positionMs;
+
 for (const el of [fx, plain]) {
   const active = () => el === audio;
   el.addEventListener("timeupdate", () => {
@@ -190,7 +207,7 @@ for (const el of [fx, plain]) {
     set({ positionMs: ms });
     if (state.episode && Math.abs(ms - lastSaved) > 5000) {
       lastSaved = ms;
-      hooks.onPosition(state.episode.id, ms, false);
+      savePlace(state.episode.id, ms, false);
     }
     if (state.sleepEndsAt && Date.now() >= state.sleepEndsAt) {
       pause();
@@ -207,7 +224,11 @@ for (const el of [fx, plain]) {
   el.addEventListener("pause", () => {
     if (!active()) return;
     set({ playing: false });
-    if (state.episode) hooks.onPosition(state.episode.id, el.currentTime * 1000, true);
+    if (previewEnded) {
+      previewEnded = false; // the pause that ended a preview: the place never moved, so there's nothing to save
+      return;
+    }
+    if (state.episode) savePlace(state.episode.id, el.currentTime * 1000, true);
   });
   el.addEventListener("waiting", () => active() && set({ buffering: true }));
   el.addEventListener("ended", () => {
@@ -216,6 +237,7 @@ for (const el of [fx, plain]) {
     wantPlaying = false;
     set({ playing: false });
     if (!e) return;
+    if (state.highlights) return endHighlights(true); // a preview never finishes the episode
     const stop = state.sleepAtEnd;
     if (stop) set({ sleepAtEnd: false });
     hooks.onEnded(e, stop);
@@ -320,11 +342,18 @@ export function rewindMs(pausedForMs: number): number {
 /** Loads an episode (from its saved position) and, if [autoplay], starts it. */
 export function load(e: EpisodeRow, autoplay: boolean) {
   if (state.episode?.id === e.id) {
+    // Playing the episode whose highlights are on ends the preview, back at its own place.
+    const h = autoplay ? state.highlights : null;
+    if (h) {
+      set({ highlights: null });
+      rawSeek(h.returnMs);
+      lastSaved = h.returnMs;
+    }
     if (autoplay) play();
     return;
   }
-  if (state.episode && !audio.paused) hooks.onPosition(state.episode.id, audio.currentTime * 1000, true);
-  if (state.episode) hooks.onLeave(state.episode, audio.currentTime * 1000, state.durationMs || state.episode.duration_ms);
+  if (state.episode && !audio.paused) savePlace(state.episode.id, audio.currentTime * 1000, true);
+  if (state.episode && !state.highlights) hooks.onLeave(state.episode, audio.currentTime * 1000, state.durationMs || state.episode.duration_ms);
   // Always try the cross-origin element first; its error handler moves to the plain one.
   audio.pause();
   if (audio === plain) {
@@ -340,7 +369,7 @@ export function load(e: EpisodeRow, autoplay: boolean) {
   const start = resumeRewind && saved > 0 && e.last_played_at > 0 ? Math.max(0, saved - rewindMs(Date.now() - e.last_played_at)) : saved;
   audio.currentTime = start / 1000;
   lastSaved = start;
-  set({ episode: e, positionMs: start, durationMs: e.duration_ms, effectsAvailable: true, error: null, errorDetails: null, playing: false, jumpBack: null });
+  set({ episode: e, positionMs: start, durationMs: e.duration_ms, effectsAvailable: true, error: null, errorDetails: null, playing: false, jumpBack: null, highlights: null, highlightsDone: null });
   audio.playbackRate = prefs.speed;
   updateMediaSession(e);
   if (autoplay) play();
@@ -407,7 +436,9 @@ let jumpTimer = 0;
  * scrubber) offers "Back to mm:ss" for a few seconds (phase 10). Skip buttons don't count.
  */
 export function seekTo(ms: number) {
-  const from = audio.currentTime * 1000;
+  // Choosing a moment during a preview plays on from there as normal listening; "Back to" is the episode's own place.
+  const from = state.highlights?.returnMs ?? audio.currentTime * 1000;
+  if (state.highlights) set({ highlights: null });
   if (state.episode && Math.abs(ms - from) >= JUMP_MIN_MS) {
     const jump = { episodeId: state.episode.id, fromMs: from };
     set({ jumpBack: jump });
@@ -471,7 +502,47 @@ export function skipTarget(chapters: SkipRules["chapters"], skipped: number[], p
   return target;
 }
 
+// ---- Phase 19 (A7): the highlights preview ----
+
+/** Plays only [ranges] of [e], back to back. Its saved place, queue and played state stay as they are. */
+export function playHighlights(e: EpisodeRow, ranges: AdSpan[]) {
+  if (!ranges.length) return;
+  if (state.episode?.id !== e.id) load(e, false);
+  const returnMs = state.highlights?.returnMs ?? audio.currentTime * 1000;
+  if (!audio.paused && !state.highlights) savePlace(e.id, returnMs, true);
+  set({ highlights: { episodeId: e.id, ranges, returnMs }, highlightsDone: null, jumpBack: null });
+  rawSeek(ranges[0].startMs);
+  play();
+}
+
+/** Ends the preview with the episode back at its own place, paused. */
+export function endHighlights(finished = false) {
+  const h = state.highlights;
+  if (!h) return;
+  previewEnded = !audio.paused;
+  pause();
+  rawSeek(h.returnMs);
+  lastSaved = h.returnMs;
+  set({ highlights: null, highlightsDone: finished ? state.episode : null });
+}
+
+/** Ends the preview but plays on from here, as normal listening. */
+export function keepFromHighlights() {
+  set({ highlights: null });
+}
+
+export function clearHighlightsDone() {
+  set({ highlightsDone: null });
+}
+
 function checkSkips() {
+  if (state.highlights) {
+    if (audio.paused || audio.seeking) return;
+    const to = highlightStep(state.highlights.ranges, audio.currentTime * 1000);
+    if (to === "done") endHighlights(true);
+    else if (to != null) rawSeek(to);
+    return;
+  }
   const r = rules;
   const e = state.episode;
   if (!r || !e || r.episodeId !== e.id || audio.paused) return;

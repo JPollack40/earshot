@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { fetchChapters, type Chapter } from "../feed";
-import { AD_TO_END, currentAd, useEpisodeAi } from "../ai";
+import { AD_TO_END, currentAd, skipAction, spansWithButtons, useEpisodeAi } from "../ai";
+import { useIntro } from "../intro";
+import { HighlightsControls } from "./Highlights";
 import * as player from "../player";
 import * as store from "../store";
 import { SKIPS_MS, SPEEDS, type PlaybackDefaults, type PodcastRow } from "../types";
@@ -99,20 +101,25 @@ function useSkipRules(e: { id: string; duration_ms: number } | null, chapters: C
   }, [e?.id, chapters, key, podcast?.ad_trim, s, ads, adSkip]);
 }
 
-/** "Skip ad" while a found ad plays, when ads are set to show a button (phase 11). */
+/**
+ * "Skip ad" while a found ad plays, when ads are set to show a button (phase 11). Phase 19: also "Skip intro" where the
+ * show repeats its opening words, and "Skip topic" at a muted topic.
+ */
 export function SkipAdButton({ adSkip, className = "chip" }: { adSkip: string; className?: string }) {
   const p = player.usePlayer();
-  const ads = useEpisodeAi(p.episode?.id).ads;
-  if (adSkip !== "button") return null;
-  const ad = currentAd(ads, p.positionMs);
-  if (!ad) return null;
+  const ai = useEpisodeAi(p.episode?.id);
+  const { defaults } = store.useStore();
+  const intro = useIntro(p.episode, p.positionMs, defaults.skipIntro !== false);
+  const ads = adSkip === "button" ? (ai.ads ?? []) : [];
+  const ad = currentAd(spansWithButtons(ads, intro, ai.topics?.spans ?? [], defaults.mutedTopics ?? []), p.positionMs);
+  if (!ad || p.highlights) return null;
   return (
     <button
       className={`${className} on`}
       title={ad.endMs >= AD_TO_END ? "Skip to the end" : `Skip to ${formatClock(ad.endMs)}`}
       onClick={() => player.seekTo(Math.min(ad.endMs, p.durationMs > 0 ? p.durationMs - 250 : ad.endMs))}
     >
-      ⏭ Skip ad: {ad.label}
+      ⏭ {ad.type === "intro" ? skipAction(ad) : `${skipAction(ad)}: ${ad.label}`}
     </button>
   );
 }
@@ -232,6 +239,7 @@ export function PlayerBar({ prefs, podcast, nav }: { prefs: PlaybackDefaults; po
           <div className="g-chips">
             <JumpBackButton />
             <SkipAdButton adSkip={prefs.adSkip ?? "button"} />
+        <HighlightsControls />
             <BookmarkButton />
             <SendMomentButton />
             <TranscriptButton nav={nav} />
@@ -250,6 +258,7 @@ export function PlayerBar({ prefs, podcast, nav }: { prefs: PlaybackDefaults; po
               <SkipSelect label="Skip back" value={prefs.skipBackMs} onChange={(v) => changeSkip({ skipBackMs: v })} />
               <SkipSelect label="Skip forward" value={prefs.skipForwardMs} onChange={(v) => changeSkip({ skipForwardMs: v })} />
               <RewindToggle />
+          <IntroToggle />
               <FinishSelect />
               {!p.effectsAvailable && <div className="muted small">Smart Speed and Voice Boost aren't available for this episode: its host doesn't allow browsers to process the audio.</div>}
             </div>
@@ -303,6 +312,7 @@ export function PlayerBar({ prefs, podcast, nav }: { prefs: PlaybackDefaults; po
         </button>
         <JumpBackButton />
         <SkipAdButton adSkip={prefs.adSkip ?? "button"} />
+        <HighlightsControls />
         <BookmarkButton />
         <SendMomentButton />
         <TranscriptButton nav={nav} />
@@ -376,6 +386,7 @@ export function PlayerBar({ prefs, podcast, nav }: { prefs: PlaybackDefaults; po
             </select>
           </label>
           <RewindToggle />
+          <IntroToggle />
           <FinishSelect />
           {!p.effectsAvailable && <div className="muted small">Smart Speed and Voice Boost aren't available for this episode: its host doesn't allow browsers to process the audio.</div>}
           <ChapterList chapters={chapters} positionMs={pos} className="chapters" />
@@ -411,6 +422,16 @@ function RewindToggle() {
   return (
     <label className="small" title="On resuming, back up 2 s (up to 10 s after a long break)">
       <input type="checkbox" checked={s.defaults.resumeRewind !== false} onChange={(ev) => store.updateDefaults({ resumeRewind: ev.target.checked })} /> Rewind a little after a pause
+    </label>
+  );
+}
+
+/** Phase 19 (A5): "Skip intro button" (synced with the phone). */
+function IntroToggle() {
+  const s = store.useStore();
+  return (
+    <label className="small" title="Learned from the transcripts of at least three of a show's episodes. Nothing is skipped by itself.">
+      <input type="checkbox" checked={s.defaults.skipIntro !== false} onChange={(ev) => store.updateDefaults({ skipIntro: ev.target.checked })} /> Skip intro button
     </label>
   );
 }

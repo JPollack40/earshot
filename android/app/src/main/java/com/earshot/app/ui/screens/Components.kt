@@ -365,6 +365,10 @@ fun EpisodeSheet(
     stepper: SheetStepper? = null,
     /** Shown for New Episodes: out of the list until the given number of mornings from now. */
     onSnooze: ((com.earshot.app.data.Snooze.Choice) -> Unit)? = null,
+    /** Phase 19 (A7): plays only the key passages; null for audiobooks. */
+    onHighlights: (() -> Unit)? = null,
+    makingHighlights: Boolean = false,
+    highlightsError: String? = null,
 ) {
     val e = item.episode
     // After Queue / Archive: the next episode (D8), else close.
@@ -583,7 +587,15 @@ fun EpisodeSheet(
                         Text("Transcribe")
                     }
                 }
+                if (onHighlights != null) {
+                    OutlinedButton(onClick = onHighlights, enabled = !makingHighlights) {
+                        Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (makingHighlights) "Picking highlights…" else "Play highlights")
+                    }
+                }
             }
+            highlightsError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             Spacer(Modifier.height(12.dp))
             HorizontalDivider()
             Spacer(Modifier.height(12.dp))

@@ -833,6 +833,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
                 }
             }
         }
+        saveSoundbites(feedUrl, feed)
         for (e in replacedDownloads) refetchReplacedAudio(e, before[e.id]?.localPath)
         // Rules that queue: oldest first, so the newest ends up first (play next) or last (end of queue).
         val queuedByRule = mutableListOf<Episode>()
@@ -871,6 +872,20 @@ class Repository(private val context: Context, private val db: AppDatabase) {
             )
         }
         return fresh.size
+    }
+
+    /** Phase 19 (A7): the feed's own clips, kept beside the AI results so a highlights preview can use them. */
+    private suspend fun saveSoundbites(feedUrl: String, feed: ParsedFeed) {
+        val dao = db.episodeAi()
+        for (e in feed.episodes) {
+            if (e.soundbites.isEmpty()) continue
+            val clips = com.earshot.app.data.ai.HighlightsPlan.fromSoundbites(e.soundbites)
+            if (clips.isEmpty()) continue
+            val id = episodeId(feedUrl, e.guid)
+            val json = com.earshot.app.data.ai.EpisodeAiStore.highlightsJson(clips)
+            val kind = com.earshot.app.data.ai.AiKinds.SOUNDBITES
+            if (dao.get(id, kind)?.dataJson != json) dao.upsert(com.earshot.app.data.db.EpisodeAi(id, kind, json, "feed"))
+        }
     }
 
     // ---- Automation (phase 7) ----

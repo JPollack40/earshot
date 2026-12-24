@@ -95,6 +95,26 @@ class Transcripts(private val app: EarshotApp) {
 
     suspend fun get(episodeId: String): LoadedTranscript? = withContext(Dispatchers.Default) { dao.get(episodeId)?.let(::load) }
 
+    /**
+     * Phase 19 (A5): the show's usual intro in this episode, learned by comparing its transcript with up to
+     * [INTRO_COMPARE] other episodes of the show. Empty without a timed transcript or enough others. Done on the
+     * phone; nothing is sent anywhere. Worked out again when the episode's transcript changes.
+     */
+    fun observeIntro(episodeId: String): Flow<List<com.earshot.app.data.ai.AdSpan>> = observe(episodeId)
+        .map { t ->
+            if (t == null || !t.timed) return@map emptyList()
+            introCache[episodeId]?.takeIf { it.first == t.segments.hashCode() }?.let { return@map it.second }
+            val others = dao.othersOfShow(episodeId, INTRO_COMPARE).mapNotNull { load(it)?.segments }
+            val found = com.earshot.app.data.ai.RepeatedIntro.find(dao.showOf(episodeId).orEmpty(), t.segments, others)
+            // With too few to compare, look again next time: more transcripts may have arrived.
+            if (others.size >= com.earshot.app.data.ai.RepeatedIntro.MIN_OTHERS) introCache[episodeId] = t.segments.hashCode() to found
+            Log.i(TAG, "Usual intro for $episodeId: compared with ${others.size}, found ${found.joinToString { "${it.startMs}-${it.endMs}" }.ifEmpty { "none" }}")
+            found
+        }
+        .flowOn(Dispatchers.Default)
+
+    private val introCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, List<com.earshot.app.data.ai.AdSpan>>>()
+
     private fun load(t: Transcript): LoadedTranscript? = try {
         LoadedTranscript(t.episodeId, TranscriptFormat.fromJson(t.segmentsJson), t.timed, t.source, t.audioDurationMs)
     } catch (e: Exception) {
@@ -603,6 +623,9 @@ class Transcripts(private val app: EarshotApp) {
         const val SOURCE_DEEPGRAM = "deepgram"
 
         /** Where a transcript came from, for the transcript page. */
+        /** Phase 19 (A5): how many other episodes the usual intro is learned from. */
+        private const val INTRO_COMPARE = 12 // enough to hold two more bonus or weekly episodes between the regular ones
+
         fun sourceLabel(source: String) = when (source) {
             SOURCE_DEEPGRAM -> "Transcribed by Deepgram"
             SOURCE_GEMINI -> "Transcribed by Gemini"

@@ -640,6 +640,16 @@ interface TranscriptDao {
     @Query("SELECT * FROM transcripts WHERE episodeId = :episodeId")
     fun observe(episodeId: String): Flow<Transcript?>
 
+    /** Phase 19 (A5): the newest timed transcripts of the same show's other episodes. */
+    @Query(
+        "SELECT t.* FROM transcripts t JOIN episodes e ON e.id = t.episodeId WHERE t.timed = 1 AND t.episodeId != :episodeId " +
+            "AND e.podcastId = (SELECT podcastId FROM episodes WHERE id = :episodeId) ORDER BY e.pubDate DESC LIMIT :limit",
+    )
+    suspend fun othersOfShow(episodeId: String, limit: Int): List<Transcript>
+
+    @Query("SELECT p.title FROM podcasts p JOIN episodes e ON e.podcastId = p.id WHERE e.id = :episodeId")
+    suspend fun showOf(episodeId: String): String?
+
     @Query("SELECT episodeId FROM transcripts")
     fun observeIds(): Flow<List<String>>
 
@@ -735,6 +745,10 @@ interface BookmarkDao {
     /** Audiobook sync: this phone's audiobook bookmarks go up the first time the server has room for them. */
     @Query("UPDATE bookmarks SET dirty = 1 WHERE episodeId LIKE 'book-%'")
     suspend fun markBooksDirty()
+
+    /** A part's file could be read again: its bookmarks, held back until then, can go up. */
+    @Query("UPDATE bookmarks SET dirty = 1 WHERE episodeId = :episodeId")
+    suspend fun markPartDirty(episodeId: String)
 
     /** Bookmarks made on another phone in a book this one didn't have when they arrived. */
     @Query("SELECT DISTINCT episodeId FROM bookmarks WHERE episodeId LIKE 'bookpart-%'")

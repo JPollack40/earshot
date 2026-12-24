@@ -46,6 +46,8 @@ data class ParsedEpisode(
     val enclosureBytes: Long = 0,
     /** itunes:episodeType when it is "trailer" or "bonus"; null = a full episode, or not said. */
     val episodeType: String? = null,
+    /** Phase 19 (A7): podcast:soundbite clips as (start ms, length ms, title). */
+    val soundbites: List<Triple<Long, Long, String>> = emptyList(),
 )
 
 /** Streaming RSS parser covering plain RSS 2.0, iTunes tags and the Podcasting 2.0 namespace. */
@@ -88,6 +90,7 @@ object FeedParser {
         var season: Int? = null
         var episodeNo: Double? = null
         val persons = mutableListOf<Person>()
+        val soundbites = mutableListOf<Triple<Long, Long, String>>()
 
         fun build(): ParsedEpisode? {
             val url = audioUrl ?: return null
@@ -109,6 +112,7 @@ object FeedParser {
                 persons = persons.toList(),
                 enclosureBytes = enclosureBytes,
                 episodeType = episodeType,
+                soundbites = soundbites.toList(),
             )
         }
     }
@@ -167,6 +171,12 @@ object FeedParser {
                             "season" -> readText(p).trim().toIntOrNull()?.let { cur.season = it }
                             "episode" -> readText(p).trim().toDoubleOrNull()?.let { cur.episodeNo = it }
                             "person" -> readPerson(p)?.let { cur.persons += it }
+                            "soundbite" -> {
+                                val start = p.getAttributeValue(null, "startTime")?.trim()?.toDoubleOrNull()
+                                val length = p.getAttributeValue(null, "duration")?.trim()?.toDoubleOrNull()
+                                val clipTitle = readText(p).trim()
+                                if (start != null && length != null) cur.soundbites += Triple((start * 1000).toLong(), (length * 1000).toLong(), clipTitle)
+                            }
                             "chapters" -> cur.chaptersUrl = p.getAttributeValue(null, "url")
                             "transcript" -> {
                                 val url = p.getAttributeValue(null, "url")

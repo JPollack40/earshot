@@ -1,0 +1,14 @@
+{
+  "about": "Phase 19 (A7): where the highlights preview jumps from a position (ms). to: null = keep playing, -1 = all have played. index = the passage shown as playing.",
+  "ranges": [[60000, 100000], [300000, 340000], [340000, 370000], [900000, 950000]],
+  "cases": [
+    { "name": "before the first", "at": 0, "to": 60000, "index": 0 },
+    { "name": "a seek that landed a little early keeps playing", "at": 59200, "to": null, "index": 0 },
+    { "name": "inside a passage", "at": 80000, "to": null, "index": 0 },
+    { "name": "at its end", "at": 100000, "to": 300000, "index": 1 },
+    { "name": "skipped back to before a passage", "at": 290000, "to": 300000, "index": 1 },
+    { "name": "back-to-back passages play on", "at": 340000, "to": null, "index": 2 },
+    { "name": "skipped forward into a gap", "at": 400000, "to": 900000, "index": 3 },
+    { "name": "past the last", "at": 950000, "to": -1, "index": 3 }
+  ]
+}

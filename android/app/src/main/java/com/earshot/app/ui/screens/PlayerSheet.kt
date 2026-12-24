@@ -305,7 +305,7 @@ fun PlayerSheet(
                     )
                 }
             }
-            SkipButton(prefs.skipForwardMs, forward = true, onClick = vm::skipForward, onLongClick = { skipDialog = true }, skipAd = adNow != null)
+            SkipButton(prefs.skipForwardMs, forward = true, onClick = vm::skipForward, onLongClick = { skipDialog = true }, skipLabel = adNow?.action)
         }
         val saved = episode?.episode?.timeSavedMs ?: 0
         if (saved >= 1_000) {
