@@ -27,6 +27,13 @@
 //   body: { "clipBase64": "<a WAV file, base64>" }   the seconds around one bookmark
 //   Returns: { "text": "what was said" } ("" when there's no speech). The clip is passed straight on to
 //   Deepgram; neither it nor its text is stored here.
+//
+// Audiobook chapters: the phone sends the sound itself, a piece of up to about 10 minutes at a time.
+//   POST .../transcribe?piece=1&keyterm=Citra&keyterm=Rowan   Content-Type: audio/aac, audio/mpeg or audio/wav
+//   body: the audio bytes
+//   Returns: { "endMs": 600000, "segments": [ ... ] }, times from the start of the piece, no speaker labels.
+//   The audio goes straight through to Deepgram; neither it nor the text is stored here (the text is kept
+//   only on the phone that asked).
 // Errors: { "error": "message" } with HTTP 4xx/5xx (429 and 5xx from Deepgram are passed on, so
 //   the app retries).
 
@@ -47,6 +54,11 @@ export const MAX_KEYTERM_CHARS = 1000;
 export const CLIP_LISTEN = LISTEN.replace("&diarize_model=latest", "");
 /** Three minutes of 16 kHz mono WAV is 5.8 MB, 7.7 MB as base64. The app never sends more. */
 export const MAX_CLIP_BASE64 = 8_000_000;
+
+/** The kinds of audio a book's piece may come in. */
+export const PIECE_TYPES = ["audio/aac", "audio/mpeg", "audio/wav"];
+/** The app stops a piece at 8 MB. */
+export const MAX_PIECE_BYTES = 10_000_000;
 
 /** The WAV bytes of a clip, or the reason it can't be used. */
 export function decodeClip(raw: unknown): { bytes: Uint8Array<ArrayBuffer> } | { error: string; status: number } {
@@ -85,8 +97,8 @@ export function cleanKeyterms(raw: unknown): string[] {
 }
 
 /** The Deepgram address for these key terms: one keyterm= parameter each (spaces encoded). */
-export function listenUrl(keyterms: string[]): string {
-  return LISTEN + keyterms.map((t) => `&keyterm=${encodeURIComponent(t)}`).join("");
+export function listenUrl(keyterms: string[], listen = LISTEN): string {
+  return listen + keyterms.map((t) => `&keyterm=${encodeURIComponent(t)}`).join("");
 }
 
 export interface Segment {
@@ -182,9 +194,32 @@ async function deepgramError(res: Response): Promise<Error> {
   return Object.assign(new Error(`Deepgram: ${msg}${hint}`), { status });
 }
 
+/** A piece of an audiobook, passed on as it arrives. */
+async function handlePiece(req: Request, key: string, keyterms: string[]): Promise<Response> {
+  const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  if (!PIECE_TYPES.includes(type)) return json({ error: "Send the audio as AAC, MP3 or WAV" }, 415);
+  const size = Number(req.headers.get("content-length") ?? 0);
+  if (size > MAX_PIECE_BYTES) return json({ error: "That piece of audio is too long" }, 413);
+  const audio = await req.arrayBuffer(); // Deepgram wants the length, so the piece is read whole
+  if (!audio.byteLength) return json({ error: "No audio was sent" }, 400);
+  if (audio.byteLength > MAX_PIECE_BYTES) return json({ error: "That piece of audio is too long" }, 413);
+  const res = await fetch(listenUrl(keyterms, CLIP_LISTEN), {
+    method: "POST",
+    headers: { Authorization: `Token ${key}`, "Content-Type": type },
+    body: audio,
+  });
+  if (!res.ok) throw await deepgramError(res);
+  const out = await res.json();
+  const endMs = Math.round((Number(out?.metadata?.duration) || 0) * 1000);
+  return json({ endMs, segments: wordsToSegments(wordsOf(out).words) });
+}
+
 async function handle(req: Request): Promise<Response> {
   const key = Deno.env.get("DEEPGRAM_API_KEY");
   if (!key) return json({ error: "DEEPGRAM_API_KEY isn't set in Supabase (Edge Functions > Secrets)" }, 500);
+
+  const params = new URL(req.url).searchParams;
+  if (params.has("piece")) return await handlePiece(req, key, cleanKeyterms(params.getAll("keyterm")));
 
   // deno-lint-ignore no-explicit-any
   let body: any;

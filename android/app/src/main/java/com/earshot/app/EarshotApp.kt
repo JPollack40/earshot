@@ -51,6 +51,9 @@ open class EarshotApp : Application() {
     /** Transcripts and bookmarks (phase 6). */
     val transcripts: Transcripts by lazy { Transcripts(this) }
 
+    /** Audiobooks B4: transcripts of chosen chapters, kept on this phone. */
+    val bookTexts: com.earshot.app.data.books.BookTexts by lazy { com.earshot.app.data.books.BookTexts(this) }
+
     /** Row 33: each show's Names and terms and word fixes. */
     val podcastTerms: com.earshot.app.data.transcript.PodcastTermsStore by lazy { com.earshot.app.data.transcript.PodcastTermsStore(this) }
 

@@ -32,6 +32,7 @@ Earshot is a podcast app built for one listener and a few friends. It's a native
 **Transcripts and AI**
 - Feed transcripts when the show provides them, otherwise Deepgram on demand. Search across all transcripts.
 - **Bookmarks** keep the transcript around the moment and title themselves. Export as Markdown.
+- **Audiobook chapters**: transcribe the ones you pick (the cost comes first), then read and search them, or get a summary, who's who and the story so far without spoilers.
 - **Ask about this episode** (answers with tappable timestamps), **find ads**, and a **Skip ad** button that also works in the car.
 
 **Android Auto**
@@ -121,11 +122,16 @@ friends, and the data below is used only to make the app work. The web player ha
   fetched from its own site and read aloud on the phone. An article stays on that phone. For a book,
   how far you are in each file and your bookmarks (with their text, and the book's title) sync through
   your Earshot account, so another phone with the same files carries on from there; its listening
-  history isn't synced. The audio of both isn't sent anywhere, with one exception. When you bookmark a moment in an audiobook while signed in, the phone sends the 15
+  history isn't synced. The audio of both isn't sent anywhere, with two exceptions. When you bookmark a moment in an audiobook while signed in, the phone sends the 15
   seconds either side of it (or the stretch you set, up to 3 minutes) through Earshot's server to
   Deepgram, with the same opt-out from model training, and the text that comes back goes to Google
   Gemini with the book's title for a short bookmark title. Earshot's server keeps the text only as
-  part of your synced bookmark, and never the audio.
+  part of your synced bookmark, and never the audio. And when you pick chapters of an audiobook to
+  transcribe (the cost is shown first), the phone sends the sound of those chapters the same way, with
+  the book's "Names and terms" if you set any. That text stays on your phone and in the backups you make
+  there: it isn't synced or shared. A chapter's summary or who's who, "The story so far" and "Ask about the
+  book" send the text they need, the titles and your question to Google Gemini (the free tier described
+  above), and Earshot's server keeps none of it.
 - **On the phone:** everything is kept in the app's private storage. Android's own device backup
   copies only Earshot's settings. The Backup option in Settings saves a file only where you choose.
 - **Your choices:** export your subscriptions (OPML) and listening history (CSV), change your

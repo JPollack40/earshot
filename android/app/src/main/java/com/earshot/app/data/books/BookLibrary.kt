@@ -231,6 +231,11 @@ class BookLibrary(private val app: EarshotApp) {
             episodes.updateBookPart(id, if (ms > 0) ms else e.durationMs, f.size.coerceAtLeast(0))
             Books.syncKey(f.name, f.size)?.let { episodes.setBookKey(id, it) }
             app.chapters.forget(id)
+            // Another recording: its transcripts and summaries no longer fit. (New tags alone keep the length.)
+            if (sizeChanged && ms > 0 && kotlin.math.abs(ms - e.durationMs) > 2_000) {
+                app.db.bookTexts().delete(id)
+                app.db.episodeAi().deleteAll(id)
+            }
             if (i == 0) changedFirst = true
             Log.i(TAG, "Book part \"${f.name}\" changed on the phone; read again")
         }
