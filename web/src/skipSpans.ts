@@ -25,7 +25,10 @@ const MIN_SHARE = 0.6;
 const GAP_MS = 4_000; // different words in between (a guest's name, the date)
 const QUIET_GAP_MS = 20_000; // nothing said in between (theme music)
 const EDGE_RUN = 6;
-const NAME_NEAR_MS = 10_000; // an intro says the show's name, at most this far before or after the repeated part
+// An intro says the show's name, at most this long before the repeated part ("Welcome to ..."). After it doesn't count:
+// an ad often runs straight into the hosts' own hello.
+const NAME_BEFORE_MS = 3_000;
+const ADDRESS = new Set(["com", "slash", "code"]); // after these, the name is part of an ad's web address or code
 const NOT_NAME = new Set(["the", "a", "podcast", "show"]);
 const COMMON = new Set(["american", "history", "little", "people", "really", "stories", "things"]); // too common to tell a show by
 
@@ -117,7 +120,7 @@ export function repeatedIntro(show: string, segments: TimedText[], others: Timed
     if (count < MIN_WORDS || count / (to - from + 1) < MIN_SHARE) continue;
     if (endMs - startMs < MIN_MS || endMs - startMs > MAX_MS) continue;
     const near = words
-      .filter((x) => x.e >= startMs - NAME_NEAR_MS && x.s <= endMs + NAME_NEAR_MS)
+      .filter((x, i) => x.e >= startMs - NAME_BEFORE_MS && i <= to && !ADDRESS.has(words[i - 1]?.w))
       .map((x) => x.w)
       .join("");
     if (!names.some((n) => near.includes(n))) continue;

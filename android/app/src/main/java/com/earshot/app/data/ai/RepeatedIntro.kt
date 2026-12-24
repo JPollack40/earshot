@@ -23,8 +23,11 @@ object RepeatedIntro {
     /** Nothing said in between (theme music). */
     private const val QUIET_GAP_MS = 20_000L
     private const val EDGE_RUN = 6
-    /** An intro says the show's name, at most this far before or after the repeated part. */
-    private const val NAME_NEAR_MS = 10_000L
+    /** An intro says the show's name, at most this long before the repeated part ("Welcome to ..."). After it doesn't
+     * count: an ad often runs straight into the hosts' own hello. */
+    private const val NAME_BEFORE_MS = 3_000L
+    /** After these, the name is part of an ad's web address or code. */
+    private val ADDRESS = setOf("com", "slash", "code")
     private val NOT_NAME = setOf("the", "a", "podcast", "show")
     /** Too common to tell a show by. */
     private val COMMON = setOf("american", "history", "little", "people", "really", "stories", "things")
@@ -95,7 +98,8 @@ object RepeatedIntro {
             val end = words[to].e
             if (count < MIN_WORDS || count.toDouble() / (to - from + 1) < MIN_SHARE) return@mapNotNull null
             if (end - start !in MIN_MS..MAX_MS) return@mapNotNull null
-            val near = words.filter { it.e >= start - NAME_NEAR_MS && it.s <= end + NAME_NEAR_MS }.joinToString("") { it.w }
+            val near = words.filterIndexed { i, x -> x.e >= start - NAME_BEFORE_MS && i <= to && words.getOrNull(i - 1)?.w !in ADDRESS }
+                .joinToString("") { it.w }
             if (names.none { it in near }) return@mapNotNull null
             AdSpan(start, end, "Usual intro", AdSpan.INTRO)
         }
