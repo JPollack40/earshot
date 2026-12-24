@@ -60,9 +60,11 @@ jobs:
       - name: Download the build tools
         working-directory: android
         run: &tools |
-          for try in 1 2 3; do
-            ./gradlew --no-daemon help < /dev/null && exit 0
-            sleep $((try * 20))
+          ./gradlew --no-daemon help < /dev/null && exit 0
+          for try in 1 2; do
+            sleep $((try * 30))
+            # Gradle can remember a file it couldn't find, so ask the servers again.
+            ./gradlew --no-daemon --refresh-dependencies help < /dev/null && exit 0
           done
           exit 1
 

@@ -45,6 +45,7 @@ import java.net.SocketAddress
 import java.net.URI
 import java.time.Instant
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
  * Pictures of the main screens, compared with the ones in app/src/test/screenshots, so a change that moves,
@@ -316,8 +317,16 @@ class ScreenshotTest {
  */
 class ScreenshotApp : EarshotApp() {
     override fun onCreate() {
-        WorkManagerTestInitHelper.initializeTestWorkManager(this, Configuration.Builder().setExecutor { }.build())
+        WorkManagerTestInitHelper.initializeTestWorkManager(this, Configuration.Builder().setExecutor { neverRun += it }.build())
         super.onCreate()
+    }
+
+    private companion object {
+        /**
+         * The work that was asked for, kept until the tests end. If it were dropped, Java's clean-up of it would
+         * report it as failed to a finished test's closed database, and whichever test ran at that moment would fail.
+         */
+        val neverRun: MutableCollection<Runnable> = ConcurrentLinkedQueue()
     }
 }
 
