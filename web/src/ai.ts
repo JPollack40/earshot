@@ -1,12 +1,13 @@
 import { useEffect, useSyncExternalStore } from "react";
 import type { Chapter } from "./feed";
+import { sameTopic } from "./skipSpans";
 import { callFunction, supabase } from "./supabase";
 
 // Phase 11: chapters, summaries and ad spans made from an episode's transcript by the "ai" edge
 // function (Gemini). Results live in public.episode_ai (006_ai.sql), shared with the phone. Rows are
 // fetched per episode when it's shown, and kept for the session.
 
-export type AiKind = "chapters" | "summary" | "ads" | "mentions";
+export type AiKind = "chapters" | "summary" | "ads" | "mentions" | "topics" | "highlights";
 /** Something talked about in the episode; type is "book", "film", "person", "place", "podcast" or "other". */
 export interface Mention {
   atMs: number;
@@ -18,6 +19,8 @@ export interface AdSpan {
   startMs: number;
   endMs: number;
   label: string;
+  /** Phase 19: "ad" (the default), the show's usual "intro" or a muted "topic". Only ads can be skipped automatically. */
+  type?: "ad" | "intro" | "topic";
 }
 export interface SummaryPoint {
   atMs: number;
@@ -28,6 +31,10 @@ export interface EpisodeAi {
   summary?: { text: string; points: SummaryPoint[]; model: string };
   ads?: AdSpan[];
   mentions?: Mention[];
+  /** Phase 19 (A6): the topics the episode was checked for, and where they come up. */
+  topics?: { asked: string[]; spans: AdSpan[] };
+  /** Phase 19 (A7): the passages of the highlights preview. */
+  highlights?: AdSpan[];
 }
 interface AiState {
   byEpisode: Map<string, EpisodeAi>;
@@ -97,6 +104,14 @@ export function useEpisodeAi(episodeId: string | null | undefined): EpisodeAi {
   return out;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function spansOf(list: any, noLabel: string): AdSpan[] {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (Array.isArray(list) ? list : []).map((a: any) => ({ startMs: Number(a.start) || 0, endMs: Number(a.end) || 0, label: String(a.label || noLabel) }))
+    .filter((a: AdSpan) => a.endMs > a.startMs)
+    .sort((a: AdSpan, b: AdSpan) => a.startMs - b.startMs);
+}
+
 // Loose parsing of the stored shapes (times in ms).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function apply(episodeId: string, kind: string, data: any, model: string) {
@@ -121,10 +136,14 @@ function apply(episodeId: string, kind: string, data: any, model: string) {
       .filter((m: Mention) => m.name)
       .sort((a: Mention, b: Mention) => a.atMs - b.atMs);
   } else if (kind === "ads") {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    cur.ads = (Array.isArray(data?.ads) ? data.ads : []).map((a: any) => ({ startMs: Number(a.start) || 0, endMs: Number(a.end) || 0, label: String(a.label || "Ad") }))
-      .filter((a: AdSpan) => a.endMs > a.startMs)
-      .sort((a: AdSpan, b: AdSpan) => a.startMs - b.startMs);
+    cur.ads = spansOf(data?.ads, "Ad");
+  } else if (kind === "topics") {
+    cur.topics = {
+      asked: (Array.isArray(data?.asked) ? data.asked : []).map(String),
+      spans: spansOf(data?.topics, "").map((t) => ({ ...t, type: "topic" as const })),
+    };
+  } else if (kind === "highlights") {
+    cur.highlights = spansOf(data?.highlights, "");
   }
   state.byEpisode.set(episodeId, cur);
 }
@@ -138,15 +157,15 @@ async function load(episodeId: string) {
   emit();
 }
 
-/** Asks the server to make [kind] from the episode's transcript. Errors are kept in state.errors. */
-export async function generate(e: { id: string; title: string }, podcastTitle: string, kind: AiKind) {
+/** Asks the server to make [kind] from the episode's transcript. Errors are kept in state.errors. [topics]: for "topics". */
+export async function generate(e: { id: string; title: string }, podcastTitle: string, kind: AiKind, topics?: string[]): Promise<EpisodeAi | undefined> {
   const key = `${e.id}|${kind}`;
-  if (state.running.has(key)) return;
+  if (state.running.has(key)) return undefined;
   state.running.add(key);
   state.errors.delete(key);
   emit();
   try {
-    const { data, error } = await supabase.functions.invoke("ai", { body: { episodeId: e.id, kind, title: e.title, podcast: podcastTitle } });
+    const { data, error } = await supabase.functions.invoke("ai", { body: { episodeId: e.id, kind, title: e.title, podcast: podcastTitle, ...(topics ? { topics } : {}) } });
     if (error) {
       let msg = error.message;
       const ctx = (error as { context?: Response }).context;
@@ -161,12 +180,14 @@ export async function generate(e: { id: string; title: string }, podcastTitle: s
     }
     const res = data as { data: unknown; model?: string };
     apply(e.id, kind, res.data, res.model ?? "");
+    return state.byEpisode.get(e.id);
   } catch (err) {
     state.errors.set(key, err instanceof Error ? err.message : String(err));
   } finally {
     state.running.delete(key);
     emit();
   }
+  return undefined;
 }
 
 /**
@@ -174,19 +195,33 @@ export async function generate(e: { id: string; title: string }, podcastTitle: s
  * can leave out the ads and has timings from before ads were inserted), makes the ads again, and the
  * chapters and summary too when they had been made from the old transcript.
  */
-export async function remakeAfterNewTranscript(e: { id: string; title: string }, podcastTitle: string) {
+export async function remakeAfterNewTranscript(e: { id: string; title: string }, podcastTitle: string, mutedTopics: string[] = []) {
   const { data, error } = await supabase.from("episode_ai").select("kind").eq("episode_id", e.id);
   const had = new Set(error ? [] : ((data ?? []) as { kind: string }[]).map((r) => r.kind));
   const kinds: AiKind[] = ["ads"];
   if (had.has("chapters")) kinds.push("chapters");
   if (had.has("summary")) kinds.push("summary");
   if (had.has("mentions")) kinds.push("mentions");
+  if (had.has("highlights")) kinds.push("highlights");
   for (const kind of kinds) await generate(e, podcastTitle, kind);
+  if (had.has("topics") && mutedTopics.length) await generate(e, podcastTitle, "topics", mutedTopics);
 }
 
 /** Same rule as the phone's AdSkip.current: an ad "plays" from its start to 1.5 s before its end. */
 export function currentAd(ads: AdSpan[] | undefined, pos: number): AdSpan | null {
   return ads?.find((a) => pos >= a.startMs && pos < a.endMs - 1500) ?? null;
+}
+
+/** Phase 19: what each kind's button says. */
+export const skipAction = (a: AdSpan) => (a.type === "intro" ? "Skip intro" : a.type === "topic" ? "Skip topic" : "Skip ad");
+
+/**
+ * Same rule as the phone's AdSkip.withButtons: everything with a Skip button, start order. An intro mostly covered by
+ * a found ad is left out; topics count only while they are still on the muted list.
+ */
+export function spansWithButtons(ads: AdSpan[], intro: AdSpan[], topics: AdSpan[], muted: string[]): AdSpan[] {
+  const own = intro.filter((i) => ads.reduce((n, a) => n + Math.max(0, Math.min(i.endMs, a.endMs) - Math.max(i.startMs, a.startMs)), 0) * 2 < i.endMs - i.startMs);
+  return [...ads, ...own, ...topics.filter((t) => muted.some((m) => sameTopic(m, t.label)))].sort((a, b) => a.startMs - b.startMs);
 }
 
 /** Same rule as the phone's AdSkip.skipTarget: back-to-back ads (gap under 5 s) go together. */

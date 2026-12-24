@@ -125,6 +125,9 @@ fun EpisodeSheetFor(
         onQueueEarlierParts = notes?.part?.earlierUnplayed?.takeIf { it.isNotEmpty() }?.let { ids -> { vm.queueEarlierPartsFirst(item, ids) } },
         stepper = stepper,
         onSnooze = { vm.snooze(item, it) },
+        onHighlights = if (com.earshot.app.data.books.Books.isBook(item.episode.id)) null else ({ vm.playHighlights(item, onStarted = onDismiss) }),
+        makingHighlights = vm.makingHighlights == item.episode.id,
+        highlightsError = vm.highlightsError?.takeIf { it.first == item.episode.id }?.second,
         onSend = { sending = true },
         onFollowPerson = { name -> vm.forYou.follow(name) },
     )

@@ -91,4 +91,24 @@ class AdSkipTest {
         val toEnd = listOf(AdSpan(3_000_000, AdSkip.TO_END, "Ad break"))
         assertEquals(AdSkip.TO_END, AdSkip.nextTarget(toEnd, 3_100_000))
     }
+
+    // Phase 19: Skip intro and Skip topic beside Skip ad
+    private val intro = AdSpan(30_000, 58_000, "Usual intro", AdSpan.INTRO)
+    private val topic = AdSpan(152_000, 400_000, "election", AdSpan.TOPIC)
+
+    @Test fun eachKindIsSkippedOnItsOwn() {
+        val all = AdSkip.withButtons(ads, showAds = true, intro = listOf(intro), topics = listOf(topic))
+        assertEquals(58_000L, AdSkip.skipTarget(all, 31_000)) // not into the ads 2 s later
+        assertEquals(150_000L, AdSkip.skipTarget(all, 61_000)) // not into the topic 2 s later
+        assertEquals("Skip topic", AdSkip.current(all, 200_000)?.action)
+    }
+
+    @Test fun adsOffKeepsTheOtherButtons() {
+        assertEquals(listOf(intro, topic), AdSkip.withButtons(ads, showAds = false, intro = listOf(intro), topics = listOf(topic)))
+    }
+
+    @Test fun anIntroThatIsAnAdHasOneButton() {
+        val covered = AdSpan(65_000, 115_000, "Usual intro", AdSpan.INTRO)
+        assertEquals(ads, AdSkip.withButtons(ads, showAds = true, intro = listOf(covered), topics = emptyList()))
+    }
 }

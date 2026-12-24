@@ -10,6 +10,7 @@ import { countsAsFinished, effectiveThreshold } from "../src/finish";
 import { filtersOf, normalize, select, words, type PlaylistRow } from "../src/playlists";
 import { groupByDay, howFar, openByDefault, trail, type HistoryListen } from "../src/history";
 import { snoozeChoices, snoozeUntil } from "../src/snooze";
+import { highlightIndex, highlightStep, parseTopics, repeatedIntro, unchecked } from "../src/skipSpans";
 import { afterPull, newCursor, pullFrom } from "../src/syncCursor";
 import { addRecent, directoryEpisodes, rank, ranked, showAllLabel, shown } from "../src/globalSearch";
 
@@ -28,6 +29,29 @@ describe("shared test vectors", () => {
   test("feedKey", () => {
     for (const c of vectors("feedKey.json").cases) {
       expect(feedKey(c.a) === feedKey(c.b), `${c.a} vs ${c.b}`).toBe(c.same);
+    }
+  });
+
+  test("repeated intro (phase 19, A5)", () => {
+    const lines = (l: { s: number; e: number; t: string }[]) => l.map((x) => ({ startMs: x.s, endMs: x.e, text: x.t }));
+    for (const c of vectors("repeatedIntro.json").cases) {
+      expect(repeatedIntro(lines(c.episode), c.others.map(lines)).map((r) => [r.startMs, r.endMs]), c.name).toEqual(c.spans);
+    }
+  });
+
+  test("muted topics (phase 19, A6)", () => {
+    const v = vectors("mutedTopics.json");
+    for (const c of v.parse) expect(parseTopics(c.in)).toEqual(c.out);
+    for (const c of v.unchecked) expect(unchecked(c.muted, c.asked)).toEqual(c.out);
+  });
+
+  test("highlights preview (phase 19, A7)", () => {
+    const v = vectors("highlights.json");
+    const ranges = v.ranges.map(([startMs, endMs]: number[]) => ({ startMs, endMs }));
+    for (const c of v.cases) {
+      const to = highlightStep(ranges, c.at);
+      expect(to === "done" ? -1 : to, c.name).toBe(c.to);
+      expect(highlightIndex(ranges, c.at), c.name).toBe(c.index);
     }
   });
 

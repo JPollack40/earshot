@@ -475,7 +475,7 @@ export async function transcribeWithGemini(e: EpisodeRow) {
     if (replacing) {
       const [ai, store] = await Promise.all([import("./ai"), import("./store")]);
       const podcastTitle = store.getState().podcasts.get(e.feed_url)?.title ?? "";
-      void ai.remakeAfterNewTranscript(e, podcastTitle);
+      void ai.remakeAfterNewTranscript(e, podcastTitle, store.getState().defaults.mutedTopics);
     }
   } catch (err) {
     if (!cancelled.has(e.id)) setTranscribing(e.id, { kind: "failed", error: err instanceof Error ? err.message : String(err) });

@@ -335,6 +335,9 @@ data class Jump(
  *   chapters: {"chapters":[{"start":ms,"title":"..."}]}
  *   summary:  {"summary":"...","points":[{"at":ms,"text":"..."}]}
  *   ads:      {"ads":[{"start":ms,"end":ms,"label":"..."}]}
+ *   topics:     {"asked":["election"],"topics":[{"start":ms,"end":ms,"label":"election"}]} (phase 19)
+ *   highlights: {"highlights":[{"start":ms,"end":ms,"label":"..."}]} (phase 19); "soundbites" has the same shape,
+ *               comes from the feed and stays on this phone
  * The server saves it (public.episode_ai) and sync brings it to every device, so it never needs uploading.
  */
 @Entity(tableName = "episode_ai", primaryKeys = ["episodeId", "kind"])

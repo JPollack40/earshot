@@ -153,8 +153,8 @@ export function PrivacyPage({ onBack }: { onBack?: () => void }) {
             the stretch you set, up to 3 minutes) through the server to Deepgram. The server doesn't store that audio; the text is kept with your bookmark.
           </li>
           <li>
-            <strong>Google Gemini</strong> (the AI features): summaries, chapters, Find ads, Find mentions, Ask about this episode, bookmark titles and Browse suggestions
-            send Gemini the transcript text, your question, the bookmarked passage (for an audiobook, with the book's title), or the names of your favourite shows. Earshot uses Gemini's free tier.
+            <strong>Google Gemini</strong> (the AI features): summaries, chapters, Find ads, Find mentions, Muted topics, Highlights, Ask about this episode, bookmark titles and Browse suggestions
+            send Gemini the transcript text, your question, your list of muted topics, the bookmarked passage (for an audiobook, with the book's title), or the names of your favourite shows. Earshot uses Gemini's free tier.
             Under its terms, Google may use what is sent to improve its products, and{" "}
             <strong>Google's human reviewers may read it</strong>, so please don't type anything private into Ask. Google's terms also don't allow the free
             tier for people in the European Economic Area, Switzerland or the UK. If you live there, tell me before you use the AI features.

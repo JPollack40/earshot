@@ -405,9 +405,38 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         app.sync.request("settings")
     }
 
-    /** The found ad playing now, when ads are set to show a Skip ad button. */
-    val currentAd: StateFlow<AdSpan?> = combine(ai, nowPlaying, adSkip) { a, np, mode ->
-        if (mode != AdSkip.BUTTON) null else AdSkip.current(a.ads.orEmpty(), np.positionMs)
+    /** Phase 19: show a Skip intro button (A5) and the muted topics (A6), both synced. */
+    val skipIntro: StateFlow<Boolean> = Settings.skipIntro(app)
+    val mutedTopics: StateFlow<List<String>> = Settings.mutedTopics(app)
+
+    fun updateSkipIntro(on: Boolean) {
+        Settings.setSkipIntro(app, on)
+        app.sync.request("settings")
+    }
+
+    fun updateMutedTopics(topics: List<String>) {
+        Settings.setMutedTopics(app, topics)
+        app.sync.request("settings")
+    }
+
+    /** Phase 19 (A5): the show's usual intro in the playing episode, learned from its other episodes. */
+    val intro: StateFlow<List<AdSpan>> = currentEpisode
+        .map { it?.episode?.id }
+        .distinctUntilChanged()
+        .combine(skipIntro) { id, on -> id.takeIf { on } }
+        .flatMapLatest { id ->
+            if (id == null || com.earshot.app.data.books.Books.isBook(id)) flowOf(emptyList()) else app.transcripts.observeIntro(id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Everything in the playing episode with a Skip button: found ads (when set to a button), the usual intro, muted topics. */
+    private val skipSpans: StateFlow<List<AdSpan>> = combine(ai, adSkip, intro, mutedTopics) { a, mode, i, muted ->
+        AdSkip.withButtons(a.ads.orEmpty(), mode == AdSkip.BUTTON, i, com.earshot.app.data.ai.MutedTopics.active(a.topics, muted))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** What has a Skip button now (not during a highlights preview, which only plays its passages). */
+    val currentAd: StateFlow<AdSpan?> = combine(skipSpans, nowPlaying, player.highlights) { spans, np, preview ->
+        if (preview != null) null else AdSkip.current(spans, np.positionMs)
     }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** Phase 13: back up a little when resuming after a pause or interruption (synced). */
@@ -536,7 +565,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val ad = currentAd.value ?: return
         val np = nowPlaying.value
         // Back-to-back ads are skipped together; an ad that runs to the end goes to the end.
-        var to = AdSkip.skipTarget(ai.value.ads.orEmpty(), np.positionMs) ?: ad.endMs
+        var to = AdSkip.skipTarget(skipSpans.value, np.positionMs) ?: ad.endMs
         if (np.durationMs > 0) to = minOf(to, np.durationMs)
         player.skipBy(to - np.positionMs, com.earshot.app.data.history.JumpCause.AD)
     }
@@ -561,6 +590,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         say(if (n == 0) "No ads found in this episode" else "Found $n ad${if (n == 1) "" else "s"}")
                     }
                     AiKinds.CHAPTERS -> say("Chapters made from the transcript")
+                    AiKinds.TOPICS -> {
+                        val n = app.ai.topics(item.episode.id)?.spans?.size ?: 0
+                        say(if (n == 0) "None of your muted topics came up" else "Your muted topics come up $n time${if (n == 1) "" else "s"}")
+                    }
+                }
+                // Phase 19 (A6): Find ads also looks for the muted topics this episode hasn't been checked for.
+                if (kind == AiKinds.ADS) {
+                    val asked = app.ai.topics(item.episode.id)?.asked.orEmpty()
+                    if (com.earshot.app.data.ai.MutedTopics.unchecked(mutedTopics.value, asked).isNotEmpty()) generateAi(item, AiKinds.TOPICS)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -570,6 +608,56 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 aiErrors = aiErrors + (key to (e.message ?: "That didn't work"))
                 say(e.message ?: "That didn't work")
             }
+        }
+    }
+
+    // ---- Phase 19 (A7): the highlights preview ----
+
+    /** Episode whose highlights are being made, and why the last try failed (episode id to text), shown in its sheet. */
+    var makingHighlights by mutableStateOf<String?>(null)
+        private set
+    var highlightsError by mutableStateOf<Pair<String, String>?>(null)
+        private set
+
+    fun aiFor(episodeId: String): Flow<EpisodeAiState> = app.ai.observe(episodeId)
+
+    /**
+     * Plays the highlights of [item]: the ones made before, else the feed's own clips, else asks for new ones (from
+     * the transcript, only on this tap). [again] always asks. [onStarted] runs once they play.
+     */
+    fun playHighlights(item: EpisodeWithPodcast, again: Boolean = false, onStarted: () -> Unit = {}) {
+        val id = item.episode.id
+        if (makingHighlights != null) return
+        makingHighlights = id
+        highlightsError = null
+        viewModelScope.launch {
+            try {
+                var ranges = if (again) emptyList() else app.ai.highlights(id)
+                if (ranges.isEmpty()) {
+                    if (item.episode.transcriptUrl != null) app.transcripts.ensureFeedTranscript(item.episode)
+                    app.ai.generate(item.episode, item.podcastTitle, AiKinds.HIGHLIGHTS)
+                    ranges = app.ai.highlights(id)
+                }
+                if (ranges.isEmpty()) throw IllegalStateException("No highlights were found in this episode")
+                player.playHighlights(id, ranges)
+                onStarted()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("Earshot", "Highlights failed for ${item.episode.title}: ${e.message}", e)
+                highlightsError = id to (e.message ?: "That didn't work")
+            } finally {
+                makingHighlights = null
+            }
+        }
+    }
+
+    /** After a preview: play the episode properly (from its own place), or put it at the end of the queue. */
+    fun afterHighlights(episodeId: String, play: Boolean) {
+        player.clearHighlightsDone()
+        viewModelScope.launch {
+            val item = repo.episodes.getWithPodcast(episodeId) ?: return@launch
+            if (play) player.play(item) else queueLast(item)
         }
     }
 

@@ -25,7 +25,7 @@ Edge Functions > the function > Code, paste the file, Deploy updates. Secrets li
 | `podcast-search` | Podcast Index search for the Add screen, and (row 38) one feed by id for podcastindex.org links (`?feedid=`) | `PODCASTINDEX_KEY`, `PODCASTINDEX_SECRET` |
 | `feed-proxy` | Fetches feeds and chapters for the web player (browsers can't read most feeds directly) | none |
 | `transcribe` | Transcribes an episode on demand with Deepgram Nova-3 (row 33: the show's Names and terms go as `keyterm`s; `mip_opt_out=true`) | `DEEPGRAM_API_KEY` |
-| `ai` | Gemini from the transcript: summary, chapters, ads, Ask about this episode, bookmark titles | `GEMINI_API_KEY`, optional `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` |
+| `ai` | Gemini from the transcript: summary, chapters, ads, mentions, muted topics, highlights, Ask about this episode, bookmark titles | `GEMINI_API_KEY`, optional `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` |
 | `browse` | The Browse page, categories and "You might like" | Podcast Index and Gemini keys |
 | `new-episodes` | Runs every 15 minutes (pg_cron): new episodes for every subscribed feed, push notifications, leftover bookmark titles; row 33b: followed people's new episodes (Podcast Index by person) and the pushes for topic alerts, followed people and missed sends | Podcast Index and Gemini keys, `FCM_SERVICE_ACCOUNT`, `NEW_EPISODES_SECRET` |
 | `handoff-push` | Phase 20: tells your phones another device took playback | `FCM_SERVICE_ACCOUNT` |
@@ -78,6 +78,11 @@ Edge Functions > the function > Code, paste the file, Deploy updates. Secrets li
 
 - `030_ai_mentions.sql`: `episode_ai` accepts kind `mentions`, made by the `ai` function (deploy it again). A name is
   kept only when it is in the transcript near its time. Tests: `tests/mentions.test.mjs`.
+
+### 032: Muted topics and highlights
+
+- `032_topics_highlights.sql`: `episode_ai` accepts kinds `topics` and `highlights`, made by the `ai` function (deploy
+  it again). Both are made only when asked for; until 032 has run they stay on the device that asked.
 
 ## Tests
 

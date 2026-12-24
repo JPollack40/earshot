@@ -60,6 +60,8 @@ object SettingsIndex {
         g("Keep Earshot running", "Background", "battery optimisation optimization sleeping apps"),
         g("New-episode notifications", "Notifications", "push pinned alerts"),
         g("Found ads", "AI from transcripts", "skip ad button ads"),
+        g("Skip intro button", "AI from transcripts", "usual intro opening theme"),
+        g("Muted topics", "AI from transcripts", "mute a topic spoilers election skip topic"),
         g("Notes folder", "Notes folder", "bookmarks markdown obsidian logseq export"),
         g("Backup and restore", "Car, backup and updates", "back up restore export library"),
         g("Weekly backup", "Car, backup and updates", "automatic scheduled backup folder"),

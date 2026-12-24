@@ -1,4 +1,5 @@
 import { setAppearance, useArtColor } from "../appearance";
+import { HighlightsControls } from "./Highlights";
 import * as player from "../player";
 import type { PlaybackDefaults, PodcastRow } from "../types";
 import { episodeMeta, safeHtml } from "../util";
@@ -54,6 +55,7 @@ export function NowPanel({ podcast, prefs, nav }: { podcast: PodcastRow | undefi
       <div className="g-chips np-chips np-notes-chips">
         <JumpBackButton />
         <SkipAdButton adSkip={prefs.adSkip ?? "button"} />
+        <HighlightsControls />
         <BookmarkButton />
         <TranscriptButton nav={nav} />
       </div>

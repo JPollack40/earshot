@@ -640,6 +640,13 @@ interface TranscriptDao {
     @Query("SELECT * FROM transcripts WHERE episodeId = :episodeId")
     fun observe(episodeId: String): Flow<Transcript?>
 
+    /** Phase 19 (A5): the newest timed transcripts of the same show's other episodes. */
+    @Query(
+        "SELECT t.* FROM transcripts t JOIN episodes e ON e.id = t.episodeId WHERE t.timed = 1 AND t.episodeId != :episodeId " +
+            "AND e.podcastId = (SELECT podcastId FROM episodes WHERE id = :episodeId) ORDER BY e.pubDate DESC LIMIT :limit",
+    )
+    suspend fun othersOfShow(episodeId: String, limit: Int): List<Transcript>
+
     @Query("SELECT episodeId FROM transcripts")
     fun observeIds(): Flow<List<String>>
 

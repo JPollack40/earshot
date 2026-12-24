@@ -14,7 +14,7 @@ object SettingsSearch {
         "Downloads" to listOf("download", "wi-fi", "wifi", "mobile data", "queued", "delete", "storage", "space", "limit", "expire"),
         "Background" to listOf("keep earshot running", "battery", "sleeping apps", "optimisation", "optimization"),
         "Notifications" to listOf("notifications", "new episodes", "push", "pinned"),
-        "AI from transcripts" to listOf("ai", "ads", "found ads", "skip ad", "transcripts"),
+        "AI from transcripts" to listOf("ai", "ads", "found ads", "skip ad", "transcripts", "skip intro", "intro", "mute a topic", "muted topics", "topics", "spoilers"),
         "Notes folder" to listOf("notes", "folder", "bookmarks", "markdown", "obsidian", "logseq", "export"),
         "Car, backup and updates" to listOf("android auto", "car", "set up", "backup", "back up", "restore", "weekly backup", "updates", "check for updates", "beta"),
         "Labs" to listOf("labs", "trial", "ad question", "was that an ad", "skipped", "teach", "level memory", "car profile", "trim", "levels"),

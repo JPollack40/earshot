@@ -8,6 +8,9 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.earshot.app.EarshotApp
 import com.earshot.app.data.Settings
+import com.earshot.app.data.ai.Highlight
+import com.earshot.app.data.ai.HighlightsDone
+import com.earshot.app.data.ai.HighlightsPlay
 import com.earshot.app.data.db.EpisodeWithPodcast
 import com.earshot.app.data.history.JumpCause
 import com.google.common.util.concurrent.ListenableFuture
@@ -88,6 +91,56 @@ class PlayerConnection(private val app: EarshotApp) {
         c.play()
     }
 
+    // ---- Phase 19 (A7): the highlights preview. The service runs it; the app shows and stops it. ----
+
+    private val _highlights = MutableStateFlow<HighlightsPlay?>(null)
+    /** The preview playing now, or null. */
+    val highlights: StateFlow<HighlightsPlay?> = _highlights.asStateFlow()
+
+    private val _highlightsDone = MutableStateFlow<HighlightsDone?>(null)
+    /** A preview that just played to its end, until the app has asked what to do with the episode. */
+    val highlightsDone: StateFlow<HighlightsDone?> = _highlightsDone.asStateFlow()
+
+    /** Called by the service. */
+    fun setHighlights(h: HighlightsPlay?) {
+        _highlights.value = h
+        if (h != null) _highlightsDone.value = null
+    }
+
+    /** Called by the service. */
+    fun reportHighlightsDone(d: HighlightsDone) {
+        _highlightsDone.value = d
+    }
+
+    fun clearHighlightsDone() {
+        _highlightsDone.value = null
+    }
+
+    fun playHighlights(episodeId: String, ranges: List<Highlight>) = withController {
+        it.sendCustomCommand(
+            PlayerButtons.highlightsCommand,
+            android.os.Bundle().apply {
+                putString(PlayerButtons.ARG_EPISODE, episodeId)
+                putLongArray(PlayerButtons.ARG_STARTS, ranges.map { r -> r.startMs }.toLongArray())
+                putLongArray(PlayerButtons.ARG_ENDS, ranges.map { r -> r.endMs }.toLongArray())
+                putStringArray(PlayerButtons.ARG_LABELS, ranges.map { r -> r.label }.toTypedArray())
+            },
+        )
+    }
+
+    /** Stops the preview: the episode goes back to its saved place, and what was loaded before comes back, paused. */
+    fun stopHighlights() = withController { it.sendCustomCommand(PlayerButtons.highlightsCommand, android.os.Bundle.EMPTY) }
+
+    /**
+     * Ends the preview but plays on from here as normal listening: the place is saved again and the episode joins
+     * the queue. Also what choosing a moment yourself (seek bar, chapter, transcript line) does.
+     */
+    fun keepFromHighlights() {
+        val h = _highlights.value ?: return
+        _highlights.value = null
+        app.appScope.launch { app.repository.queueFirst(h.episodeId) }
+    }
+
     private val _jumpBack = MutableStateFlow<JumpBack?>(null)
     val jumpBack: StateFlow<JumpBack?> = _jumpBack.asStateFlow()
     private var jumpJob: Job? = null
@@ -98,7 +151,8 @@ class PlayerConnection(private val app: EarshotApp) {
      */
     private fun noteJump(c: MediaController, targetMs: Long) {
         val id = c.currentMediaItem?.mediaId ?: return
-        val from = c.currentPosition
+        // Phase 19: from a preview, "Back to" is the episode's own place, not the passage that was playing.
+        val from = _highlights.value?.takeIf { it.episodeId == id }?.returnMs ?: c.currentPosition
         if (kotlin.math.abs(targetMs - from) < JUMP_MIN_MS) return
         val j = JumpBack(id, from, System.currentTimeMillis() + JUMP_SHOW_MS)
         _jumpBack.value = j
@@ -262,6 +316,7 @@ class PlayerConnection(private val app: EarshotApp) {
         withController { c ->
             if (c.currentMediaItem?.mediaId == id && c.playbackState != Player.STATE_ENDED) {
                 noteJump(c, positionMs)
+                keepFromHighlights()
                 JumpHints.app(cause) // row 34 (B2)
                 c.seekTo(positionMs)
                 c.play()
@@ -303,6 +358,7 @@ class PlayerConnection(private val app: EarshotApp) {
     /** [cause]: why, for the jump record (row 34, B2): the seek bar unless the caller says otherwise. */
     fun seekTo(positionMs: Long, cause: String = JumpCause.SEEK) = withController {
         noteJump(it, positionMs)
+        keepFromHighlights()
         JumpHints.app(cause)
         it.seekTo(positionMs)
     }

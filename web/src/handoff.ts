@@ -101,7 +101,7 @@ async function report(claim: boolean) {
     p_device: DEVICE,
     p_name: "Web player",
     p_episode: e.id,
-    p_position: Math.round(p.positionMs),
+    p_position: Math.round(player.placeMs()),
     p_playing: claim ? true : p.playing,
     p_claim: claim,
   });

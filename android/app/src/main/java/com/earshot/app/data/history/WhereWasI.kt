@@ -136,6 +136,7 @@ object JumpCause {
     const val BACK = "back"            // "Back to mm:ss"
     const val CHAPTER_SKIP = "chapter_skip" // an unticked chapter skipped by itself
     const val SAY_AGAIN = "say_again"
+    const val HIGHLIGHT = "highlight"  // the highlights preview moving to its next passage (phase 19)
 
     /** Jumps she chose; the others are Earshot's own (ad and chapter skips, rewinds). */
     val CHOSEN = setOf(SKIP, SEEK, CHAPTER, CAR, EARBUDS, TRANSCRIPT, BOOKMARK, NOTES, AI, HISTORY, BACK)
@@ -171,6 +172,7 @@ object JumpCause {
         BACK -> "back"
         CHAPTER_SKIP -> "skipped chapter"
         SAY_AGAIN -> "say again"
+        HIGHLIGHT -> "highlights preview"
         else -> cause
     }
 }

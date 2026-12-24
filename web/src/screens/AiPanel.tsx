@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { AD_SKIP_LABELS, AD_TO_END, askEpisode, generate, useAiState, useEpisodeAi, type AiKind, type EpisodeAnswer } from "../ai";
 import type { Chapter } from "../feed";
+import { parseTopics, sameTopic, unchecked } from "../skipSpans";
+import { PlayHighlightsButton } from "./Highlights";
 import * as notes from "../notes";
 import * as player from "../player";
 import * as store from "../store";
@@ -17,7 +19,15 @@ export function AiPanel({ episode, podcastTitle, prefs, chapters }: { episode: E
   const key = (k: AiKind) => `${episode.id}|${k}`;
   const busy = (k: AiKind) => s.running.has(key(k));
   const err = (k: AiKind) => s.errors.get(key(k));
-  const make = (k: AiKind) => void generate(episode, podcastTitle, k);
+  // Phase 19 (A6): Find ads also looks for the muted topics this episode hasn't been checked for.
+  const muted = store.useStore().defaults.mutedTopics ?? [];
+  const left = unchecked(muted, ai.topics?.asked ?? []);
+  const topicsHere = (ai.topics?.spans ?? []).filter((t) => muted.some((m) => sameTopic(m, t.label)));
+  const [topicText, setTopicText] = useState<string | null>(null);
+  const make = async (k: AiKind) => {
+    await generate(episode, podcastTitle, k, k === "topics" ? muted : undefined);
+    if (k === "ads" && left.length) await generate(episode, podcastTitle, "topics", muted);
+  };
   const hasOwn = chapters.length > 0 && !chapters.some((c) => c.generated);
   // Own transcript: a feed transcript can leave out the ads, so offer one made by Deepgram.
   const n = notes.useNotes();
@@ -41,7 +51,7 @@ export function AiPanel({ episode, podcastTitle, prefs, chapters }: { episode: E
 
   const Button = ({ kind, label, again }: { kind: AiKind; label: string; again: boolean }) => (
     <>
-      <button className="chip" disabled={busy(kind)} onClick={() => make(kind)}>
+      <button className="chip" disabled={busy(kind)} onClick={() => void make(kind)}>
         {busy(kind) ? "Working…" : again ? `${label} again` : label}
       </button>
       {err(kind) && <div className="error small">{err(kind)}</div>}
@@ -121,6 +131,56 @@ export function AiPanel({ episode, podcastTitle, prefs, chapters }: { episode: E
         </button>
       ))}
       <Button kind="mentions" label="Find mentions" again={!!ai.mentions} />
+
+      <h5>Highlights</h5>
+      <div className="muted small">Plays only the key passages, about 5 minutes in all. Your place in the episode doesn't move.</div>
+      {ai.highlights?.map((h) => (
+        <button key={h.startMs} className="ai-time" onClick={() => player.seekTo(h.startMs)}>
+          <span className="time">{formatClock(h.startMs)}</span> {h.label || "Highlight"} ({formatClock(h.endMs - h.startMs)})
+        </button>
+      ))}
+      <PlayHighlightsButton episode={episode} podcastTitle={podcastTitle} className="chip" />
+
+      <h5>Muted topics</h5>
+      <div className="muted small">
+        {!muted.length
+          ? "Name topics you'd rather not hear, and a Skip topic button shows where they come up. Never skipped by itself."
+          : left.length
+            ? `Not checked yet for: ${left.join(", ")}.`
+            : topicsHere.length
+              ? "A Skip topic button shows at these places."
+              : "None of your muted topics came up."}
+      </div>
+      {topicsHere.map((t) => (
+        <button key={t.startMs} className="ai-time" onClick={() => player.seekTo(t.startMs)}>
+          <span className="time">{formatClock(t.startMs)}</span> {t.label} ({formatClock(t.endMs - t.startMs)})
+        </button>
+      ))}
+      {muted.length > 0 && (
+        <button className="chip" disabled={busy("topics")} onClick={() => void make("topics")}>
+          {busy("topics") ? "Working…" : ai.topics ? "Look again" : "Look for muted topics"}
+        </button>
+      )}
+      {err("topics") && <div className="error small">{err("topics")}</div>}
+      {topicText == null ? (
+        <button className="chip" onClick={() => setTopicText(muted.join(", "))}>
+          {muted.length ? "Edit my topics" : "Add topics"}
+        </button>
+      ) : (
+        <form
+          className="ai-ask"
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            store.updateDefaults({ mutedTopics: parseTopics(topicText) });
+            setTopicText(null);
+          }}
+        >
+          <input autoFocus value={topicText} aria-label="Muted topics, separated by commas" placeholder="e.g. election, spoilers for Severance" onChange={(ev) => setTopicText(ev.target.value)} />
+          <button className="chip" type="submit">
+            Save
+          </button>
+        </form>
+      )}
 
       <h5>Chapters</h5>
       <div className="muted small">

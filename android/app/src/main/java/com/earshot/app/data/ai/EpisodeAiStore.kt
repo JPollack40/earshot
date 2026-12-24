@@ -22,6 +22,12 @@ data class EpisodeAiState(
     val summary: EpisodeSummary? = null,
     val ads: List<AdSpan>? = null,
     val mentions: List<Mention>? = null,
+    /** Phase 19 (A6): what the episode was checked for, and where it comes up. */
+    val topics: MutedTopics.Result? = null,
+    /** Phase 19 (A7): the preview's passages: made from the transcript, else the feed's own clips. */
+    val highlights: List<Highlight>? = null,
+    /** True when [highlights] are the feed's own clips. */
+    val highlightsFromFeed: Boolean = false,
 )
 
 /**
@@ -44,6 +50,14 @@ class EpisodeAiStore(private val app: EarshotApp) {
         }
 
     suspend fun ads(episodeId: String): List<AdSpan> = dao.get(episodeId, AiKinds.ADS)?.let { parseAds(it.dataJson) }.orEmpty()
+
+    /** Phase 19 (A6): what the episode was checked for and where it comes up; null = not checked. */
+    suspend fun topics(episodeId: String): MutedTopics.Result? = dao.get(episodeId, AiKinds.TOPICS)?.let { parseTopics(it.dataJson) }
+
+    /** Phase 19 (A7): the preview's passages, made or the feed's own clips; empty when there are none yet. */
+    suspend fun highlights(episodeId: String): List<Highlight> =
+        dao.get(episodeId, AiKinds.HIGHLIGHTS)?.let { parseHighlights(it.dataJson) }?.ifEmpty { null }
+            ?: dao.get(episodeId, AiKinds.SOUNDBITES)?.let { parseHighlights(it.dataJson) }.orEmpty()
 
     /** Generated chapters (the chapter loader's last resort). */
     suspend fun chapters(episodeId: String): List<Chapter> =
@@ -70,7 +84,8 @@ class EpisodeAiStore(private val app: EarshotApp) {
                     .put("episodeId", episode.id)
                     .put("kind", kind)
                     .put("title", episode.title)
-                    .put("podcast", podcastTitle),
+                    .put("podcast", podcastTitle)
+                    .apply { if (kind == AiKinds.TOPICS) put("topics", JSONArray(com.earshot.app.data.Settings.mutedTopics(app).value)) },
                 readTimeoutMs = 180_000,
             )
             val data = res.optJSONObject("data") ?: throw IllegalStateException(res.optString("error").ifBlank { "No answer" })
@@ -177,6 +192,8 @@ class EpisodeAiStore(private val app: EarshotApp) {
             if (dao.get(episode.id, AiKinds.CHAPTERS) != null) add(AiKinds.CHAPTERS)
             if (dao.get(episode.id, AiKinds.SUMMARY) != null) add(AiKinds.SUMMARY)
             if (dao.get(episode.id, AiKinds.MENTIONS) != null) add(AiKinds.MENTIONS)
+            if (dao.get(episode.id, AiKinds.TOPICS) != null && com.earshot.app.data.Settings.mutedTopics(app).value.isNotEmpty()) add(AiKinds.TOPICS)
+            if (dao.get(episode.id, AiKinds.HIGHLIGHTS) != null) add(AiKinds.HIGHLIGHTS)
         }
         for (kind in kinds) {
             try {
@@ -209,6 +226,9 @@ class EpisodeAiStore(private val app: EarshotApp) {
                 AiKinds.SUMMARY -> s.copy(summary = parseSummary(r.dataJson, r.model))
                 AiKinds.ADS -> s.copy(ads = parseAds(r.dataJson))
                 AiKinds.MENTIONS -> s.copy(mentions = parseMentions(r.dataJson))
+                AiKinds.TOPICS -> s.copy(topics = parseTopics(r.dataJson))
+                AiKinds.HIGHLIGHTS -> parseHighlights(r.dataJson).let { if (it.isEmpty()) s else s.copy(highlights = it, highlightsFromFeed = false) }
+                AiKinds.SOUNDBITES -> if (s.highlights != null) s else parseHighlights(r.dataJson).let { if (it.isEmpty()) s else s.copy(highlights = it, highlightsFromFeed = true) }
                 else -> s
             }
         }
@@ -247,6 +267,38 @@ class EpisodeAiStore(private val app: EarshotApp) {
                 if (name.isEmpty()) null else Mention(o.optLong("at"), name, o.optString("type").ifBlank { "other" }, o.optString("note").trim())
             }.sortedBy { it.atMs }
         }.getOrDefault(emptyList())
+
+        fun parseTopics(json: String): MutedTopics.Result? = runCatching {
+            val o = JSONObject(json)
+            val asked = o.optJSONArray("asked") ?: JSONArray()
+            val a = o.optJSONArray("topics") ?: JSONArray()
+            MutedTopics.Result(
+                (0 until asked.length()).map { asked.optString(it) }.filter { it.isNotBlank() },
+                (0 until a.length()).mapNotNull { i ->
+                    val t = a.optJSONObject(i) ?: return@mapNotNull null
+                    val s = t.optLong("start")
+                    val e = t.optLong("end")
+                    val label = t.optString("label").trim()
+                    if (e > s && label.isNotEmpty()) AdSpan(s, e, label, AdSpan.TOPIC) else null
+                }.sortedBy { it.startMs },
+            )
+        }.getOrNull()
+
+        fun parseHighlights(json: String): List<Highlight> = runCatching {
+            val a = JSONObject(json).optJSONArray("highlights") ?: JSONArray()
+            (0 until a.length()).mapNotNull { i ->
+                val o = a.optJSONObject(i) ?: return@mapNotNull null
+                val s = o.optLong("start")
+                val e = o.optLong("end")
+                if (e > s) Highlight(s, e, o.optString("label").trim()) else null
+            }.sortedBy { it.startMs }
+        }.getOrDefault(emptyList())
+
+        /** The stored shape of [highlights], as the "ai" function saves it. */
+        fun highlightsJson(highlights: List<Highlight>): String = JSONObject().put(
+            "highlights",
+            JSONArray().apply { highlights.forEach { put(JSONObject().put("start", it.startMs).put("end", it.endMs).put("label", it.label)) } },
+        ).toString()
 
         fun parseAds(json: String): List<AdSpan> = runCatching {
             val a = JSONObject(json).optJSONArray("ads") ?: JSONArray()

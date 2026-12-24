@@ -456,6 +456,7 @@ fun SettingsScreen(vm: AppViewModel) {
                     { com.earshot.app.data.ai.AdSkip.label(it) },
                 ) { vm.updateAdSkip(it) }
                 divider()
+                PhraseSkipSettings(vm, divider) // phase 19: Skip intro, Muted topics
             }
 
             if (show("Notes folder")) {

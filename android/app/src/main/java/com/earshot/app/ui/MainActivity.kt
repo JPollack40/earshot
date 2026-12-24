@@ -384,6 +384,8 @@ fun EarshotRoot(vm: AppViewModel) {
         )
     }
 
+    com.earshot.app.ui.screens.HighlightsDoneDialog(vm) // phase 19 (A7)
+
     // Row 39 (J2, lab): after an episode finished, one question about a skip that looked like an ad.
     val adQuestion by vm.adQuestion.collectAsStateWithLifecycle()
     val labCtx = androidx.compose.ui.platform.LocalContext.current

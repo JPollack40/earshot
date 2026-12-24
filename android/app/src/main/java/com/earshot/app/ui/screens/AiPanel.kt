@@ -43,20 +43,65 @@ import com.earshot.app.data.db.EpisodeWithPodcast
 import com.earshot.app.ui.AppViewModel
 import com.earshot.app.ui.formatClock
 
-/** "Skip ad" (phase 11): shown while a found ad plays, when ads are set to show a button. */
+/**
+ * "Skip ad" (phase 11): shown while a found ad plays, when ads are set to show a button. Phase 19: also "Skip intro"
+ * for the show's usual intro, "Skip topic" for a muted topic, and the controls of a highlights preview.
+ */
 @Composable
 fun SkipAdChip(vm: AppViewModel, modifier: Modifier = Modifier) {
+    HighlightsChip(vm, modifier)
     val ad by vm.currentAd.collectAsStateWithLifecycle()
     val a = ad ?: return
+    val to = if (a.endMs >= AdSkip.TO_END) "the end" else formatClock(a.endMs)
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         AssistChip(
             onClick = vm::skipAd,
-            label = { Text("Skip ad: ${a.label} (to ${if (a.endMs >= AdSkip.TO_END) "the end" else formatClock(a.endMs)})") },
+            label = { Text(if (a.type == com.earshot.app.data.ai.AdSpan.INTRO) "${a.action} (to $to)" else "${a.action}: ${a.label} (to $to)") },
             leadingIcon = { Icon(Icons.Filled.FastForward, null, Modifier.size(18.dp)) },
             colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
             modifier = Modifier.padding(vertical = 2.dp),
         )
     }
+}
+
+/** Phase 19 (A7): "Highlight 2 of 6", with Keep playing from here and Stop, while a preview plays. */
+@Composable
+private fun HighlightsChip(vm: AppViewModel, modifier: Modifier) {
+    val preview by vm.player.highlights.collectAsStateWithLifecycle()
+    val now by vm.nowPlaying.collectAsStateWithLifecycle()
+    val h = preview?.takeIf { it.episodeId == now.episodeId } ?: return
+    val i = com.earshot.app.data.ai.HighlightsPlan.index(h.ranges, now.positionMs)
+    Column(modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            "Highlight ${i + 1} of ${h.ranges.size}" + h.ranges.getOrNull(i)?.label?.takeIf { it.isNotEmpty() }?.let { ": $it" }.orEmpty(),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 2,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AssistChip(onClick = vm.player::keepFromHighlights, label = { Text("Keep playing from here") })
+            AssistChip(onClick = vm.player::stopHighlights, label = { Text("Stop") })
+        }
+    }
+}
+
+/** Phase 19 (A7): the highlights played to the end: play the episode, queue it, or leave it. */
+@Composable
+fun HighlightsDoneDialog(vm: AppViewModel) {
+    val done by vm.player.highlightsDone.collectAsStateWithLifecycle()
+    val d = done ?: return
+    AlertDialog(
+        onDismissRequest = vm.player::clearHighlightsDone,
+        title = { Text("That was the highlights") },
+        text = { Text("Do you want the whole of \u201C${d.title}\u201D? Your place in it hasn't moved.") },
+        confirmButton = { TextButton(onClick = { vm.afterHighlights(d.episodeId, play = true) }) { Text("Play it") } },
+        dismissButton = {
+            Row {
+                TextButton(onClick = vm.player::clearHighlightsDone) { Text("No thanks") }
+                TextButton(onClick = { vm.afterHighlights(d.episodeId, play = false) }) { Text("Add to queue") }
+            }
+        },
+    )
 }
 
 /**
@@ -168,6 +213,60 @@ fun AiDialog(vm: AppViewModel, item: EpisodeWithPodcast, onDismiss: () -> Unit) 
                     busy = busy(AiKinds.MENTIONS),
                 ) { vm.generateAi(item, AiKinds.MENTIONS) }
                 vm.aiErrors["$id|${AiKinds.MENTIONS}"]?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+
+                // ---- Highlights (phase 19, A7) ----
+                Section("Highlights")
+                Text(
+                    when {
+                        ai.highlights == null -> "Plays only the key passages, about 5 minutes in all. Your place in the episode doesn't move."
+                        ai.highlightsFromFeed -> "The show's own clips from this episode."
+                        else -> "The key passages, back to back. Your place in the episode doesn't move."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                ai.highlights.orEmpty().forEach { h -> TimeRow(h.startMs, "${h.label.ifEmpty { "Highlight" }} (${formatClock(h.endMs - h.startMs)})", jump) }
+                MakeButton(label = "Play the highlights", busy = vm.makingHighlights == id) { vm.playHighlights(item, onStarted = onDismiss) }
+                if (ai.highlights != null) {
+                    MakeButton(
+                        label = if (ai.highlightsFromFeed) "Pick them from the transcript instead" else "Pick them again",
+                        busy = vm.makingHighlights == id,
+                    ) { vm.playHighlights(item, again = true, onStarted = onDismiss) }
+                }
+                vm.highlightsError?.takeIf { it.first == id }?.let { Text(it.second, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+
+                // ---- Usual intro (phase 19, A5) ----
+                val intro by vm.intro.collectAsStateWithLifecycle()
+                if (intro.isNotEmpty()) {
+                    Section("Usual intro")
+                    Text("Words this show repeats at the start of its episodes. A Skip intro button shows there.", style = MaterialTheme.typography.bodySmall)
+                    intro.forEach { s -> TimeRow(s.startMs, "To ${formatClock(s.endMs)}", jump) }
+                }
+
+                // ---- Muted topics (phase 19, A6) ----
+                val muted by vm.mutedTopics.collectAsStateWithLifecycle()
+                Section("Muted topics")
+                if (muted.isEmpty()) {
+                    Text("Name topics in Settings > AI from transcripts, and a Skip topic button shows where they come up.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    val checked = ai.topics
+                    val found = com.earshot.app.data.ai.MutedTopics.active(checked, muted)
+                    val left = com.earshot.app.data.ai.MutedTopics.unchecked(muted, checked?.asked.orEmpty())
+                    Text(
+                        when {
+                            checked == null -> "Not checked yet for: ${muted.joinToString()}."
+                            left.isNotEmpty() -> "Not checked yet for: ${left.joinToString()}."
+                            found.isEmpty() -> "None of your muted topics came up."
+                            else -> "A Skip topic button shows at these places."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    found.forEach { s -> TimeRow(s.startMs, "${s.label} (${formatClock(s.endMs - s.startMs)})", jump) }
+                    MakeButton(
+                        label = if (checked == null) "Look for muted topics" else "Look again",
+                        busy = busy(AiKinds.TOPICS),
+                    ) { vm.generateAi(item, AiKinds.TOPICS) }
+                    vm.aiErrors["$id|${AiKinds.TOPICS}"]?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                }
 
                 // ---- Chapters ----
                 Section("Chapters")

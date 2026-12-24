@@ -27,7 +27,8 @@ import kotlinx.coroutines.CancellationException
  * notification. For the playing episode, in order, skipping what's already there:
  *  1. a timed transcript: the feed's own (free) if it has one, else Deepgram (Transcribe);
  *  2. generated chapters (Gemini), whose "Ad break" / "Sponsor" chapters also count as found ads;
- *  3. Find ads (Gemini), which then wins over the chapters' ad breaks.
+ *  3. Find ads (Gemini), which then wins over the chapters' ad breaks;
+ *  4. the muted topics (phase 19, Gemini), when she has any this episode hasn't been checked for.
  * Runs in the background with a notification, so it carries on with the screen off. A failed step
  * doesn't stop the next one when that one can still run. Ends with a notification saying what it did.
  */
@@ -87,6 +88,20 @@ class AiSweepWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             } catch (e: Exception) {
                 Log.w(TAG, "AI sweep: $kind failed for $title", e)
                 problems += "$label: ${e.message ?: e}"
+            }
+        }
+
+        val muted = com.earshot.app.data.Settings.mutedTopics(app).value
+        if (com.earshot.app.data.ai.MutedTopics.unchecked(muted, app.ai.topics(id)?.asked.orEmpty()).isNotEmpty()) {
+            try {
+                runCatching { setForeground(foregroundInfo(title, "Looking for muted topics")) }
+                app.ai.generate(episode, item.podcastTitle, AiKinds.TOPICS)
+                done += "muted topics"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "AI sweep: muted topics failed for $title", e)
+                problems += "muted topics: ${e.message ?: e}"
             }
         }
 

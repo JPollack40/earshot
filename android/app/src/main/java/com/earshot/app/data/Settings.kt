@@ -208,6 +208,50 @@ object Settings {
         prefs(context).edit { putString("ad_skip", mode) }
     }
 
+    // ---- Phase 19: the Skip intro button (A5) and muted topics (A6), synced in the same settings row ----
+
+    private var skipIntroFlow: MutableStateFlow<Boolean>? = null
+    private var mutedTopicsFlow: MutableStateFlow<List<String>>? = null
+
+    fun skipIntro(context: Context): StateFlow<Boolean> = skipIntroState(context).asStateFlow()
+
+    private fun skipIntroState(context: Context): MutableStateFlow<Boolean> = synchronized(this) {
+        skipIntroFlow ?: MutableStateFlow(prefs(context).getBoolean("skip_intro", true)).also { skipIntroFlow = it }
+    }
+
+    fun mutedTopics(context: Context): StateFlow<List<String>> = mutedTopicsState(context).asStateFlow()
+
+    private fun mutedTopicsState(context: Context): MutableStateFlow<List<String>> = synchronized(this) {
+        mutedTopicsFlow ?: MutableStateFlow(com.earshot.app.data.ai.MutedTopics.parse(prefs(context).getString("muted_topics", "") ?: ""))
+            .also { mutedTopicsFlow = it }
+    }
+
+    fun setSkipIntro(context: Context, on: Boolean) {
+        applyRemoteSkipIntro(context, on)
+        markPlaybackChanged(context)
+    }
+
+    fun setMutedTopics(context: Context, topics: List<String>) {
+        applyRemoteMutedTopics(context, topics)
+        markPlaybackChanged(context)
+    }
+
+    private fun markPlaybackChanged(context: Context) {
+        prefs(context).edit { putLong("playback_changed_at", System.currentTimeMillis()).putBoolean("playback_dirty", true) }
+    }
+
+    /** Changed on another device (called with [applyRemotePlayback]). */
+    fun applyRemoteSkipIntro(context: Context, on: Boolean) {
+        skipIntroState(context).value = on
+        prefs(context).edit { putBoolean("skip_intro", on) }
+    }
+
+    fun applyRemoteMutedTopics(context: Context, topics: List<String>) {
+        val clean = com.earshot.app.data.ai.MutedTopics.parse(topics.joinToString("\n"))
+        mutedTopicsState(context).value = clean
+        prefs(context).edit { putString("muted_topics", clean.joinToString("\n")) }
+    }
+
     // ---- Rewind after a pause or interruption (phase 13), synced in the same settings row ----
 
     private var resumeRewindFlow: MutableStateFlow<Boolean>? = null
