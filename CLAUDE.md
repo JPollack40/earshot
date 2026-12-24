@@ -32,7 +32,7 @@ there; don't copy it here. Treat its decisions as settled unless Serena changes 
 Tests in `web/tests/` (Vitest, mostly the shared vectors).
 
 **`supabase/`**: `migrations/NNN_*.sql` (run by hand, in order, in the SQL Editor; RLS on every table),
-`functions/<name>/index.ts` (Deno edge functions: `podcast-search`, `feed-proxy`, `transcribe`, `ai`,
+`functions/<name>/index.ts` (Deno edge functions: `podcast-search`, `feed-proxy`, `transcribe`, `speak`, `ai`,
 `browse`, `new-episodes`, `owner` (owner console), `handoff-push`, `friend-push`; deployed by pasting into the dashboard editor), `tests/` (sync rules in PGlite).
 See `supabase/README.md`.
 

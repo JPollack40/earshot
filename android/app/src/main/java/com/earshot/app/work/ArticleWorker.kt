@@ -24,10 +24,12 @@ import com.earshot.app.data.articles.AacEncoder
 import com.earshot.app.data.articles.Article
 import com.earshot.app.data.articles.ArticleText
 import com.earshot.app.data.articles.Articles
+import com.earshot.app.data.articles.CloudVoice
 import com.earshot.app.data.articles.Wav
 import com.earshot.app.data.db.Episode
 import com.earshot.app.data.db.Podcast
 import com.earshot.app.data.net.Http
+import com.earshot.app.data.sync.SupabaseException
 import com.earshot.app.data.transcript.Segment
 import com.earshot.app.playback.PlaybackService
 import kotlinx.coroutines.CancellationException
@@ -43,9 +45,9 @@ import kotlin.coroutines.resume
 
 /**
  * Phase 23: turns a shared web article into an episode of "Articles", read aloud by the phone's own
- * text-to-speech voice, and adds it to the end of the queue. The page is fetched once; reading it aloud
- * works offline. The audio is an .m4a file in the app's own storage (filesDir/articles), the transcript is
- * the article's paragraphs, each timed to the audio.
+ * text-to-speech voice or by the Deepgram one picked in Settings ([CloudVoice]), and adds it to the end of
+ * the queue. The page is fetched once; the phone's voice then works offline. The audio is an .m4a file in
+ * the app's own storage (filesDir/articles), the transcript is the article's paragraphs, each timed to the audio.
  */
 class ArticleWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
@@ -67,8 +69,8 @@ class ArticleWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 notifyDone("Couldn't read that page", "It has too little text (it may need a sign-in or an app).")
                 return Result.failure()
             }
-            make(app, id, url, article)
-            notifyDone("Article ready", "\"${article.title}\" is at the end of your queue and in New Episodes.")
+            val aboutVoice = make(app, id, url, article)
+            notifyDone("Article ready", listOfNotNull("\"${article.title}\" is at the end of your queue and in New Episodes.", aboutVoice).joinToString(" "))
             prune(app)
             shrinkOldOnes(app)
             Result.success()
@@ -85,27 +87,13 @@ class ArticleWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         }
     }
 
-    private suspend fun make(app: EarshotApp, id: String, url: String, article: Article) {
+    /** Makes the episode; returns a line about the voice for the notification, or null when there's nothing to say. */
+    private suspend fun make(app: EarshotApp, id: String, url: String, article: Article): String? {
         val dir = File(app.filesDir, DIR).apply { mkdirs() }
-        val parts = File(app.cacheDir, "article-parts").apply { deleteRecursively(); mkdirs() }
         val out = File(dir, "$id.wav")
-        val tts = openVoice(app)
         try {
-            val pieces = ArticleText.pieces(article.paragraphs, maxOf(500, minOf(TextToSpeech.getMaxSpeechInputLength() - 100, 3500)))
-            val segments = mutableListOf<Segment>()
-            var at = 0L
-            Wav.Writer(out).use { w ->
-                pieces.forEachIndexed { i, text ->
-                    runCatching { setForeground(foregroundInfo("Reading the article aloud", article.title, i, pieces.size)) }
-                    val part = File(parts, "$i.wav")
-                    speakToFile(tts, text, part)
-                    val ms = w.add(Wav.read(part.readBytes()))
-                    part.delete()
-                    segments += Segment(at, at + ms, text)
-                    at += ms
-                }
-                w.finish()
-            }
+            val cloud = readByCloud(app, article, out)
+            val read = cloud.read ?: readByPhone(app, id, article, out)
             runCatching { setForeground(foregroundInfo("Saving the article", article.title, 0, 0)) }
             val audio = smaller(out)
             val db = app.db
@@ -117,22 +105,82 @@ class ArticleWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                         podcastId = podcastId,
                         guid = url,
                         title = article.title,
-                        description = "Read aloud from ${article.site}, ${article.words} words.\n$url",
+                        description = "Read aloud from ${article.site}, ${article.words} words${cloud.voice?.let { v -> ", by ${v.name} (Deepgram)" }.orEmpty()}.\n$url",
                         pubDate = System.currentTimeMillis(),
                         audioUrl = Uri.fromFile(audio).toString(),
                         mimeType = mimeOf(audio),
-                        durationMs = at,
+                        durationMs = read.lengthMs,
                         imageUrl = article.imageUrl,
                     ),
                 ),
             )
-            app.transcripts.save(id, SOURCE, segments, timed = true)
+            app.transcripts.save(id, SOURCE, read.segments, timed = true)
             app.repository.queueLast(id)
             app.db.episodes().setInInbox(id, true) // Serena: articles go in the queue AND New Episodes (phone only, never synced)
+            cloud.voice?.let { CloudVoice.forget(app, it, cloudPieces(article)) }
+            return cloud.note
         } catch (e: Exception) {
             out.delete()
             File(dir, "$id.m4a").delete()
             throw e
+        }
+    }
+
+    /** What a voice made of the article: the paragraphs with their times, and the whole length. */
+    private class Reading(val segments: List<Segment>, val lengthMs: Long)
+
+    /** [read] is null when the phone's voice should read; [note] says why, or what the reading cost. */
+    private class CloudReading(val read: Reading?, val voice: CloudVoice.Voice?, val note: String?)
+
+    private fun cloudPieces(article: Article) = ArticleText.pieces(article.paragraphs, CloudVoice.PIECE_CHARS)
+
+    /** Reads [pieces] one after another into [out] with [speak], showing how far it is. */
+    private suspend fun read(article: Article, pieces: List<String>, out: File, speak: suspend (Int, String) -> Wav.Pcm): Reading {
+        val segments = mutableListOf<Segment>()
+        var at = 0L
+        Wav.Writer(out).use { w ->
+            pieces.forEachIndexed { i, text ->
+                runCatching { setForeground(foregroundInfo("Reading the article aloud", article.title, i, pieces.size)) }
+                val ms = w.add(speak(i, text))
+                segments += Segment(at, at + ms, text)
+                at += ms
+            }
+            w.finish()
+        }
+        return Reading(segments, at)
+    }
+
+    /**
+     * Read by the Deepgram voice picked in Settings > Articles. When that can't be done the phone's voice reads
+     * the whole article instead (never half and half). No signal is different: the work waits and tries again
+     * first, and the pieces already made are kept.
+     */
+    private suspend fun readByCloud(app: EarshotApp, article: Article, out: File): CloudReading {
+        val voice = CloudVoice.chosen(app) ?: return CloudReading(null, null, null)
+        val pieces = cloudPieces(article)
+        val chars = CloudVoice.chars(pieces)
+        if (app.sync.supabase.session.value == null) return CloudReading(null, null, "Read by the phone's voice, because you're signed out.")
+        if (chars > CloudVoice.MAX_CHARS) return CloudReading(null, null, "Read by the phone's voice, because it's very long.")
+        return try {
+            val read = read(article, pieces, out) { _, text -> CloudVoice.speak(app, voice, text) }
+            CloudReading(read, voice, "Read by ${voice.name}, ${CloudVoice.cost(chars)} of Deepgram credit.")
+        } catch (e: java.io.IOException) {
+            if (e !is SupabaseException && runAttemptCount < 2) throw e
+            Log.w(TAG, "The article voice failed, using the phone's", e)
+            CloudReading(null, null, "Read by the phone's voice, because ${voice.name} couldn't (${e.message ?: "no answer"}).")
+        }
+    }
+
+    private suspend fun readByPhone(app: EarshotApp, id: String, article: Article, out: File): Reading {
+        val parts = File(app.cacheDir, "article-parts/$id").apply { deleteRecursively(); mkdirs() } // its own: two articles can be made at once
+        val tts = openVoice(app)
+        try {
+            val pieces = ArticleText.pieces(article.paragraphs, maxOf(500, minOf(TextToSpeech.getMaxSpeechInputLength() - 100, 3500)))
+            return read(article, pieces, out) { i, text ->
+                val part = File(parts, "$i.wav")
+                speakToFile(tts, text, part)
+                Wav.read(part.readBytes()).also { part.delete() }
+            }
         } finally {
             tts.shutdown()
             parts.deleteRecursively()
@@ -148,7 +196,7 @@ class ArticleWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 feedUrl = Articles.FEED_URL,
                 title = Articles.TITLE,
                 author = "Read aloud on this phone",
-                description = "Web articles you shared to Earshot, read aloud by the phone's voice. They stay on this phone.",
+                description = "Web articles you shared to Earshot, read aloud. They stay on this phone.",
                 lastRefreshedAt = System.currentTimeMillis(),
                 complete = true, // no automatic refreshes
             ),

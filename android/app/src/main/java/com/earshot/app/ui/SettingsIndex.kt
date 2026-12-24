@@ -62,6 +62,7 @@ object SettingsIndex {
         g("Found ads", "AI from transcripts", "skip ad button ads"),
         g("Skip intro button", "AI from transcripts", "usual intro opening theme"),
         g("Muted topics", "AI from transcripts", "mute a topic spoilers election skip topic"),
+        g("Article voice", "Articles", "read aloud web page text to speech natural voice deepgram"),
         g("Notes folder", "Notes folder", "bookmarks markdown obsidian logseq export"),
         g("Backup and restore", "Car, backup and updates", "back up restore export library"),
         g("Weekly backup", "Car, backup and updates", "automatic scheduled backup folder"),
