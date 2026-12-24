@@ -375,12 +375,26 @@ def wait_for_library(which, titles, out, seconds=90):
         (out / f"{name}.png").write_bytes(run("adb", "exec-out", "screencap", "-p", check=False, binary=True))
 
 
+def pull(remote, local):
+    """Copies a file off the emulator. The connection sometimes drops halfway, which says nothing about the app."""
+    for attempt in range(1, 4):
+        try:
+            run("adb", "pull", remote, str(local))
+            return
+        except Failed as e:
+            if attempt == 3:
+                raise
+            print(f"Copying again (attempt {attempt} failed): {e}")
+            time.sleep(5)
+            run("adb", "wait-for-device")
+
+
 def pull_db(remote, local):
     for suffix in ("", "-wal"):
         target = Path(str(local) + suffix)
         target.unlink(missing_ok=True)
         if shell(f"ls {remote}{suffix}", check=False).endswith(suffix or ".db"):
-            run("adb", "pull", remote + suffix, str(target))
+            pull(remote + suffix, target)
     if not local.exists():
         raise Failed(f"{remote} isn't there")
     with closing(sqlite3.connect(local)) as db:
@@ -397,7 +411,7 @@ def seed_settings(work):
     local = work / "settings.xml"
     local.unlink(missing_ok=True)
     if shell(f"ls {SETTINGS}", check=False) == SETTINGS:
-        run("adb", "pull", SETTINGS, str(local))
+        pull(SETTINGS, local)
         root = ET.parse(local).getroot()
     else:
         owner = shell(f"stat -c %u:%g {DATA}")
@@ -417,7 +431,7 @@ def seed_settings(work):
 
 def read_settings(work):
     local = work / "settings-after.xml"
-    run("adb", "pull", SETTINGS, str(local))
+    pull(SETTINGS, local)
     return {e.get("name"): (e.tag, e.text if e.tag == "string" else e.get("value")) for e in ET.parse(local).getroot()}
 
 

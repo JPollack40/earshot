@@ -111,6 +111,7 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
     val title = item?.episode?.title ?: bookmarks.firstOrNull()?.episodeTitle ?: "Transcript"
     val podcastTitle = item?.podcastTitle ?: bookmarks.firstOrNull()?.podcastTitle.orEmpty()
     val state = transcribing[episodeId]
+    val book = com.earshot.app.data.books.Books.isBook(episodeId) // B4: text by the chapter
 
     // A feed transcript that isn't saved yet: fetch it now.
     LaunchedEffect(episodeId, item?.episode?.transcriptUrl) {
@@ -162,13 +163,13 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
                                 DropdownMenuItem(text = { Text("Export bookmarks (Markdown)") }, onClick = { menu = false; vm.exportEpisodeBookmarks(episodeId) })
                             }
                             if (transcript == null && item != null && state == null) {
-                                DropdownMenuItem(text = { Text("Transcribe") }, onClick = { menu = false; vm.transcribeWithGemini(episodeId) })
+                                DropdownMenuItem(text = { Text(if (book) "Choose chapters to transcribe" else "Transcribe") }, onClick = { menu = false; vm.transcribeWithGemini(episodeId) })
                             }
                             // Own transcript: the feed's can leave out the ads (Behind the Bastards), so make one
                             // with Deepgram from the real audio. It replaces the feed one; ads are found again.
                             if (transcript != null && item != null && (state == null || state is TranscribeState.Failed)) {
                                 DropdownMenuItem(
-                                    text = { Text(if (transcript.source == Transcripts.SOURCE_DEEPGRAM) "Transcribe again with Deepgram" else "Make my own transcript (Deepgram)") },
+                                    text = { Text(if (book) "Chapters, summaries and more" else if (transcript.source == Transcripts.SOURCE_DEEPGRAM) "Transcribe again with Deepgram" else "Make my own transcript (Deepgram)") },
                                     onClick = { menu = false; vm.transcribeWithGemini(episodeId) },
                                 )
                             }
@@ -190,6 +191,7 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
             }
             if (t == null) {
                 NoTranscript(
+                    book = book,
                     hasFeedTranscript = item?.episode?.transcriptUrl != null,
                     fetching = vm.fetchingTranscript || !loaded,
                     feedError = vm.feedTranscriptError,
@@ -222,6 +224,7 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
                 item(key = "source") {
                     Text(
                         Transcripts.sourceLabel(t.source) +
+                            (if (book) " · only the chapters you picked" else "") +
                             (if (!t.timed) " · no timings, so lines can't be played or followed" else " · tap a line to play from there") +
                             (if (podcastId != null) " · long-press a word to correct it" else ""),
                         style = MaterialTheme.typography.labelSmall,
@@ -440,6 +443,7 @@ private const val FIXED_TAG = "fixed"
 
 @Composable
 private fun NoTranscript(
+    book: Boolean,
     hasFeedTranscript: Boolean,
     fetching: Boolean,
     feedError: String?,
@@ -501,10 +505,11 @@ private fun NoTranscript(
                     Spacer(Modifier.height(4.dp))
                     Text(state.message, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.error)
                 } else {
-                    Text("No transcript for this episode", style = MaterialTheme.typography.titleMedium)
+                    Text(if (book) "No chapters transcribed yet" else "No transcript for this episode", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        if (inLibrary) "The podcast doesn't publish one. Deepgram can make one (uses your free credit; about a minute)."
+                        if (book && inLibrary) "Pick chapters of this book for Deepgram to transcribe. You see what it costs first, and the text stays on this phone."
+                        else if (inLibrary) "The podcast doesn't publish one. Deepgram can make one (uses your free credit; about a minute)."
                         else "This episode isn't in your library any more, so it can't be transcribed.",
                         style = MaterialTheme.typography.bodySmall,
                         textAlign = TextAlign.Center,
@@ -516,7 +521,7 @@ private fun NoTranscript(
                     Button(onClick = onTranscribe) {
                         Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (state is TranscribeState.Failed) "Try again" else "Transcribe")
+                        Text(if (state is TranscribeState.Failed) "Try again" else if (book) "Choose chapters" else "Transcribe")
                     }
                 }
             }

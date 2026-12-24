@@ -230,7 +230,9 @@ private fun EpisodeGroupHeader(vm: AppViewModel, episodeId: String, sample: Book
 private fun BookmarkRow(vm: AppViewModel, b: Bookmark, showEpisode: Boolean = false, onOpen: (LoadedTranscript?) -> Unit) {
     val transcript by remember(b.episodeId) { vm.transcript(b.episodeId) }.collectAsStateWithLifecycle(null)
     val book = Books.isBook(b.episodeId) || Books.keyOfRemote(b.episodeId) != null
-    val quote = transcript?.let { TranscriptFormat.quote(it.segments, it.timed, b.startMs, b.endMs) } ?: b.quote?.ifBlank { null }
+    // A book may be transcribed only up to the middle of this stretch, so its own words come first.
+    val own = b.quote?.ifBlank { null }
+    val quote = own.takeIf { book } ?: transcript?.let { TranscriptFormat.quote(it.segments, it.timed, b.startMs, b.endMs) } ?: own
     val title = b.title?.takeIf { it.isNotBlank() }
     var expanded by remember(b.id) { mutableStateOf(false) }
     val episode by remember(b.episodeId) { vm.episode(b.episodeId) }.collectAsStateWithLifecycle(null)

@@ -365,3 +365,19 @@ data class PodcastTerms(
     @ColumnInfo(defaultValue = "1") val dirty: Boolean = true,
     @ColumnInfo(defaultValue = "0") val changedAt: Long = System.currentTimeMillis(),
 )
+
+/**
+ * v22: the words of an audiobook part from [startMs] to [endMs], transcribed when asked, up to about 10
+ * minutes a row (a whole book in one row would be more than Android can read back at once).
+ * [segmentsJson] and [plain] are as in [Transcript]; an empty list is a stretch without speech. Book text
+ * is private: it stays on this phone and in the backups made here, and never syncs.
+ */
+@Entity(tableName = "book_texts", primaryKeys = ["episodeId", "startMs"])
+data class BookText(
+    val episodeId: String,
+    val startMs: Long,
+    val endMs: Long,
+    val segmentsJson: String,
+    val plain: String,
+    val createdAt: Long,
+)

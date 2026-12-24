@@ -110,6 +110,10 @@ fun HighlightsDoneDialog(vm: AppViewModel) {
  */
 @Composable
 fun AiDialog(vm: AppViewModel, item: EpisodeWithPodcast, onDismiss: () -> Unit) {
+    if (com.earshot.app.data.books.Books.isBook(item.episode.id)) {
+        BookAiDialog(vm, item, onDismiss)
+        return
+    }
     val ai by vm.ai.collectAsStateWithLifecycle()
     val running by vm.aiRunning.collectAsStateWithLifecycle()
     val adSkip by vm.adSkip.collectAsStateWithLifecycle()
@@ -331,7 +335,7 @@ fun AiDialog(vm: AppViewModel, item: EpisodeWithPodcast, onDismiss: () -> Unit) 
 }
 
 @Composable
-private fun Section(title: String) {
+internal fun Section(title: String) {
     Spacer(Modifier.height(14.dp))
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Spacer(Modifier.height(8.dp))
@@ -339,7 +343,7 @@ private fun Section(title: String) {
 }
 
 @Composable
-private fun TimeRow(atMs: Long, text: String, onJump: (Long) -> Unit) {
+internal fun TimeRow(atMs: Long, text: String, onJump: (Long) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable { onJump(atMs) }.padding(vertical = 4.dp),
         verticalAlignment = Alignment.Top,
@@ -354,7 +358,7 @@ private fun TimeRow(atMs: Long, text: String, onJump: (Long) -> Unit) {
  * its time, or greyed with "not found in the transcript" when it didn't. No mark from a function older than row 27.
  */
 @Composable
-private fun QuoteRow(q: AnswerQuote, onJump: (Long) -> Unit) {
+internal fun QuoteRow(q: AnswerQuote, onJump: (Long) -> Unit) {
     val missing = q.found == false
     Row(
         Modifier.fillMaxWidth().clickable { onJump(q.atMs) }.padding(vertical = 4.dp).alpha(if (missing) 0.5f else 1f),
@@ -386,7 +390,7 @@ private fun QuoteRow(q: AnswerQuote, onJump: (Long) -> Unit) {
 }
 
 @Composable
-private fun MakeButton(label: String, busy: Boolean, onClick: () -> Unit) {
+internal fun MakeButton(label: String, busy: Boolean, onClick: () -> Unit) {
     OutlinedButton(onClick = onClick, enabled = !busy, modifier = Modifier.padding(top = 6.dp)) {
         if (busy) {
             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
