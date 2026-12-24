@@ -8,8 +8,9 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(entities = [Podcast::class, Episode::class, Transcript::class, Bookmark::class, Playlist::class, Listen::class,
-    EpisodeAi::class],
-    version = AppDatabase.VERSION, exportSchema = false)
+    EpisodeAi::class, PodcastTerms::class, Jump::class, ActivityEntry::class],
+    // Row 25 (A3): the layout of each version is exported to android/app/schemas/ (see app/build.gradle.kts).
+    version = AppDatabase.VERSION, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun podcasts(): PodcastDao
     abstract fun episodes(): EpisodeDao
@@ -18,10 +19,13 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun playlists(): PlaylistDao
     abstract fun listens(): ListenDao
     abstract fun episodeAi(): EpisodeAiDao
+    abstract fun podcastTerms(): PodcastTermsDao
+    abstract fun jumps(): JumpDao
+    abstract fun activity(): ActivityDao
 
     companion object {
         /** The database version. Backups use it too, so a new version can't be forgotten there (phase 15). */
-        const val VERSION = 12
+        const val VERSION = 17
 
         /** v2: episodes.downloadedAt, used to expire old downloads. Existing downloads are backfilled by the cleanup. */
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -179,12 +183,97 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v13 (row 28): Smart Speed strength per show (B11), the feed's ETag / Last-Modified (K2), the
+         * enclosure size and "updated audio" time (A19, A6), and the audio length a transcript was made
+         * from (A18). New columns only, all nullable or with a default; nothing existing changes.
+         */
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE podcasts ADD COLUMN smartSpeedStrength TEXT")
+                db.execSQL("ALTER TABLE podcasts ADD COLUMN feedEtag TEXT")
+                db.execSQL("ALTER TABLE podcasts ADD COLUMN feedLastModified TEXT")
+                db.execSQL("ALTER TABLE episodes ADD COLUMN enclosureBytes INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE episodes ADD COLUMN audioUpdatedAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE transcripts ADD COLUMN audioDurationMs INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /**
+         * v14 (row 33, E1 and E2): a new table for each show's Names and terms and word fixes. Nothing
+         * existing changes.
+         */
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `podcast_terms` (`feedUrl` TEXT NOT NULL, `termsJson` TEXT, " +
+                        "`fixesJson` TEXT NOT NULL, `dirty` INTEGER NOT NULL DEFAULT 1, " +
+                        "`changedAt` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`feedUrl`))",
+                )
+            }
+        }
+
+        /**
+         * v15 (row 34, B2): the jump record, a new table `jumps` on the phone only. Nothing existing
+         * changes.
+         */
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `jumps` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`episodeId` TEXT NOT NULL, `at` INTEGER NOT NULL, `fromMs` INTEGER NOT NULL, " +
+                        "`toMs` INTEGER NOT NULL, `cause` TEXT NOT NULL, `device` TEXT NOT NULL)",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_jumps_episodeId` ON `jumps` (`episodeId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_jumps_at` ON `jumps` (`at`)")
+            }
+        }
+
+        /**
+         * v16 (row 35): the activity log of automatic actions (D1, this phone only) and each show's own
+         * "counts as finished" threshold (B4; null = the app-wide setting). A new table and one nullable
+         * column; nothing existing changes.
+         */
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `activity` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`at` INTEGER NOT NULL, `kind` TEXT NOT NULL, `text` TEXT NOT NULL, `detail` TEXT, " +
+                        "`episodeIds` TEXT NOT NULL, `undo` TEXT, `undoneAt` INTEGER NOT NULL)",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_activity_at` ON `activity` (`at`)")
+                db.execSQL("ALTER TABLE podcasts ADD COLUMN finishThresholdMs INTEGER")
+            }
+        }
+
+        /**
+         * Row 36 (v17): episodes.starred (D10). Pinned shows' own order (D16) uses the existing
+         * podcasts.sortOrder column, so nothing else changes.
+         */
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE episodes ADD COLUMN starred INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /** Every migration, oldest first (a test checks they join up to [VERSION]). */
+        val ALL_MIGRATIONS: Array<Migration> get() = arrayOf(
+            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
+            MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
+            MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17,
+        )
+
         /** Episodes published within this window are uploaded even without listening state. */
         const val RECENT_MS = 60L * 24 * 60 * 60 * 1000
 
-        fun build(context: Context): AppDatabase =
-            Room.databaseBuilder(context, AppDatabase::class.java, "earshot.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+        /**
+         * Opens the database file [name] in the app's databases folder. Row 25: a restore opens the
+         * backup under another name first ([com.earshot.app.data.LibrarySafety.RESTORE_TRIAL_DB]), so
+         * its upgrade runs on a scratch copy. The app itself opens through LibrarySafety.open.
+         */
+        fun build(context: Context, name: String = "earshot.db"): AppDatabase =
+            Room.databaseBuilder(context, AppDatabase::class.java, name)
+                .addMigrations(*ALL_MIGRATIONS)
                 // Upgrades must always migrate (subscriptions live here). Only a downgrade, which
                 // only happens when installing an older dev build, may start from scratch.
                 .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)

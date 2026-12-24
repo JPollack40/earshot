@@ -1,0 +1,21 @@
+{
+  "about": "Row 27 (A11): where a sync pull starts. OVERLAP_MS = 180000, OVERLAP_MAX_REVS = 1000. Steps run in order from an empty cursor; 'from' checks pullFrom, 'after' records a pull (at = when it started, highest = highest rev it saw or 0) and checks the cursor afterwards.",
+  "steps": [
+    { "op": "from", "expect": 0 },
+    { "op": "after", "at": 0, "highest": 5000, "complete": true, "floor": 0, "top": 5000, "checkpoints": [[0, 5000]] },
+    { "op": "from", "expect": 4000, "note": "a first sync isn't fetched again in full: at most 1000 numbers back" },
+    { "op": "after", "at": 60000, "highest": 5003, "complete": true, "floor": 0, "top": 5003, "checkpoints": [[0, 5000], [60000, 5003]] },
+    { "op": "from", "expect": 4003 },
+    { "op": "after", "at": 200000, "highest": 5003, "complete": true, "floor": 5000, "top": 5003, "checkpoints": [[60000, 5003]], "note": "the pull at 0 is 3 minutes old: everything up to 5000 is trusted" },
+    { "op": "from", "expect": 5000, "note": "asks again for 5001-5003, a row numbered there but committed late still comes in" },
+    { "op": "after", "at": 300000, "highest": 0, "complete": true, "floor": 5003, "top": 5003, "checkpoints": [], "note": "nothing new: once trusted, an idle device asks again for nothing" },
+    { "op": "from", "expect": 5003 },
+    { "op": "after", "at": 310000, "highest": 5100, "complete": false, "floor": 5003, "top": 5100, "checkpoints": [[310000, 5100]], "note": "progress saved after a page" },
+    { "op": "after", "at": 310000, "highest": 5200, "complete": true, "floor": 5003, "top": 5200, "checkpoints": [[310000, 5200]] },
+    { "op": "from", "expect": 5003 },
+    { "op": "after", "at": 400000, "highest": 5300, "complete": false, "floor": 5003, "top": 5300, "checkpoints": [[310000, 5200], [400000, 5300]], "note": "an unfinished pull trusts nothing new, even 3 minutes later" },
+    { "op": "from", "expect": 5003 },
+    { "op": "after", "at": 600000, "highest": 5300, "complete": true, "floor": 5300, "top": 5300, "checkpoints": [] },
+    { "op": "from", "expect": 5300 }
+  ]
+}

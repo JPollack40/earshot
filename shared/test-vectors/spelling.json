@@ -1,0 +1,108 @@
+{
+  "about": "Row 33 (E1, E2): transcript spelling. Phone: data/transcript/Spelling.kt; web: src/spelling.ts.",
+  "cleanWord": [
+    { "in": "Ruse,", "out": "Ruse" },
+    { "in": "\"Nasser.\"", "out": "Nasser" },
+    { "in": "Ruse's", "out": "Ruse" },
+    { "in": "Ruse’s?", "out": "Ruse" },
+    { "in": "(Latif)", "out": "Latif" },
+    { "in": "it's", "out": "it" },
+    { "in": "...", "out": "" },
+    { "in": "Café", "out": "Café" },
+    { "in": "GPT-4", "out": "GPT-4" }
+  ],
+  "count": [
+    { "text": "Kevin Ruse and I. Ruse said, \"Ruse!\"", "from": "Ruse", "n": 3 },
+    { "text": "ruse RUSE Ruse", "from": "Ruse", "n": 3 },
+    { "text": "Ruseman and Peruse and Rusel", "from": "Ruse", "n": 0 },
+    { "text": "Ruse's book, Ruse’s show", "from": "Ruse", "n": 2 },
+    { "text": "Ruse-like", "from": "Ruse", "n": 1 },
+    { "text": "Kevin  Ruse\nKevin Ruse, kevin ruse", "from": "Kevin Ruse", "n": 3 },
+    { "text": "Kevin Rusey", "from": "Kevin Ruse", "n": 0 },
+    { "text": "Latif Naser, Latif naser.", "from": " latif   naser ", "n": 2 },
+    { "text": "anything", "from": "", "n": 0 },
+    { "text": "Ruse2 Ruse 2", "from": "Ruse", "n": 1 },
+    { "text": "Cafés and Café", "from": "Café", "n": 1 }
+  ],
+  "apply": [
+    {
+      "name": "one word, punctuation kept",
+      "text": "I'm Kevin Ruse, and Ruse's here.",
+      "fixes": [{ "from": "Ruse", "to": "Roose" }],
+      "pieces": [
+        { "t": "I'm Kevin ", "o": null },
+        { "t": "Roose", "o": "Ruse" },
+        { "t": ", and ", "o": null },
+        { "t": "Roose", "o": "Ruse" },
+        { "t": "'s here.", "o": null }
+      ]
+    },
+    {
+      "name": "the longer fix wins",
+      "text": "Casey Neuton and Neuton",
+      "fixes": [{ "from": "Neuton", "to": "Newton" }, { "from": "Casey Neuton", "to": "Casey Newton" }],
+      "pieces": [
+        { "t": "Casey Newton", "o": "Casey Neuton" },
+        { "t": " and ", "o": null },
+        { "t": "Newton", "o": "Neuton" }
+      ]
+    },
+    {
+      "name": "a case-only fix leaves already-right text alone",
+      "text": "radiolab and Radiolab",
+      "fixes": [{ "from": "radiolab", "to": "Radiolab" }],
+      "pieces": [
+        { "t": "Radiolab", "o": "radiolab" },
+        { "t": " and Radiolab", "o": null }
+      ]
+    },
+    {
+      "name": "no whole word, no change",
+      "text": "Peruse the Ruses",
+      "fixes": [{ "from": "Ruse", "to": "Roose" }],
+      "pieces": [{ "t": "Peruse the Ruses", "o": null }]
+    },
+    {
+      "name": "replaced text isn't matched again",
+      "text": "Lateef",
+      "fixes": [{ "from": "Lateef", "to": "Latif Lateef" }, { "from": "Latif", "to": "X" }],
+      "pieces": [{ "t": "Latif Lateef", "o": "Lateef" }]
+    },
+    {
+      "name": "fixes that do nothing are ignored",
+      "text": "Hello there",
+      "fixes": [{ "from": " ", "to": "x" }, { "from": "Hello", "to": "Hello" }, { "from": "there", "to": "  " }],
+      "pieces": [{ "t": "Hello there", "o": null }]
+    },
+    { "name": "empty text", "text": "", "fixes": [{ "from": "a", "to": "b" }], "pieces": [] }
+  ],
+  "suggest": [
+    {
+      "title": "Hard Fork",
+      "author": "The New York Times",
+      "people": ["Kevin Roose", "Casey Newton"],
+      "out": ["Kevin Roose", "Casey Newton", "The New York Times", "Hard Fork"]
+    },
+    {
+      "title": "Radiolab",
+      "author": "WNYC Studios",
+      "people": ["Lulu Miller", "Latif Nasser", "latif nasser"],
+      "out": ["Lulu Miller", "Latif Nasser", "WNYC Studios", "Radiolab"]
+    },
+    {
+      "title": "Some Show",
+      "author": "Ann Lee, Bo Diaz & Cy Moe and Dee Fox; X",
+      "people": [],
+      "out": ["Ann Lee", "Bo Diaz", "Cy Moe", "Dee Fox", "Some Show"]
+    },
+    { "title": " ", "author": "", "people": [" - "], "out": [] }
+  ],
+  "keyterms": [
+    {
+      "terms": ["Kevin Roose", "Casey Newton", "Hard Fork"],
+      "fixes": [{ "from": "Ruse", "to": "Roose" }, { "from": "Neuton", "to": "casey newton" }],
+      "people": ["Sam Altman", "kevin roose"],
+      "out": ["Kevin Roose", "Casey Newton", "Hard Fork", "Roose", "Sam Altman"]
+    }
+  ]
+}

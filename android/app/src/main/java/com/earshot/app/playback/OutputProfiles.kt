@@ -73,6 +73,9 @@ object OutputProfiles {
         prefs(context).edit { putBoolean(KEY_ON, value) }
     }
 
+    /** Row 39 (J5): sets [output]'s profile (after she said Yes to a level memory suggestion). */
+    fun setProfile(context: Context, output: Output, profile: AudioProfile) = saveProfiles(context, profileFlow(context).value + (output to profile))
+
     fun forget(context: Context, output: Output) = saveProfiles(context, profileFlow(context).value - output)
 
     /** Marks a Bluetooth device (by name) as earbuds, a speaker or a car. */
@@ -106,10 +109,12 @@ object OutputProfiles {
         }
         val n = change(effectiveNow(context))
         saveProfiles(context, profileFlow(context).value + (_current.value to AudioProfile(n.speed, n.smartSpeed, n.voiceBoost)))
-        // Skip lengths aren't per output: those still go to the defaults.
+        // Skip lengths and Smart Speed's strength (row 28) aren't per output: those still go to the defaults.
         val d = Settings.playbackDefaults(context).value
-        if (n.skipBackMs != d.skipBackMs || n.skipForwardMs != d.skipForwardMs) {
-            Settings.updatePlaybackDefaults(context) { it.copy(skipBackMs = n.skipBackMs, skipForwardMs = n.skipForwardMs) }
+        if (n.skipBackMs != d.skipBackMs || n.skipForwardMs != d.skipForwardMs || n.smartSpeedStrength != d.smartSpeedStrength) {
+            Settings.updatePlaybackDefaults(context) {
+                it.copy(skipBackMs = n.skipBackMs, skipForwardMs = n.skipForwardMs, smartSpeedStrength = n.smartSpeedStrength)
+            }
         }
     }
 

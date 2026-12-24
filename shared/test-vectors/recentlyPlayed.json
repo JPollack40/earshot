@@ -1,0 +1,308 @@
+{
+ "note": "Row 34 (D2). Times in ms; days are UTC midnights in these cases (the apps use local time). A stretch counts on the day it started.",
+ "listens": [
+  {
+   "episode": "e1",
+   "title": "The Election, Part 1",
+   "podcast": "The Daily",
+   "feed": "https://example.com/the.xml",
+   "started": 1795766400000,
+   "ended": 1795767600000,
+   "listened": 1200000,
+   "from": 0,
+   "to": 1200000,
+   "device": "phone"
+  },
+  {
+   "episode": "e1",
+   "title": "The Election, Part 1",
+   "podcast": "The Daily",
+   "feed": "https://example.com/the.xml",
+   "started": 1795802400000,
+   "ended": 1795804200000,
+   "listened": 1800000,
+   "from": 1200000,
+   "to": 2400000,
+   "device": "car"
+  },
+  {
+   "episode": "e2",
+   "title": "AI Week",
+   "podcast": "Hard Fork",
+   "feed": "https://example.com/hard.xml",
+   "started": 1795806000000,
+   "ended": 1795806600000,
+   "listened": 600000,
+   "from": 0,
+   "to": 600000,
+   "device": "phone"
+  },
+  {
+   "episode": "e1",
+   "title": "The Election, Part 1",
+   "podcast": "The Daily",
+   "feed": "https://example.com/the.xml",
+   "started": 1795849200000,
+   "ended": 1795849800000,
+   "listened": 600000,
+   "from": 2400000,
+   "to": 2900000,
+   "device": "web"
+  },
+  {
+   "episode": "e3",
+   "title": "Curb Cuts",
+   "podcast": "99% Invisible",
+   "feed": "https://example.com/99%.xml",
+   "started": 1795640400000,
+   "ended": 1795642800000,
+   "listened": 2400000,
+   "from": 0,
+   "to": 2400000,
+   "device": "phone"
+  },
+  {
+   "episode": "e4",
+   "title": "Don’t Panic",
+   "podcast": "Radiolab",
+   "feed": "https://example.com/radiolab.xml",
+   "started": 1795856400000,
+   "ended": 1795857300000,
+   "listened": 900000,
+   "from": 300000,
+   "to": 1200000,
+   "device": "car"
+  }
+ ],
+ "cases": [
+  {
+   "query": "",
+   "days": [
+    {
+     "day": 1795824000000,
+     "episodes": [
+      {
+       "id": "e4",
+       "last": 1795857300000,
+       "position": 1200000,
+       "furthest": 1200000,
+       "listened": 900000,
+       "devices": [
+        "car"
+       ]
+      },
+      {
+       "id": "e1",
+       "last": 1795849800000,
+       "position": 2900000,
+       "furthest": 2900000,
+       "listened": 600000,
+       "devices": [
+        "web"
+       ]
+      }
+     ]
+    },
+    {
+     "day": 1795737600000,
+     "episodes": [
+      {
+       "id": "e2",
+       "last": 1795806600000,
+       "position": 600000,
+       "furthest": 600000,
+       "listened": 600000,
+       "devices": [
+        "phone"
+       ]
+      },
+      {
+       "id": "e1",
+       "last": 1795804200000,
+       "position": 2400000,
+       "furthest": 2400000,
+       "listened": 3000000,
+       "devices": [
+        "car",
+        "phone"
+       ]
+      }
+     ]
+    },
+    {
+     "day": 1795564800000,
+     "episodes": [
+      {
+       "id": "e3",
+       "last": 1795642800000,
+       "position": 2400000,
+       "furthest": 2400000,
+       "listened": 2400000,
+       "devices": [
+        "phone"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "query": "daily",
+   "days": [
+    {
+     "day": 1795824000000,
+     "episodes": [
+      {
+       "id": "e1",
+       "last": 1795849800000,
+       "position": 2900000,
+       "furthest": 2900000,
+       "listened": 600000,
+       "devices": [
+        "web"
+       ]
+      }
+     ]
+    },
+    {
+     "day": 1795737600000,
+     "episodes": [
+      {
+       "id": "e1",
+       "last": 1795804200000,
+       "position": 2400000,
+       "furthest": 2400000,
+       "listened": 3000000,
+       "devices": [
+        "car",
+        "phone"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "query": "  DON'T  ",
+   "days": [
+    {
+     "day": 1795824000000,
+     "episodes": [
+      {
+       "id": "e4",
+       "last": 1795857300000,
+       "position": 1200000,
+       "furthest": 1200000,
+       "listened": 900000,
+       "devices": [
+        "car"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "query": "hard fork ai",
+   "days": [
+    {
+     "day": 1795737600000,
+     "episodes": [
+      {
+       "id": "e2",
+       "last": 1795806600000,
+       "position": 600000,
+       "furthest": 600000,
+       "listened": 600000,
+       "devices": [
+        "phone"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "query": "invisible cuts",
+   "days": [
+    {
+     "day": 1795564800000,
+     "episodes": [
+      {
+       "id": "e3",
+       "last": 1795642800000,
+       "position": 2400000,
+       "furthest": 2400000,
+       "listened": 2400000,
+       "devices": [
+        "phone"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "query": "nothing like this",
+   "days": []
+  }
+ ],
+ "howFar": [
+  {
+   "position": 2400000,
+   "duration": 3720000,
+   "played": false,
+   "out": "40 of 62 min"
+  },
+  {
+   "position": 3680000,
+   "duration": 3720000,
+   "played": false,
+   "out": "Finished"
+  },
+  {
+   "position": 60000,
+   "duration": 3720000,
+   "played": true,
+   "out": "Finished"
+  },
+  {
+   "position": 2462000,
+   "duration": 0,
+   "played": false,
+   "out": "to 41:02"
+  },
+  {
+   "position": 3725000,
+   "duration": 0,
+   "played": false,
+   "out": "to 1:02:05"
+  }
+ ],
+ "open": [
+  {
+   "index": 0,
+   "day": 1795564800000,
+   "yesterday": 1795737600000,
+   "out": true
+  },
+  {
+   "index": 1,
+   "day": 1795737600000,
+   "yesterday": 1795737600000,
+   "out": true
+  },
+  {
+   "index": 1,
+   "day": 1795564800000,
+   "yesterday": 1795737600000,
+   "out": false
+  },
+  {
+   "index": 2,
+   "day": 1795478400000,
+   "yesterday": 1795737600000,
+   "out": false
+  }
+ ]
+}

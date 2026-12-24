@@ -58,6 +58,7 @@ import com.earshot.app.data.PlaybackDefaults
 import com.earshot.app.data.PlaybackPrefs
 import com.earshot.app.data.Settings
 import com.earshot.app.data.db.Podcast
+import com.earshot.app.playback.SmartSpeedStrength
 import com.earshot.app.playback.skipLengthName
 import com.earshot.app.playback.skipLengthShort
 import com.earshot.app.ui.FINE_SPEED_MAX
@@ -339,6 +340,14 @@ fun PodcastPlaybackDialog(
                     onPick = { v -> onChange { it.copy(smartSpeed = v) } },
                 )
                 divider()
+                // Row 28 (B11): this phone only.
+                ChoiceRow(
+                    "Smart Speed strength", "How much of each pause goes",
+                    SmartSpeedStrength.ofOrNull(podcast.smartSpeedStrength), listOf(null) + SmartSpeedStrength.entries,
+                    label = { it?.label ?: "Default (${defaults.smartSpeedStrength.label})" },
+                    onPick = { v -> onChange { it.copy(smartSpeedStrength = v?.key) } },
+                )
+                divider()
                 ChoiceRow(
                     "Voice Boost", "Evens out loudness", podcast.voiceBoost, listOf(null, true, false),
                     label = { it?.let(::onOff) ?: "Default (${onOff(defaults.voiceBoost)})" },
@@ -355,6 +364,14 @@ fun PodcastPlaybackDialog(
                     "Skip forward", null, podcast.skipForwardMs, listOf(null) + Settings.SKIP_CHOICES_MS,
                     label = { it?.let(::skipLengthName) ?: "Default (${skipLengthName(defaults.skipForwardMs)})" },
                     onPick = { v -> onChange { it.copy(skipForwardMs = v) } },
+                )
+                divider()
+                // Row 35 (B4): this phone only.
+                ChoiceRow(
+                    "Counts as finished", "Leaving it with this little left marks it played",
+                    podcast.finishThresholdMs, listOf<Long?>(null) + com.earshot.app.data.FinishRule.CHOICES_MS,
+                    label = { it?.let(com.earshot.app.data.FinishRule::label) ?: "Default (${com.earshot.app.data.FinishRule.label(defaults.finishThresholdMs)})" },
+                    onPick = { v -> onChange { it.copy(finishThresholdMs = v) } },
                 )
             }
         },

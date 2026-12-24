@@ -1,0 +1,23 @@
+{
+  "about": "Row 35 (B4): does leaving an episode at positionMs of durationMs, with thresholdMs (0 = at the end only), count as finishing it? Never before halfway, never for an unknown length or position. Phone: FinishRule.countsAsFinished; web: src/finish.ts countsAsFinished.",
+  "cases": [
+    { "name": "end only, 3 s left", "positionMs": 3597000, "durationMs": 3600000, "thresholdMs": 0, "finished": false },
+    { "name": "30 s, 20 s left", "positionMs": 3580000, "durationMs": 3600000, "thresholdMs": 30000, "finished": true },
+    { "name": "30 s, exactly 30 s left", "positionMs": 3570000, "durationMs": 3600000, "thresholdMs": 30000, "finished": true },
+    { "name": "30 s, 31 s left", "positionMs": 3569000, "durationMs": 3600000, "thresholdMs": 30000, "finished": false },
+    { "name": "2 min, 1:20 left", "positionMs": 3520000, "durationMs": 3600000, "thresholdMs": 120000, "finished": true },
+    { "name": "10 min credits roll, 9 min left", "positionMs": 3060000, "durationMs": 3600000, "thresholdMs": 600000, "finished": true },
+    { "name": "5 min, 6 min left", "positionMs": 3240000, "durationMs": 3600000, "thresholdMs": 300000, "finished": false },
+    { "name": "short trailer, 5 min threshold, just started", "positionMs": 10000, "durationMs": 180000, "thresholdMs": 300000, "finished": false },
+    { "name": "short trailer, 5 min threshold, past halfway", "positionMs": 95000, "durationMs": 180000, "thresholdMs": 300000, "finished": true },
+    { "name": "unknown length", "positionMs": 3580000, "durationMs": 0, "thresholdMs": 600000, "finished": false },
+    { "name": "not started", "positionMs": 0, "durationMs": 60000, "thresholdMs": 600000, "finished": false }
+  ],
+  "effective": [
+    { "app": 0, "show": null, "out": 0 },
+    { "app": 120000, "show": null, "out": 120000 },
+    { "app": 120000, "show": 0, "out": 0 },
+    { "app": 0, "show": 600000, "out": 600000 },
+    { "app": -5, "show": null, "out": 0 }
+  ]
+}

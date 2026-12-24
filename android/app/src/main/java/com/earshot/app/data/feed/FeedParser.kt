@@ -40,6 +40,8 @@ data class ParsedEpisode(
     val season: Int? = null,
     val episodeNo: Double? = null,
     val persons: List<Person> = emptyList(),
+    /** Row 28: the enclosure's length attribute in bytes (0 when missing or not a number). */
+    val enclosureBytes: Long = 0,
 )
 
 /** Streaming RSS parser covering plain RSS 2.0, iTunes tags and the Podcasting 2.0 namespace. */
@@ -71,6 +73,7 @@ object FeedParser {
         var pubDate = 0L
         var audioUrl: String? = null
         var mimeType: String? = null
+        var enclosureBytes = 0L
         var durationMs = 0L
         var imageUrl: String? = null
         var chaptersUrl: String? = null
@@ -99,6 +102,7 @@ object FeedParser {
                 season = season,
                 episodeNo = episodeNo,
                 persons = persons.toList(),
+                enclosureBytes = enclosureBytes,
             )
         }
     }
@@ -139,6 +143,7 @@ object FeedParser {
                             "enclosure" -> if (cur.audioUrl == null) {
                                 cur.audioUrl = p.getAttributeValue(null, "url")?.trim()?.takeIf { it.isNotEmpty() }
                                 cur.mimeType = p.getAttributeValue(null, "type")
+                                cur.enclosureBytes = p.getAttributeValue(null, "length")?.trim()?.toLongOrNull()?.coerceAtLeast(0) ?: 0
                             }
                         }
                         NS_CONTENT -> if (name == "encoded") cur.contentEncoded = readText(p)

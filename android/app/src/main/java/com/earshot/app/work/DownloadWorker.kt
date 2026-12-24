@@ -40,6 +40,21 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val app = applicationContext as EarshotApp
         val dao = app.db.episodes()
         val episode = dao.get(id) ?: return Result.failure()
+        // Row 26 (A6): an HLS playlist would be saved as a tiny text "episode", and a video would pull
+        // the whole video to play its sound. Refuse both (streaming a video still plays its sound),
+        // except a video she said to download anyway after seeing its size (row 28).
+        com.earshot.app.playback.MediaSupport.of(episode.audioUrl, episode.mimeType)?.takeIf { kind ->
+            !(kind == com.earshot.app.playback.MediaSupport.Kind.VIDEO && Settings.videoDownloadAllowed(app, id))
+        }?.let { kind ->
+            android.util.Log.i("Earshot", "Not downloading \"${episode.title}\": $kind isn't supported")
+            dao.setDownload(id, DownloadState.FAILED, 0, null)
+            app.repository.logActivity(
+                com.earshot.app.data.ActivityLog.Kind.DOWNLOAD_FAILED,
+                "Couldn't download \u201C${episode.title.take(80)}\u201D: it is ${if (kind == com.earshot.app.playback.MediaSupport.Kind.VIDEO) "a video" else "a stream that can't be saved"} (it still streams)",
+                ids = listOf(id),
+            )
+            return Result.failure()
+        }
 
         // Android 12+ can refuse to start a foreground job while the app is in the background;
         // in that case the download just runs as a normal background job.
@@ -66,6 +81,14 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 Result.retry()
             } else {
                 dao.setDownload(id, DownloadState.FAILED, 0, null)
+                // Row 35 (D1): an automatic download (or one tapped earlier) that gave up after three tries.
+                app.repository.logActivity(
+                    com.earshot.app.data.ActivityLog.Kind.DOWNLOAD_FAILED,
+                    "The download of \u201C${episode.title.take(80)}\u201D failed after 3 tries" +
+                        (e.message?.takeIf { it.isNotBlank() }?.let { ": ${it.take(120)}" } ?: ""),
+                    ids = listOf(id),
+                    undo = com.earshot.app.data.ActivityLog.Undo.Download(listOf(id)),
+                )
                 Result.failure()
             }
         }

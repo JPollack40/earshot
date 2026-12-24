@@ -8,12 +8,14 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.LoadControl
+import com.earshot.app.data.net.Http
 import java.io.File
 
 /**
@@ -63,13 +65,24 @@ object StreamCache {
         .setTargetBufferBytes(TARGET_BUFFER_BYTES)
         .build()
 
+    /**
+     * Row 26 (A5): streams use the same network settings as downloads ([Http]): Earshot's own
+     * User-Agent (some hosts refuse a generic library name), redirects followed even from http to
+     * https (old feeds still list http addresses that redirect), and the same timeouts.
+     */
+    private fun httpFactory(): DataSource.Factory = DefaultHttpDataSource.Factory()
+        .setUserAgent(Http.USER_AGENT)
+        .setAllowCrossProtocolRedirects(true)
+        .setConnectTimeoutMs(Http.CONNECT_TIMEOUT_MS)
+        .setReadTimeoutMs(Http.READ_TIMEOUT_MS)
+
     /** Streams (http/https) go through the cache; files on the phone are read as they are. */
     fun dataSourceFactory(context: Context): DataSource.Factory {
         val app = context.applicationContext
-        val plain = DefaultDataSource.Factory(app)
+        val plain = DefaultDataSource.Factory(app, httpFactory())
         val cached = CacheDataSource.Factory()
             .setCache(cache(app))
-            .setUpstreamDataSourceFactory(DefaultDataSource.Factory(app))
+            .setUpstreamDataSourceFactory(DefaultDataSource.Factory(app, httpFactory()))
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         return DataSource.Factory { StreamOrLocalDataSource(cached.createDataSource(), plain.createDataSource()) }
     }

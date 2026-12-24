@@ -18,8 +18,10 @@ import android.media.AudioManager
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -39,6 +41,7 @@ import com.earshot.app.R
 import com.earshot.app.data.AdTrim
 import com.earshot.app.data.ai.AdSkip
 import com.earshot.app.data.ai.AdSpan
+import com.earshot.app.data.history.JumpCause
 import com.earshot.app.data.ai.AiKinds
 import com.earshot.app.data.ai.EpisodeAiStore
 import com.earshot.app.data.PlaybackPrefs
@@ -66,6 +69,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -103,6 +107,7 @@ class PlaybackService : MediaLibraryService() {
     private val app get() = application as EarshotApp
     private val repo get() = app.repository
     private val listening by lazy { ListeningLog(app) }
+    private val jumpLog by lazy { JumpLog(app) } // row 34 (B2)
 
     override fun onCreate() {
         super.onCreate()
@@ -138,12 +143,18 @@ class PlaybackService : MediaLibraryService() {
         player.addListener(listener)
         app.appScope.launch(Dispatchers.IO) { runCatching { StreamCache.dropStale(applicationContext) } }
         listening.finishOrphans()
+        jumpLog.trim()
+        // Row 25 (A17): a sleep timer running when Android stopped the app comes back with its time left.
+        app.player.restoreSleepTimer()
         skipPlayer = SkipLengthPlayer(player)
         skipPlayer.onJump = ::jumpTo
         skipPlayer.onNext = ::smartNext
         skipPlayer.snapBack = { raw, from -> snapToSentence(raw, from) }
+        // Row 26 (A4): the lock screen and the car show a plain sentence, not "Source error".
+        skipPlayer.friendlyError = { e -> PlaybackErrors.message(errorKind(e)) }
         prefs = PlaybackPrefs.resolve(Settings.playbackDefaults(this).value, null)
         player.setPlaybackSpeed(prefs.speed)
+        audio.strength = prefs.smartSpeedStrength // row 28 (B11), before the first audio is configured
 
         val openApp = PendingIntent.getActivity(
             this,
@@ -176,7 +187,10 @@ class PlaybackService : MediaLibraryService() {
 
         // Keep the player's copy of the queue up to date, without interrupting the playing episode.
         scope.launch {
-            repo.observeQueue().collect(::syncPlaylist)
+            repo.observeQueue().collect {
+                syncPlaylist(it)
+                updateQueueTitle(it)
+            }
         }
 
         // Android Auto caches browse lists: tell it when one changes. The database reports every
@@ -231,7 +245,7 @@ class PlaybackService : MediaLibraryService() {
                 list.associate { p ->
                     // What the car shows for each episode, minus the exact play position.
                     p.id to (listOf(p.name) + repo.selectPlaylistIds(PlaylistJson.parse(p.filtersJson), rows).map { id ->
-                        byId[id]?.let { "$id|${it.played}|${it.positionMs > 0}|${it.downloadState}|${it.title}" } ?: id
+                        byId[id]?.let { "$id|${it.played}|${it.positionMs > 0}|${it.downloadState}|${it.title}|${progressStep(it.positionMs, it.durationMs)}" } ?: id
                     })
                 }
             }
@@ -282,15 +296,14 @@ class PlaybackService : MediaLibraryService() {
             loadedEpisodeId
                 .flatMapLatest<String?, Pair<String?, List<AdSpan>>> { id ->
                     if (id == null) flowOf(null to emptyList())
-                    else app.db.episodeAi().observe(id).map { rows ->
+                    else app.db.episodeAi().observe(id).combine(com.earshot.app.data.labs.AdQuestions.markedAds(app)) { rows, marked ->
                         // Phase 14: Find ads wins; without it, the ad breaks in generated chapters.
-                        id to (
-                            rows.firstOrNull { it.kind == AiKinds.ADS }?.let { EpisodeAiStore.parseAds(it.dataJson) }
-                                ?: rows.firstOrNull { it.kind == AiKinds.CHAPTERS }?.let { r ->
-                                    AdSkip.fromChapters(EpisodeAiStore.parseChapters(r.dataJson).map { it.startMs to it.title })
-                                }
-                                ?: emptyList()
-                            )
+                        val found = rows.firstOrNull { it.kind == AiKinds.ADS }?.let { EpisodeAiStore.parseAds(it.dataJson) }
+                            ?: rows.firstOrNull { it.kind == AiKinds.CHAPTERS }?.let { r ->
+                                AdSkip.fromChapters(EpisodeAiStore.parseChapters(r.dataJson).map { it.startMs to it.title })
+                            }
+                        // Row 39 (J2): ads she confirmed after a skip count as found ads too.
+                        id to (com.earshot.app.data.labs.AdQuestions.merge(found, marked.filter { it.episodeId == id }) ?: emptyList())
                     }
                 }
                 .collect { (id, list) ->
@@ -313,6 +326,21 @@ class PlaybackService : MediaLibraryService() {
                     sentenceStarts = starts
                 }
         }
+        // Row 28 (A18): the audio length the loaded episode's transcript was made from, and where its speech ends.
+        scope.launch {
+            loadedEpisodeId
+                .flatMapLatest<String?, Triple<String?, Long, Long>> { id ->
+                    if (id == null) flowOf(Triple(null, 0L, 0L))
+                    else app.transcripts.observe(id).map { t ->
+                        Triple(id, t?.audioDurationMs ?: 0L, if (t != null && t.timed) t.segments.maxOfOrNull { it.endMs } ?: 0L else 0L)
+                    }
+                }
+                .collect { (id, madeFrom, lastEnd) ->
+                    transcriptFor = id
+                    transcriptMadeFromMs = madeFrom
+                    transcriptLastEndMs = lastEnd
+                }
+        }
         // Phase 24 (lab): the loaded episode's speaker-labelled segments, for per-speaker controls.
         scope.launch {
             loadedEpisodeId
@@ -331,6 +359,16 @@ class PlaybackService : MediaLibraryService() {
                 applySpeakerLab()
             }
         }
+        // Row 37 C9: the loaded episode's artwork colour, for the car's play button and progress bar.
+        scope.launch {
+            loadedEpisodeId.collect { id ->
+                if (!CarRows.ACCENT_FROM_ART) return@collect
+                val url = id?.let { repo.episodes.getWithPodcast(it) }?.artworkUrl
+                val rgb = url?.let { CarAccent.artRgb(this@PlaybackService, it) }
+                accent = if (id != null && rgb != null) id to rgb else null
+                updateCarAccent()
+            }
+        }
         // Phase 20 (C4): Finish by, checked when it's set and every 15 s while playing.
         scope.launch { app.player.finishBy.collect { checkFinishBy() } }
         // Phase 20 (C5): a push says another device took playback; check now instead of within 10 s.
@@ -344,6 +382,7 @@ class PlaybackService : MediaLibraryService() {
                 if (++ticks % (FinishByMath.CHECK_MS / 500).toInt() == 0 && player.isPlaying) checkFinishBy()
                 if (ticks % (Handoff.REPORT_MS / 500).toInt() == 0 && player.isPlaying) handoffReport(claim = false)
                 updateChapterArt()
+                updateCarAccent()
                 updateAdButton()
             }
         }
@@ -376,6 +415,15 @@ class PlaybackService : MediaLibraryService() {
         if (player.playbackParameters.speed != p.speed) player.setPlaybackSpeed(p.speed)
         checkFinishBy() // phase 20: Finish by works from the new speed
         if (player.skipSilenceEnabled != p.smartSpeed) player.skipSilenceEnabled = p.smartSpeed
+        // Row 28 (B11): a new strength takes effect when the player reconfigures its audio, which a quick
+        // Smart Speed off-and-on asks for (drained first, so there is no gap or fade).
+        if (audio.strength != p.smartSpeedStrength) {
+            audio.strength = p.smartSpeedStrength
+            if (p.smartSpeed) {
+                player.skipSilenceEnabled = false
+                player.skipSilenceEnabled = true
+            }
+        }
         audio.voiceBoost.enabled = p.voiceBoost
         skipPlayer.backMs = p.skipBackMs
         skipPlayer.forwardMs = p.skipForwardMs
@@ -383,6 +431,7 @@ class PlaybackService : MediaLibraryService() {
             refreshButtons()
         }
         if (old.speed != p.speed) {
+            updateQueueTitle(lastQueue) // row 37 C3: the title's hours are at this speed
             // The speed list and its row at the top of the Queue tab show the current speed.
             session?.notifyChildrenChanged(EpisodeMedia.SPEED, Settings.SPEED_CHOICES.size, null)
             scope.launch { session?.notifyChildrenChanged(EpisodeMedia.QUEUE, repo.episodes.getQueue().size + 1, null) }
@@ -423,6 +472,20 @@ class PlaybackService : MediaLibraryService() {
             .build()
         runCatching { player.replaceMediaItem(index, updated) }
             .onFailure { Log.w(TAG, "Chapter art: couldn't update the artwork", it) }
+    }
+
+    /** Row 37 C9: (episode id, artwork colour) for the loaded episode, once read. */
+    private var accent: Pair<String, Int>? = null
+
+    /** Puts the accent colours on the playing item (metadata only, so playback isn't interrupted). */
+    private fun updateCarAccent() {
+        val (id, rgb) = accent ?: return
+        val item = player.currentMediaItem ?: return
+        if (item.mediaId != id) return
+        val index = player.currentMediaItemIndex.takeIf { it >= 0 } ?: return
+        val updated = CarAccent.withAccent(item, rgb) ?: return
+        runCatching { player.replaceMediaItem(index, updated) }
+            .onFailure { Log.w(TAG, "Car accent: couldn't update the metadata", it) }
     }
 
     /** The chapter playing now (by title), for the Chapters row. */
@@ -474,7 +537,7 @@ class PlaybackService : MediaLibraryService() {
         }
         if (extra > 0 && ep.podcastAdTrim == AdTrim.START && pos < extra - 1_000) {
             Log.i(TAG, "Ad trim: skipping the first ${extra / 1000} s")
-            player.seekTo(extra)
+            seekFor(JumpCause.AD, extra)
             adTrimReportedFor = null
             reportAdTrim(id, "Skipped ${mmss(extra)} of inserted ads at the start")
             return
@@ -489,7 +552,7 @@ class PlaybackService : MediaLibraryService() {
             skippedJson = ep.episode.skippedChapters
             skipped = SkippedChapters.parse(skippedJson)
         }
-        if (ads.isNotEmpty() && adsFor == id && Settings.adSkip(app).value == AdSkip.AUTO) {
+        if (ads.isNotEmpty() && adsFor == id && adMode(id) == AdSkip.AUTO) {
             val to = AdSkip.skipTarget(ads, pos, adsSkipped)
             if (to != null) {
                 adsSkipped = adsSkipped + ads.filter { it.startMs in pos - 1..to }.map { it.startMs } +
@@ -499,7 +562,7 @@ class PlaybackService : MediaLibraryService() {
                     finishCurrent(id, playNext = true, atEnd = false)
                 } else {
                     Log.i(TAG, "Skipping ad: $pos -> $to ms")
-                    player.seekTo(to)
+                    seekFor(JumpCause.AD, to)
                 }
                 return
             }
@@ -510,7 +573,7 @@ class PlaybackService : MediaLibraryService() {
             finishCurrent(id, playNext = true, atEnd = false)
         } else {
             Log.i(TAG, "Skipping chapter: $pos -> $target ms")
-            player.seekTo(target)
+            seekFor(JumpCause.CHAPTER_SKIP, target)
         }
     }
 
@@ -636,7 +699,7 @@ class PlaybackService : MediaLibraryService() {
         sayAgainFor = id
         sayAgainUntil = pos
         player.setPlaybackSpeed(SAY_AGAIN_SPEED)
-        player.seekTo(from)
+        seekFor(JumpCause.SAY_AGAIN, from)
         if (!player.playWhenReady) player.play()
     }
 
@@ -736,7 +799,7 @@ class PlaybackService : MediaLibraryService() {
         // Phase 19: to a sentence start when there's one within 3 s more.
         val to = snapToSentence((from - back).coerceAtLeast(0), from, maxExtraMs = 3_000)
         Log.i(TAG, "Resume rewind: back ${back / 1000} s after ${(SystemClock.elapsedRealtime() - at) / 1000} s" + if (pausedByInterruption) " (interrupted)" else "")
-        player.seekTo(to)
+        seekFor(JumpCause.RESUME, to)
         pausedAt = 0L // the seek above isn't a listener's choice; nothing more to do
     }
 
@@ -753,6 +816,36 @@ class PlaybackService : MediaLibraryService() {
     private var bookmarkFlash = false
     private var bookmarkFlashJob: Job? = null
 
+    // ---- Row 28 (A18): ad times from another copy of the audio ----
+
+    private var transcriptFor: String? = null
+    private var transcriptMadeFromMs = 0L
+    private var transcriptLastEndMs = 0L
+    private var timingsReportedFor: String? = null
+
+    /**
+     * The ad mode for [id]: her setting, except that Automatic becomes the Skip ad button when this
+     * copy of the audio isn't the length the transcript was made from (the ads may sit elsewhere).
+     */
+    private fun adMode(id: String): String {
+        val mode = Settings.adSkip(app).value
+        if (mode != AdSkip.AUTO || transcriptFor != id) return mode
+        val played = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return mode
+        if (!com.earshot.app.data.transcript.TranscriptMatch.timingsOff(transcriptMadeFromMs, transcriptLastEndMs, played)) return mode
+        if (timingsReportedFor != id) {
+            timingsReportedFor = id
+            Log.i(TAG, "Ad times: transcript made from ${transcriptMadeFromMs} ms (speech to ${transcriptLastEndMs} ms), this copy $played ms: Skip ad button instead")
+            Toast.makeText(applicationContext, com.earshot.app.data.transcript.TranscriptMatch.NOTE, Toast.LENGTH_LONG).show()
+        }
+        return AdSkip.BUTTON
+    }
+
+    /** Row 34 (B2): a seek of the service's own, noted in the jump record with its [cause]. */
+    private fun seekFor(cause: String, toMs: Long) {
+        JumpHints.service(cause)
+        player.seekTo(toMs)
+    }
+
     private fun buttons() = PlayerButtons.all(prefs.skipBackMs, prefs.skipForwardMs, bookmarkFlash, skipAd = adNow != null)
 
     /** Phase 13: the found ad playing now when ads are on Manual (the car shows Skip ad), else null. */
@@ -760,7 +853,7 @@ class PlaybackService : MediaLibraryService() {
 
     private fun updateAdButton() {
         val id = player.currentMediaItem?.mediaId
-        val ad = if (id != null && adsFor == id && ads.isNotEmpty() && Settings.adSkip(app).value == AdSkip.BUTTON &&
+        val ad = if (id != null && adsFor == id && ads.isNotEmpty() && adMode(id) == AdSkip.BUTTON &&
             player.playbackState == Player.STATE_READY
         ) AdSkip.current(ads, player.currentPosition) else null
         if (ad != adNow) {
@@ -776,7 +869,7 @@ class PlaybackService : MediaLibraryService() {
         val to = AdSkip.skipTarget(ads, player.currentPosition) ?: return
         val duration = player.duration
         Log.i(TAG, "Skip ad (button): ${player.currentPosition} -> $to ms")
-        if (duration > 0 && to >= duration - 500) finishCurrent(id, playNext = true, atEnd = false) else player.seekTo(to)
+        if (duration > 0 && to >= duration - 500) finishCurrent(id, playNext = true, atEnd = false) else seekFor(JumpCause.AD, to)
         updateAdButton()
     }
 
@@ -792,7 +885,7 @@ class PlaybackService : MediaLibraryService() {
         val to = AdSkip.nextTarget(ads, pos) ?: return false
         val duration = player.duration
         Log.i(TAG, "Smart Next: in an ad at $pos ms, jumping to ${if (to >= AdSkip.TO_END) "the end" else "$to ms"}")
-        if (to >= AdSkip.TO_END || (duration > 0 && to >= duration - 500)) finishCurrent(id, playNext = true, atEnd = false) else player.seekTo(to)
+        if (to >= AdSkip.TO_END || (duration > 0 && to >= duration - 500)) finishCurrent(id, playNext = true, atEnd = false) else seekFor(JumpCause.AD, to)
         updateAdButton()
         return true
     }
@@ -803,7 +896,9 @@ class PlaybackService : MediaLibraryService() {
         if (!schedule.inWindow(java.time.LocalDateTime.now())) return
         if (app.player.sleepTimer.value != SleepTimer.Off) return
         Log.i(TAG, "Automatic sleep timer: ${SleepSchedule.minutesLabel(schedule.minutes)}")
-        if (schedule.minutes == 0) app.player.sleepAtEndOfEpisode() else app.player.setSleepTimer(schedule.minutes)
+        val id = player.currentMediaItem?.mediaId
+        val pos = player.currentPosition.coerceAtLeast(0)
+        if (schedule.minutes == 0) app.player.sleepAtEndOfEpisode(id, pos) else app.player.setSleepTimer(schedule.minutes, id, pos)
     }
 
     /** Bookmarks the playing moment (Bookmark button in Android Auto or the notification). */
@@ -857,7 +952,7 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun trackTimeSaved() {
         val now = SystemClock.elapsedRealtime()
-        val frames = audio.silence.skippedFrames
+        val frames = audio.getSkippedOutputFrameCount()
         // The count restarts from zero when the audio is flushed (seeks, new episode).
         val newFrames = if (frames >= lastSkippedFrames) frames - lastSkippedFrames else frames
         lastSkippedFrames = frames
@@ -912,8 +1007,162 @@ class PlaybackService : MediaLibraryService() {
     private fun inCar(): Boolean =
         session?.connectedControllers?.any { it.packageName == ANDROID_AUTO_PACKAGE } == true
 
+    // ---- Row 26 (A4): playback errors are caught, retried, then explained ----
+
+    /** Episode the retries below count for, and how many automatic retries it has had. */
+    private var errorEpisodeId: String? = null
+    private var errorRetries = 0
+    private var retryJob: Job? = null
+    /** When playback last started (elapsed realtime), to tell a stream that played a while from one failing at once. */
+    private var playingSince = 0L
+
+    private fun isOnline(): Boolean {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return true
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun errorKind(e: PlaybackException): PlaybackErrors.Kind {
+        val unsupported = player.currentMediaItem?.mediaMetadata?.extras?.getBoolean(EpisodeMedia.EXTRA_UNSUPPORTED) == true
+        val status = (e.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+        return PlaybackErrors.classify(e.errorCode, status, unsupported, isOnline())
+    }
+
+    /**
+     * The player stopped on an error (it is now idle, keeping its place). A dropped connection or a busy
+     * server is retried twice from the same place (after 3 s, then 8 s); after that, or for any other
+     * error, she gets one sentence with the next step: a toast, a message with Retry in the app, and
+     * the same sentence on the lock screen and in the car (see [SkipLengthPlayer.friendlyError]).
+     * Pressing play again (phone, car or earbuds) prepares the player and tries again.
+     */
+    private fun onPlaybackError(error: PlaybackException) {
+        val id = player.currentMediaItem?.mediaId
+        val now = SystemClock.elapsedRealtime()
+        // A different episode, or one that had been playing a good while: start counting again.
+        if (id != errorEpisodeId || (playingSince > 0 && now - playingSince > RETRY_RESET_MS)) {
+            errorEpisodeId = id
+            errorRetries = 0
+        }
+        playingSince = 0L
+        val kind = errorKind(error)
+        Log.w(TAG, "Playback error ${error.errorCodeName} ($kind) on $id, retries so far $errorRetries", error)
+        scope.launch { savePosition() }
+        if (PlaybackErrors.shouldRetry(kind, errorRetries)) {
+            val wait = PlaybackErrors.retryDelayMs(errorRetries)
+            errorRetries++
+            retryJob?.cancel()
+            retryJob = scope.launch {
+                delay(wait)
+                if (player.playerError != null && player.currentMediaItem?.mediaId == id) {
+                    Log.i(TAG, "Playback: retry $errorRetries of ${PlaybackErrors.MAX_RETRIES}")
+                    player.prepare()
+                }
+            }
+            return
+        }
+        val text = PlaybackErrors.message(kind)
+        // Row 28 (A4, second step): in the car, after the retries, carry on with the next downloaded episode.
+        if (inCar() && id != null) {
+            scope.launch {
+                val queue = repo.episodes.getQueue()
+                val nextId = PlaybackErrors.nextDownloaded(queue.map { it.episode.id to isDownloaded(it) }, id)
+                val next = queue.firstOrNull { it.episode.id == nextId }
+                if (next == null) {
+                    showPlaybackError(text, kind)
+                    return@launch
+                }
+                Log.i(TAG, "Playback error in the car: moving on to downloaded \"${next.episode.title}\"")
+                val moved = PlaybackErrors.movedOnMessage(next.episode.title)
+                Toast.makeText(applicationContext, moved, Toast.LENGTH_LONG).show()
+                app.player.reportIssue(PlaybackIssue(moved, canRetry = false))
+                repo.logActivity(com.earshot.app.data.ActivityLog.Kind.CAR_MOVED_ON, moved, ids = listOf(next.episode.id))
+                errorRetries = 0
+                repo.queueFirst(next.episode.id)
+                load(next, EpisodeMedia.startPosition(next), play = true)
+            }
+            reportPlaybackError(error, kind, id)
+            return
+        }
+        showPlaybackError(text, kind)
+        reportPlaybackError(error, kind, id)
+    }
+
+    // ---- Row 35 (B5): the muted-playback guard ----
+
+    private val mutedGuard = MutedGuard()
+    private var volumeJob: Job? = null
+
+    /** While playing (not in the car, setting on), checks the media volume once a second. */
+    private fun watchVolume(isPlaying: Boolean) {
+        volumeJob?.cancel()
+        volumeJob = null
+        mutedGuard.reset()
+        if (!isPlaying || !Settings.mutedGuard(app).value) return
+        volumeJob = scope.launch {
+            while (true) {
+                delay(1_000)
+                if (!player.isPlaying || inCar()) {
+                    mutedGuard.reset()
+                    continue
+                }
+                val muted = runCatching {
+                    audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0 || audioManager.isStreamMute(AudioManager.STREAM_MUSIC)
+                }.getOrDefault(false)
+                val id = player.currentMediaItem?.mediaId
+                val back = mutedGuard.sample(SystemClock.elapsedRealtime(), muted, id, player.currentPosition) ?: continue
+                mutedPause(id ?: continue, back)
+                break
+            }
+        }
+    }
+
+    /** Pauses, goes back to where the sound stopped and says why (notification, banner, activity log). */
+    private suspend fun mutedPause(id: String, backMs: Long) {
+        volumeJob = null // pausing below stops the watch; this coroutine must not cancel itself
+        val title = player.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty()
+        Log.i(TAG, "Muted guard: volume at zero, pausing \"$title\" and going back to $backMs ms")
+        player.pause()
+        seekFor(JumpCause.RESUME, backMs) // row 34 jump record: Earshot's own rewind
+        pausedAt = 0L // the rewind after a pause would move it again
+        val text = MutedGuard.message(title, backMs)
+        app.player.reportIssue(PlaybackIssue(text, canRetry = false))
+        MutedNotice.notify(applicationContext, text)
+        repo.logActivity(com.earshot.app.data.ActivityLog.Kind.MUTED_PAUSED, text, ids = listOf(id))
+    }
+
+    private fun isDownloaded(e: EpisodeWithPodcast): Boolean =
+        e.episode.downloadState == com.earshot.app.data.db.DownloadState.DONE && e.episode.localPath?.let { java.io.File(it).exists() } == true
+
+    private fun showPlaybackError(text: String, kind: PlaybackErrors.Kind) {
+        Toast.makeText(applicationContext, text, Toast.LENGTH_LONG).show()
+        val canRetry = kind == PlaybackErrors.Kind.NETWORK || kind == PlaybackErrors.Kind.SERVER || kind == PlaybackErrors.Kind.OTHER
+        app.player.reportIssue(PlaybackIssue(text, canRetry))
+    }
+
+    private fun reportPlaybackError(error: PlaybackException, kind: PlaybackErrors.Kind, id: String?) {
+        // Not every dead zone: only errors worth a look go to her own problem reports.
+        if (kind != PlaybackErrors.Kind.NETWORK && kind != PlaybackErrors.Kind.SERVER) {
+            val title = player.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty()
+            val trace = Log.getStackTraceString(error)
+            app.appScope.launch(Dispatchers.IO) {
+                runCatching {
+                    val row = com.earshot.app.data.CrashReports.report(
+                        app, "report", "Playback error: ${error.errorCodeName} ($kind)", trace, "",
+                        "Episode: $title ($id)", System.currentTimeMillis(),
+                    )
+                    com.earshot.app.data.CrashReports.saveProblemReport(app, row)
+                }
+            }
+        }
+    }
+
     private val listener = object : Player.Listener {
+        override fun onPlayerError(error: PlaybackException) = onPlaybackError(error)
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying && playingSince == 0L) playingSince = SystemClock.elapsedRealtime()
+            watchVolume(isPlaying) // row 35 (B5)
+            levelSession(isPlaying) // row 39 (J5, lab)
             if (!isPlaying) {
                 listening.finish()
                 scope.launch { savePosition() }
@@ -931,6 +1180,13 @@ class PlaybackService : MediaLibraryService() {
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
             // A seek or skip while paused means the listener chose where to carry on: don't rewind from there.
             if (!player.isPlaying) pausedAt = 0L
+            // Row 34 (B2): every seek within the playing episode goes into the jump record.
+            if (reason == Player.DISCONTINUITY_REASON_SEEK && oldPosition.mediaItemIndex == newPosition.mediaItemIndex) {
+                val id = newPosition.mediaItem?.mediaId
+                if (!id.isNullOrEmpty() && id == oldPosition.mediaItem?.mediaId) {
+                    jumpLog.onSeek(id, oldPosition.positionMs, newPosition.positionMs, inCar())
+                }
+            }
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
@@ -946,6 +1202,11 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // Row 26 (A4): her own press of play or pause cancels a pending retry and resets the count.
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                retryJob?.cancel()
+                errorRetries = 0
+            }
             // Phase 17: the automatic sleep timer, on a press of play (not buffering or focus coming back).
             if (playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) autoSleepTimer()
             // Phase 20 (C5): starting to play here takes playback from the web or another phone.
@@ -983,10 +1244,25 @@ class PlaybackService : MediaLibraryService() {
         finishingId = id
         finishingAt = now
         // Read now: the app side also resets the sleep timer when it sees the end.
-        val stopHere = app.player.sleepTimer.value == SleepTimer.EndOfEpisode
+        val timer = app.player.sleepTimer.value
+        val stopHere = timer == SleepTimer.EndOfEpisode
+        // Row 25 (A17): an episode that plays to its end under a running sleep timer was probably slept
+        // through. It leaves the queue but isn't marked played or archived (and keeps its download)
+        // until she answers "Did you hear the end?" in the app.
+        val hold = SleepHold.shouldHold(atEnd, timer)
+        val resumeMs = if (hold) SleepHold.resumePosition(id, SleepHold.savedTimer(app)) else 0L
+        val meta = player.currentMediaItem?.takeIf { it.mediaId == id }?.mediaMetadata
         if (stopHere) app.player.setSleepTimer(null)
         scope.launch {
-            repo.setPlayed(id, true) // also leaves the queue
+            if (hold) {
+                Log.i(TAG, "Ended under the sleep timer, held for confirmation: $id")
+                repo.removeFromQueue(id)
+                repo.episodes.savePosition(id, resumeMs, System.currentTimeMillis())
+                SleepHold.hold(app, HeldEpisode(id, meta?.title?.toString().orEmpty(), meta?.artist?.toString().orEmpty(), resumeMs))
+            } else {
+                repo.setPlayed(id, true) // also leaves the queue
+                afterFinished(id) // row 39: the ad question (lab) and the Listened tick
+            }
             repo.dripNext(id) // phase 20 (B3): a serial's next episode joins the front of the queue
             if (driveSince > 0) player.currentMediaItem?.takeIf { it.mediaId == id }?.mediaMetadata?.title?.toString()?.let { driveFinished += it }
             if (player.currentMediaItem?.mediaId == id) {
@@ -1011,6 +1287,71 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    /**
+     * Row 39, after episode [id] finished (never while it plays): J2 (lab) looks for one skip to ask about, and
+     * I7 ticks it in its sender's Sent list when it was sent to her and she opted in.
+     */
+    private fun afterFinished(id: String) {
+        app.appScope.launch {
+            try {
+                if (com.earshot.app.data.labs.Labs.on(app, com.earshot.app.data.labs.Labs.AD_QUESTIONS)) askAboutSkips(id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Ad question: couldn't look at the skips", e)
+            }
+            com.earshot.app.data.social.FinishedTick.sweep(app)
+        }
+    }
+
+    private suspend fun askAboutSkips(id: String) {
+        val q = com.earshot.app.data.labs.AdQuestions
+        if (q.alreadyAsked(app, id)) return
+        val ep = repo.episodes.getWithPodcast(id) ?: return
+        val jumps = app.db.jumps().forEpisode(id).map { com.earshot.app.data.history.JumpEntry(it.at, it.fromMs, it.toMs, it.cause) }
+        val ads = app.ai.observe(id).first().ads.orEmpty() // found and marked
+        val span = q.pick(jumps, ads, q.answered(app, id)) ?: return
+        val podcastId = ep.episode.podcastId
+        val hint = q.hintText(ep.podcastTitle, q.markedAds(app).value.filter { it.podcastId == podcastId })
+        q.ask(app, com.earshot.app.data.labs.AdQuestion(id, podcastId, ep.episode.title, ep.podcastTitle, span.first, span.second, hint))
+        Log.i(TAG, "Ad question: asking about ${span.first}..${span.second} in ${ep.episode.title}")
+    }
+
+    // ---- Row 39 (J5, lab): level memory ----
+
+    private var levelSince = 0L
+
+    /** A stretch of playing of 5 minutes or more is one session: its levels are recorded when it ends. */
+    private fun levelSession(isPlaying: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (isPlaying) {
+            if (levelSince == 0L) levelSince = now
+            return
+        }
+        val since = levelSince
+        levelSince = 0L
+        if (since == 0L || now - since < com.earshot.app.data.labs.LevelMemory.MIN_SESSION_MS) return
+        if (!com.earshot.app.data.labs.Labs.on(app, com.earshot.app.data.labs.Labs.LEVEL_MEMORY) || !::prefs.isInitialized) return
+        val podcastId = loaded?.episode?.podcastId ?: return
+        val p = prefs
+        val output = OutputProfiles.current.value
+        val car = output == Output.CAR
+        val volume = if (car) 0 else runCatching { audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0)
+        val max = if (car) 0 else runCatching { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0)
+        app.appScope.launch {
+            try {
+                val podcast = repo.podcasts.get(podcastId)
+                val own = podcast != null && (podcast.speed != null || podcast.smartSpeed != null || podcast.voiceBoost != null)
+                com.earshot.app.data.labs.LevelMemory.record(
+                    app,
+                    com.earshot.app.data.labs.LevelSample(System.currentTimeMillis(), output, podcastId, own, p.speed, p.smartSpeed, p.voiceBoost, volume, max),
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "Level memory: couldn't record a session", e)
+            }
+        }
+    }
+
     /** The playlist for [ep]: it first, then the rest of the queue. */
     private suspend fun playlist(ep: EpisodeWithPodcast): List<MediaItem> =
         listOf(EpisodeMedia.item(ep)) + repo.episodes.getQueue().filter { it.episode.id != ep.episode.id }.map { EpisodeMedia.item(it) }
@@ -1032,7 +1373,7 @@ class PlaybackService : MediaLibraryService() {
         val prevEnded = player.playbackState == Player.STATE_ENDED
         scope.launch {
             if (prevId != null && prevId != target && !prevEnded) {
-                repo.episodes.savePosition(prevId, prevPos, System.currentTimeMillis())
+                repo.leaveEpisode(prevId, prevPos) // row 35 (B4): may count it as finished
             }
             val ep = repo.episodes.getWithPodcast(target) ?: return@launch
             repo.queueFirst(target)
@@ -1053,11 +1394,36 @@ class PlaybackService : MediaLibraryService() {
         player.replaceMediaItems(1, player.mediaItemCount, rest.map { EpisodeMedia.item(it) })
     }
 
-    /** What Android Auto shows for an episode, minus the exact play position. */
-    private data class EpisodeSignature(val id: String, val played: Boolean, val started: Boolean, val download: Int, val title: String)
+    // ---- Row 37 C3: the car's queue title ----
+
+    private var lastQueue: List<EpisodeWithPodcast> = emptyList()
+
+    /**
+     * "Queue · 12 · 7 h 40 at 1.5×": Media3 hands the playlist metadata's title to the car as the
+     * queue title (MediaSessionLegacyStub.onPlaylistMetadataChanged -> setQueueTitle). Only set when
+     * the text changes, so the 5 s position saves don't keep re-sending it.
+     */
+    private fun updateQueueTitle(queue: List<EpisodeWithPodcast>) {
+        lastQueue = queue
+        if (!CarRows.QUEUE_TITLE) return
+        val remaining = queue.sumOf { CarRows.remainingMs(it.episode.durationMs, it.episode.positionMs, it.episode.played) }
+        val title = CarRows.queueTitle(queue.size, remaining, prefs.speed)
+        if (player.playlistMetadata.title?.toString() == title) return
+        player.playlistMetadata = MediaMetadata.Builder().setTitle(title).build()
+    }
+
+    /**
+     * What Android Auto shows for an episode, minus the exact play position. Row 37 (C6b, C2): plus
+     * the 5% step it is in, so the row's progress bar and "42 min left" move while it plays (also on
+     * an episode's first play) without re-sending the list on every 5 s position save.
+     */
+    private data class EpisodeSignature(val id: String, val played: Boolean, val started: Boolean, val download: Int, val title: String, val step: Int)
 
     private fun signature(e: EpisodeWithPodcast) =
-        EpisodeSignature(e.episode.id, e.episode.played, e.episode.positionMs > 0, e.episode.downloadState, e.episode.title)
+        EpisodeSignature(e.episode.id, e.episode.played, e.episode.positionMs > 0, e.episode.downloadState, e.episode.title, progressStep(e.episode.positionMs, e.episode.durationMs))
+
+    private fun progressStep(positionMs: Long, durationMs: Long): Int =
+        if (CarRows.LIVE_PROGRESS) CarRows.progressStep(positionMs, durationMs) else 0
 
     /** The loaded episode keeps its download until it has ended or the player moves on. */
     private fun updateProtected() {
@@ -1141,7 +1507,7 @@ class PlaybackService : MediaLibraryService() {
                         ?: throw IllegalArgumentException("Unknown episode ${requested.mediaId}")
                 }
                 if (prevId != null && prevId != ep.episode.id && !prevEnded) {
-                    repo.episodes.savePosition(prevId, prevPos, System.currentTimeMillis())
+                    repo.leaveEpisode(prevId, prevPos) // row 35 (B4): may count it as finished
                 }
                 repo.queueFirst(ep.episode.id)
                 val start = if (startPositionMs != C.TIME_UNSET && startPositionMs > 0) startPositionMs else resumeStart(ep)
@@ -1196,6 +1562,19 @@ class PlaybackService : MediaLibraryService() {
                     "setItem=${result.availablePlayerCommands.contains(Player.COMMAND_SET_MEDIA_ITEM)}",
             )
             return Futures.immediateFuture(result)
+        }
+
+        /**
+         * Row 34 (B2): a headset, earbud or steering-wheel button. Only noted, for the jump record's
+         * cause; returning false leaves the handling to Media3 as before.
+         */
+        override fun onMediaButtonEvent(
+            session: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo,
+            intent: Intent,
+        ): Boolean {
+            JumpHints.mediaButton()
+            return false
         }
 
         @Deprecated("Still called by Media3 1.11; used only to log voice commands.")
@@ -1261,6 +1640,7 @@ class PlaybackService : MediaLibraryService() {
             browser: MediaSession.ControllerInfo,
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<MediaItem>> {
+            logRootHints(browser, params)
             // Defaults for the whole tree: episodes as lists, folders (podcasts) as an artwork grid.
             val extras = Bundle().apply {
                 putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM)
@@ -1313,15 +1693,19 @@ class PlaybackService : MediaLibraryService() {
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = future {
             val dao = repo.episodes
+            val limit = restrictedLimit(browser, parentId, params)
             val items: List<MediaItem> = when {
-                parentId == EpisodeMedia.ROOT -> tabs()
+                parentId == EpisodeMedia.ROOT -> limitTabs(tabs())
                 parentId == EpisodeMedia.QUEUE ->
-                    listOf(EpisodeMedia.speedFolder(prefs.speed, iconUri(PlayerButtons.speedIcon(prefs.speed)))) +
-                        listOfNotNull(chaptersRow()) +
-                        listOfNotNull(moreFromLoaded()) +
-                        listOfNotNull(continueRow()) +
-                        dao.getQueue().map { EpisodeMedia.item(it) }
-                parentId == EpisodeMedia.CONTINUE -> dao.getContinue(CONTINUE_LIMIT).map { EpisodeMedia.item(it) }
+                    queueRows(
+                        utility = listOf(EpisodeMedia.speedFolder(prefs.speed, iconUri(PlayerButtons.speedIcon(prefs.speed)))) +
+                            listOfNotNull(chaptersRow()) +
+                            listOfNotNull(moreFromLoaded()) +
+                            listOfNotNull(continueRow()),
+                        episodes = dao.getQueue().map { EpisodeMedia.item(it, row = true) },
+                        limit = limit,
+                    )
+                parentId == EpisodeMedia.CONTINUE -> dao.getContinue(CONTINUE_LIMIT).map { EpisodeMedia.item(it, row = true) }
                 parentId == EpisodeMedia.SPEED -> Settings.SPEED_CHOICES.map { speedChoiceItem(it) }
                 parentId == EpisodeMedia.CHAPTERS -> {
                     val current = currentChapterIndex()
@@ -1334,18 +1718,18 @@ class PlaybackService : MediaLibraryService() {
                 parentId == EpisodeMedia.PODCASTS -> repo.podcasts.getAll().map(EpisodeMedia::podcastFolder)
                 parentId.startsWith(EpisodeMedia.PODCAST_PREFIX) -> {
                     val id = parentId.removePrefix(EpisodeMedia.PODCAST_PREFIX).toLongOrNull()
-                    if (id == null) emptyList() else dao.getForPodcast(id, 100).map { EpisodeMedia.item(it) }
+                    if (id == null) emptyList() else dao.getForPodcast(id, 100).map { EpisodeMedia.item(it, row = true) }
                 }
                 parentId.startsWith(EpisodeMedia.MORE_FROM_PREFIX) -> {
                     val id = parentId.removePrefix(EpisodeMedia.MORE_FROM_PREFIX).toLongOrNull()
-                    if (id == null) emptyList() else dao.getForPodcast(id, 100).map { EpisodeMedia.item(it) }
+                    if (id == null) emptyList() else dao.getForPodcast(id, 100).map { EpisodeMedia.item(it, row = true) }
                 }
                 parentId == EpisodeMedia.PLAYLISTS ->
                     repo.playlists.getAll().map { EpisodeMedia.playlistFolder(it, iconUri(R.drawable.ic_tab_playlists)) }
                 parentId.startsWith(EpisodeMedia.PLAYLIST_PREFIX) -> {
                     val p = repo.playlists.get(parentId.removePrefix(EpisodeMedia.PLAYLIST_PREFIX))
                     if (p == null || p.deleted) emptyList()
-                    else repo.playlistEpisodes(PlaylistJson.parse(p.filtersJson)).map { EpisodeMedia.item(it) }
+                    else repo.playlistEpisodes(PlaylistJson.parse(p.filtersJson)).map { EpisodeMedia.item(it, row = true) }
                 }
                 else -> return@future LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
             }
@@ -1373,6 +1757,7 @@ class PlaybackService : MediaLibraryService() {
             pageSize: Int,
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = future {
+            restrictedLimit(browser, "search", params)
             LibraryResult.ofItemList(pageOf(search(query), page, pageSize), params)
         }
     }
@@ -1435,6 +1820,64 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    // ---- Row 37 C4: the car's list limits ----
+
+    /** The car's root hints, as last logged (so a reconnect with the same hints doesn't log again). */
+    private var loggedRootHints: String? = null
+    /** Root children the car shows (Media3's EXTRAS_KEY_ROOT_CHILDREN_LIMIT), null when not sent. */
+    private var rootChildrenLimit: Int? = null
+    /** "<package> <list>" -> the restricted limit last logged for it. */
+    private val loggedListLimits = HashMap<String, String>()
+
+    private fun Bundle.intOrNull(key: String): Int? = if (containsKey(key)) getInt(key) else null
+
+    /** Logs what the car says about its lists when it connects (INFO, so it shows in a bug report). */
+    private fun logRootHints(browser: MediaSession.ControllerInfo, params: LibraryParams?) {
+        val hints = params?.extras ?: Bundle.EMPTY
+        rootChildrenLimit = hints.intOrNull(MediaConstants.EXTRAS_KEY_ROOT_CHILDREN_LIMIT)
+        val text = "root children ${CarRows.limitText(rootChildrenLimit)}" +
+            ", queue while driving ${CarRows.limitText(hints.intOrNull(CarRows.KEY_ROOT_HINT_MAX_QUEUE_ITEMS_WHILE_RESTRICTED))}" +
+            ", media API ${CarRows.limitText(hints.intOrNull(CarRows.KEY_ROOT_HINT_MEDIA_SESSION_API))}" +
+            ", host ${hints.getString(CarRows.KEY_ROOT_HINT_MEDIA_HOST_VERSION) ?: "not sent"}" +
+            ", all hints ${hints.keySet().sorted()}"
+        val key = "${browser.packageName}: $text"
+        if (key != loggedRootHints) {
+            loggedRootHints = key
+            Log.i(TAG, "Car limits: ${browser.packageName} $text")
+        }
+    }
+
+    /**
+     * The most rows of [list] the car shows while driving (MediaBrowserExtras'
+     * KEY_HINT_VIEW_MAX_ITEMS_WHILE_RESTRICTED in the request's options), logged when it changes.
+     * Null when the car doesn't say, or with C4 switched off.
+     */
+    private fun restrictedLimit(browser: MediaSession.ControllerInfo, list: String, params: LibraryParams?): Int? {
+        val limit = params?.extras?.intOrNull(CarRows.KEY_HINT_VIEW_MAX_ITEMS_WHILE_RESTRICTED)
+        val name = when {
+            list.startsWith(EpisodeMedia.PODCAST_PREFIX) -> "podcast"
+            list.startsWith(EpisodeMedia.PLAYLIST_PREFIX) -> "playlist"
+            list.startsWith(EpisodeMedia.MORE_FROM_PREFIX) -> "morefrom"
+            else -> list
+        }
+        val key = "${browser.packageName} $name"
+        val text = CarRows.limitText(limit)
+        if (loggedListLimits.put(key, text) != text) Log.i(TAG, "Car limits: $key list, $text rows while driving")
+        return if (CarRows.RESPECT_LIMITS) limit else null
+    }
+
+    /** The Queue tab: the next episodes stay within what the car shows while driving. */
+    private fun queueRows(utility: List<MediaItem>, episodes: List<MediaItem>, limit: Int?): List<MediaItem> =
+        CarRows.firstRowsFirst(utility, episodes, limit)
+
+    /** The tabs, cut to what the car shows at its top (Queue first, so it always stays). */
+    private fun limitTabs(tabs: List<MediaItem>): List<MediaItem> {
+        val limit = rootChildrenLimit
+        if (!CarRows.RESPECT_LIMITS || limit == null || limit <= 0 || limit >= tabs.size) return tabs
+        Log.i(TAG, "Car limits: the car shows $limit tabs; leaving out ${tabs.drop(limit).map { it.mediaMetadata.title }}")
+        return tabs.take(limit)
+    }
+
     private fun pageOf(items: List<MediaItem>, page: Int, pageSize: Int): ImmutableList<MediaItem> {
         val from = (page.toLong() * pageSize).coerceAtMost(items.size.toLong()).toInt()
         val to = (from + pageSize).coerceAtMost(items.size)
@@ -1467,12 +1910,18 @@ class PlaybackService : MediaLibraryService() {
     private fun likePattern(query: String): String =
         "%" + query.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
-    /** Matching podcasts (as folders) first, then matching episodes, newest first. */
+    /**
+     * Matching podcasts (as folders) first, then matching episodes, newest first. Row 37 C6: under
+     * "Podcasts" and "Episodes" headings (group titles; Android Auto documents them for search
+     * results at developer.android.com/training/cars/media/create-media-browser/browsable-search).
+     */
     private suspend fun search(query: String): List<MediaItem> {
         if (query.isBlank()) return emptyList()
         val pattern = likePattern(query)
-        val podcasts = repo.podcasts.search(pattern).map(EpisodeMedia::podcastFolder)
-        val episodes = repo.episodes.search(pattern, 50).map { EpisodeMedia.item(it) }
+        val podcastHeading = if (CarRows.SEARCH_HEADINGS) "Podcasts" else null
+        val episodeHeading = if (CarRows.SEARCH_HEADINGS) "Episodes" else null
+        val podcasts = repo.podcasts.search(pattern).map { EpisodeMedia.podcastFolder(it, podcastHeading) }
+        val episodes = repo.episodes.search(pattern, 50).map { EpisodeMedia.item(it, episodeHeading, row = true) }
         return podcasts + episodes
     }
 
@@ -1553,6 +2002,8 @@ class PlaybackService : MediaLibraryService() {
         /** Phase 19: "Say that again, slower". */
         private const val SAY_AGAIN_SPEED = 0.8f
         private const val ANDROID_AUTO_PACKAGE = "com.google.android.projection.gearhead"
+        /** Row 26 (A4): after this long playing, a new error gets fresh retries. */
+        private const val RETRY_RESET_MS = 60_000L
 
         /**
          * Id of the episode loaded in the player, unless it has played to the end. Download cleanup

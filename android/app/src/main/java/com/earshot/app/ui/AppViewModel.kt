@@ -54,6 +54,9 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
 import com.earshot.app.data.LibraryCheckup.Kind as K
 
 sealed interface Screen {
@@ -71,6 +74,8 @@ sealed interface Screen {
     data object CarSetup : Screen
     /** Listening stats (Stats phase). */
     data object Stats : Screen
+    /** Row 34 (D2): Recently played. */
+    data object RecentlyPlayed : Screen
     /** Phase 13: a Browse row's "See all", or one category's shows (see [BrowseModel.list]). */
     data object BrowseList : Screen
     /** Phase 13: every category. */
@@ -79,6 +84,12 @@ sealed interface Screen {
     data object BrowseSettings : Screen
     /** A week, month or year in review, for the calendar period starting at [from]. */
     data class StatsReview(val kind: com.earshot.app.data.stats.ReviewKind, val from: Long) : Screen
+    /** Row 35 (D1): everything Earshot did without a tap, with Undo (Settings > Automation > Activity). */
+    data object Activity : Screen
+    /** Row 33b: Sent to you, Sent, topic alerts, people you follow. */
+    data object ForYou : Screen
+    /** Row 32 (D3): the one search field. */
+    data object GlobalSearch : Screen
 }
 
 /** Library tabs. Phase 7: Playlists added; the app opens on Podcasts. Phase 13: Browse replaced Latest. */
@@ -143,6 +154,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun back(): Boolean {
         if (backStack.size <= 1) return false
         val left = backStack.removeAt(backStack.lastIndex)
+        sheetEpisodeId = null
         // Leaving a previewed podcast without subscribing: keep only what was queued or is playing.
         if (left is Screen.PodcastDetail && left !in backStack) {
             viewModelScope.launch { repo.closePreview(left.podcastId, keepId = nowPlaying.value.episodeId) }
@@ -152,6 +164,181 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Phase 13: Browse Podcasts. */
     val browse = BrowseModel(app, viewModelScope) { say(it) }
+
+    /** Row 33b: Send to a friend, links, topic alerts and Follow a person. */
+    val forYou = ForYouModel(app, viewModelScope) { say(it) }
+
+    // ---- Row 39: Settings > Labs (Serena only, both off by default) ----
+
+    /** Labs shows on debug builds and for an owner account (checked on the server once the app opens). */
+    val labsOwner: StateFlow<Boolean> = com.earshot.app.data.labs.Labs.owner(app)
+
+    /** J2: "You skipped 12:10 to 14:05. Was that an ad?", waiting since an episode finished. */
+    val adQuestion: StateFlow<com.earshot.app.data.labs.AdQuestion?> = com.earshot.app.data.labs.AdQuestions.waiting(app)
+
+    /** J2: every ad she marked (Settings > Labs shows the count and the per-show hints). */
+    val markedAds: StateFlow<List<com.earshot.app.data.labs.MarkedAd>> = com.earshot.app.data.labs.AdQuestions.markedAds(app)
+
+    fun answerAdQuestion(q: com.earshot.app.data.labs.AdQuestion, wasAd: Boolean) {
+        com.earshot.app.data.labs.AdQuestions.answer(app, q, wasAd)
+        if (wasAd) say("Marked as an ad: it's skipped like a found ad from now on")
+    }
+
+    fun forgetMarkedAds() {
+        com.earshot.app.data.labs.AdQuestions.forgetMarked(app)
+        say("Forgot the ads you marked")
+    }
+
+    /** J5: the level memory suggestion on screen, with its text. */
+    var levelSuggestion by mutableStateOf<Pair<com.earshot.app.data.labs.LevelSuggestion, String>?>(null)
+        private set
+
+    /** J5: looks for a suggestion (at most one a month). Called when the app opens. */
+    fun checkLevelMemory() {
+        val lm = com.earshot.app.data.labs.LevelMemory
+        if (levelSuggestion != null || !com.earshot.app.data.labs.Labs.on(app, com.earshot.app.data.labs.Labs.LEVEL_MEMORY)) return
+        viewModelScope.launch {
+            try {
+                val podcasts = repo.podcasts.getAll()
+                val own = podcasts.filter { it.speed != null || it.smartSpeed != null || it.voiceBoost != null }.map { it.id }.toSet()
+                val ownBoost = podcasts.filter { it.voiceBoost == true }.map { it.id }.toSet()
+                val car = com.earshot.app.playback.OutputProfiles.apply(
+                    Settings.playbackDefaults(app).value,
+                    com.earshot.app.playback.OutputProfiles.enabled(app).value,
+                    com.earshot.app.playback.OutputProfiles.profiles(app).value,
+                    com.earshot.app.playback.Output.CAR,
+                )
+                val s = lm.suggest(
+                    lm.samples(app), System.currentTimeMillis(), lm.lastSuggestedAt(app), lm.declined(app),
+                    com.earshot.app.playback.AudioProfile(car.speed, car.smartSpeed, car.voiceBoost), own, ownBoost,
+                ) ?: return@launch
+                val title = when (s) {
+                    is com.earshot.app.data.labs.LevelSuggestion.ShowSettings -> podcasts.firstOrNull { it.id == s.podcastId }?.title
+                    is com.earshot.app.data.labs.LevelSuggestion.ShowLouder -> podcasts.firstOrNull { it.id == s.podcastId }?.title
+                    else -> ""
+                } ?: return@launch // the show is gone
+                lm.shown(app)
+                levelSuggestion = s to lm.text(s, title, com.earshot.app.playback.OutputProfiles.enabled(app).value)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("Earshot", "Level memory: couldn't check", e)
+            }
+        }
+    }
+
+    /** J5: Yes applies the suggestion (and only then); No means never this one again; Not now just closes it. */
+    fun answerLevel(yes: Boolean?) {
+        val (s, _) = levelSuggestion ?: return
+        levelSuggestion = null
+        val lm = com.earshot.app.data.labs.LevelMemory
+        when (yes) {
+            null -> Unit
+            false -> lm.decline(app, s)
+            true -> when (s) {
+                is com.earshot.app.data.labs.LevelSuggestion.CarProfile -> {
+                    val op = com.earshot.app.playback.OutputProfiles
+                    op.setProfile(app, com.earshot.app.playback.Output.CAR, s.profile)
+                    if (!op.enabled(app).value) op.setEnabled(app, true)
+                    say("Car profile set: ${lm.describe(s.profile)}")
+                }
+                is com.earshot.app.data.labs.LevelSuggestion.ShowSettings -> {
+                    updatePodcastPlayback(s.podcastId) { it.copy(speed = s.profile.speed, smartSpeed = s.profile.smartSpeed, voiceBoost = s.profile.voiceBoost) }
+                    say("Saved as that show's own setting")
+                }
+                is com.earshot.app.data.labs.LevelSuggestion.ShowLouder -> {
+                    updatePodcastPlayback(s.podcastId) { it.copy(voiceBoost = true) }
+                    say("Voice Boost on for that show")
+                }
+            }
+        }
+    }
+
+    /** Debug builds: three weeks of made-up level history, so the J5 suggestion can be tried now. */
+    fun fakeLevelHistory() {
+        viewModelScope.launch {
+            val shows = repo.podcasts.getAll().filter { it.subscribed }
+            if (shows.size < 2) {
+                say("Follow at least two shows first")
+                return@launch
+            }
+            com.earshot.app.data.labs.LevelMemory.fakeHistory(app, shows[0].id, shows[1].id)
+            levelSuggestion = null
+            say("Added 3 weeks of made-up history (${shows[0].title} louder, at 1.5×)")
+            checkLevelMemory()
+        }
+    }
+
+    /** Row 33b: an Earshot link (?share=<id>) opened in the app: show it on Friends and alerts. */
+    fun openShareLink(id: String) {
+        navigate(Screen.ForYou)
+        forYou.openLink(id)
+    }
+
+    /** Row 33b: a topic alert notification's Play: the episode at the moment its transcript mentions the topic. */
+    fun playTopicHit(episodeId: String, startMs: Long) {
+        viewModelScope.launch {
+            var item = repo.episodes.getWithPodcast(episodeId)
+            if (item == null) {
+                app.sync.sync("topic alert")
+                item = repo.episodes.getWithPodcast(episodeId)
+            }
+            if (item == null) say("That episode isn't on this phone yet. Try again in a moment.")
+            else {
+                player.playAt(item, startMs)
+                showPlayer = true
+            }
+        }
+    }
+
+    // ---- Row 32 (D3/D4): one search field ----
+    val globalSearch = GlobalSearchModel(app, viewModelScope)
+
+    /** The episode whose detail sheet shows over any screen (search results open it). */
+    var sheetEpisodeId by mutableStateOf<String?>(null)
+
+    /** A Settings group to show on its own when Settings next opens (a setting found by search). */
+    var settingsFocus: String? = null
+
+    fun openSetting(entry: SettingEntry) {
+        when (val t = entry.target) {
+            is SettingTarget.Group -> {
+                settingsFocus = t.name
+                navigate(Screen.Settings)
+            }
+            is SettingTarget.Page -> navigate(t.screen)
+            is SettingTarget.LibraryTab -> showTab(t.tab)
+        }
+    }
+
+    /**
+     * D4: an episode of a show she doesn't follow. Opens the show's page as a preview (nothing is
+     * subscribed) with that episode's sheet on top, so she can play or queue it from there.
+     */
+    fun openDirectoryEpisode(ep: com.earshot.app.data.search.DirectoryEpisode) {
+        if (openingUrl != null) return
+        viewModelScope.launch {
+            openingUrl = ep.feedUrl
+            try {
+                val podcast = repo.preview(ep.feedUrl)
+                navigate(Screen.PodcastDetail(podcast.id))
+                val found = repo.episodes.getWithPodcast(com.earshot.app.data.Repository.episodeId(podcast.feedUrl, ep.guid))
+                    ?: repo.episodes.getForPodcast(podcast.id, 5000).firstOrNull {
+                        it.episode.audioUrl == ep.audioUrl || it.episode.title.equals(ep.title, ignoreCase = true)
+                    }
+                if (found != null) sheetEpisodeId = found.episode.id else say("Couldn't find that episode in the show's feed any more")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say("Couldn't open that podcast: ${e.message}")
+            } finally {
+                openingUrl = null
+            }
+        }
+    }
+
+    /** Row 38: links coming in (Add by link, subscribe links, OPML files, earshot:// links) and their confirm sheet. */
+    val links = LinkModel(this, app, viewModelScope) { say(it) }
 
     // ---- Data ----
     val library = repo.observeLibrary().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -204,6 +391,34 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Phase 13: back up a little when resuming after a pause or interruption (synced). */
     val resumeRewind: StateFlow<Boolean> = Settings.resumeRewind(app)
+
+    // ---- Row 35: the activity log (D1), "Counts as finished" (B4), the muted-playback guard (B5) ----
+
+    val activity: StateFlow<List<com.earshot.app.data.db.ActivityEntry>> =
+        repo.observeActivity().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun undoActivity(entry: com.earshot.app.data.db.ActivityEntry) {
+        viewModelScope.launch {
+            val ok = repo.undoActivity(entry.id) { app.sync.sync("undo") }
+            if (ok) {
+                app.sync.request("activity undo")
+                val kind = com.earshot.app.data.ActivityLog.Kind.of(entry.kind)
+                val download = kind == com.earshot.app.data.ActivityLog.Kind.DOWNLOAD_DELETED || kind == com.earshot.app.data.ActivityLog.Kind.DOWNLOAD_FAILED
+                say(if (download) "Downloading again" else "Undone")
+            } else {
+                say("Can't undo that any more (the episode may have left the library, or downloads are at the storage limit)")
+            }
+        }
+    }
+
+    fun updateFinishThreshold(ms: Long) {
+        Settings.updatePlaybackDefaults(app) { it.copy(finishThresholdMs = ms) }
+        app.sync.request("settings")
+    }
+
+    val mutedGuard: StateFlow<Boolean> = Settings.mutedGuard(app)
+
+    fun updateMutedGuard(on: Boolean) = Settings.setMutedGuard(app, on)
 
     fun updateResumeRewind(on: Boolean) {
         Settings.setResumeRewind(app, on)
@@ -302,7 +517,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // Back-to-back ads are skipped together; an ad that runs to the end goes to the end.
         var to = AdSkip.skipTarget(ai.value.ads.orEmpty(), np.positionMs) ?: ad.endMs
         if (np.durationMs > 0) to = minOf(to, np.durationMs)
-        player.skipBy(to - np.positionMs)
+        player.skipBy(to - np.positionMs, com.earshot.app.data.history.JumpCause.AD)
     }
 
     /** Makes chapters, a summary or the ad list for an episode from its transcript (Gemini, on the server). */
@@ -587,22 +802,92 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun cancelRestore() {
-        restoreCandidate = null
+    // ---- Row 25 (A17): episodes that ended while a sleep timer was running ----
+
+    /** Waiting for "Did you hear the end?": not marked played or archived until she answers. */
+    val heldAfterSleep = com.earshot.app.playback.SleepHold.held(app)
+
+    /** Held episodes she chose to answer later; asked again next time the app opens. */
+    var heldAskLater by mutableStateOf(emptySet<String>())
+        private set
+
+    /** She heard it: finished as usual (marked played, out of New Episodes, download tidy-up). */
+    fun heldHeard(id: String) {
+        viewModelScope.launch {
+            repo.setPlayed(id, true)
+            com.earshot.app.playback.SleepHold.release(app, id)
+            app.cleanupDownloads("finished after sleep timer")
+            app.sync.request("finished after sleep timer")
+        }
     }
 
-    /** Replaces everything on this phone with the chosen backup and restarts the app. */
+    /** She didn't: back to the front of the queue, where the sleep timer was set (or the start). */
+    fun heldNotHeard(held: com.earshot.app.playback.HeldEpisode) {
+        viewModelScope.launch {
+            repo.episodes.savePosition(held.id, held.resumeMs, System.currentTimeMillis())
+            repo.queueFirst(held.id)
+            com.earshot.app.playback.SleepHold.release(app, held.id)
+            app.sync.request("not finished after sleep timer")
+            say("Back at the front of the queue")
+        }
+    }
+
+    fun heldLater(id: String) {
+        heldAskLater = heldAskLater + id
+    }
+
+    fun cancelRestore() {
+        restoreCandidate = null
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.earshot.app.data.Backup.discardInspected(app) }
+    }
+
+    /**
+     * Replaces everything on this phone with the chosen (already proven) backup and restarts the app.
+     * Row 25 (A1): runs off the main thread; the current library is kept until the restored one opens.
+     */
     fun confirmRestore() {
         restoreCandidate = null
-        try {
-            com.earshot.app.data.Backup.restoreAndRestart(app)
-        } catch (e: Exception) {
-            say("Restore failed: ${e.message}")
+        backupBusy = true
+        viewModelScope.launch {
+            try {
+                com.earshot.app.data.Backup.restoreAndRestart(app)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say("Restore failed: ${e.message}")
+            } finally {
+                backupBusy = false
+            }
         }
     }
 
     init {
         player.connect()
+        // Row 39: who may see Settings > Labs, then a level memory suggestion if one is due (lab, monthly at most).
+        viewModelScope.launch {
+            com.earshot.app.data.labs.Labs.refreshOwner(app)
+            checkLevelMemory()
+        }
+        // Row 26 (A4): a playback error the service couldn't get past, with Retry when it may help.
+        viewModelScope.launch {
+            player.issues.collect { issue ->
+                _messages.trySend(
+                    if (issue.canRetry) UiMessage(issue.text, "Retry") { player.retry() } else UiMessage(issue.text),
+                )
+            }
+        }
+        // Row 26 (A10): the server ended the session while the app is open: say so once.
+        viewModelScope.launch {
+            var last = app.sync.supabase.sessionEndedAt.value
+            app.sync.supabase.sessionEndedAt.collect { at ->
+                if (at > last) say("Your Earshot sign-in ended. Sign in again in Settings > Sync to keep syncing.")
+                last = at
+            }
+        }
+        // Row 25 (A1): a restored backup that didn't open was undone at start.
+        if (com.earshot.app.data.LibrarySafety.takeRestoreRolledBack(app)) {
+            say("The restore didn't finish, so your previous library was kept")
+        }
         // Phase 13: the Latest tab became a smart playlist (made once per phone).
         viewModelScope.launch {
             val prefs = app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
@@ -780,6 +1065,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun download(item: EpisodeWithPodcast) {
+        // Row 26 (A6): HLS playlists aren't downloaded; say so instead of failing. Row 28: a video asks first.
+        com.earshot.app.playback.MediaSupport.of(item.episode.audioUrl, item.episode.mimeType)?.let {
+            if (it == com.earshot.app.playback.MediaSupport.Kind.VIDEO) {
+                videoDownloadAsk = item
+                return
+            }
+            say(com.earshot.app.playback.MediaSupport.downloadRefusal(it))
+            return
+        }
+        viewModelScope.launch { if (!repo.download(item.episode.id)) sayOverStorageCap() }
+    }
+
+    /** Row 28 (A6): a video episode waiting for "Download anyway" (the size question is showing). */
+    var videoDownloadAsk by mutableStateOf<EpisodeWithPodcast?>(null)
+
+    fun downloadVideoAnyway() {
+        val item = videoDownloadAsk ?: return
+        videoDownloadAsk = null
+        Settings.allowVideoDownload(app, item.episode.id)
         viewModelScope.launch { if (!repo.download(item.episode.id)) sayOverStorageCap() }
     }
 
@@ -1109,7 +1413,135 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun signOut() = app.sync.supabase.signOut()
+    /** When the server ended the session by itself (Settings > Sync says so), or 0. */
+    val sessionEndedAt = app.sync.supabase.sessionEndedAt
+    var signingOut by mutableStateOf(false)
+        private set
+
+    /**
+     * Row 26 (A20): first removes this phone's notification registration (best effort, a few seconds
+     * at most), then signs out, so the old account's new-episode notifications stop coming here.
+     */
+    fun signOut() {
+        if (signingOut) return
+        signingOut = true
+        viewModelScope.launch {
+            try {
+                com.earshot.app.push.Push.unregister(app)
+            } finally {
+                app.sync.supabase.signOut()
+                signingOut = false
+            }
+        }
+    }
+
+    // ---- Row 30: change password (I3), delete account (I2), exports (H13) ----
+    var accountBusy by mutableStateOf(false)
+        private set
+    var accountError by mutableStateOf<String?>(null)
+        private set
+
+    fun clearAccountError() {
+        accountError = null
+    }
+
+    /** Checks the current password, then saves the new one. [onDone] runs only when it worked. */
+    fun changePassword(current: String, next: String, again: String, onDone: () -> Unit) {
+        if (accountBusy) return
+        com.earshot.app.data.sync.AccountRules.passwordProblem(current, next, again)?.let {
+            accountError = it
+            return
+        }
+        viewModelScope.launch {
+            accountBusy = true
+            accountError = null
+            try {
+                app.sync.supabase.changePassword(current, next)
+                say("Password changed. Use the new one on the web too.")
+                onDone()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                accountError = e.message ?: "Couldn't change the password"
+            } finally {
+                accountBusy = false
+            }
+        }
+    }
+
+    /**
+     * Deletes the account and everything in it on the server (delete-account function), then signs out
+     * here. The phone keeps its library unless [clearPhone], which empties it and restarts Earshot.
+     */
+    fun deleteAccount(typed: String, clearPhone: Boolean, onDone: () -> Unit) {
+        if (accountBusy || !com.earshot.app.data.sync.AccountRules.deleteConfirmed(typed)) return
+        viewModelScope.launch {
+            accountBusy = true
+            accountError = null
+            try {
+                val res = app.sync.supabase.function("delete-account", org.json.JSONObject().put("confirm", typed))
+                if (!res.optBoolean("ok")) throw java.io.IOException(res.optString("error").ifBlank { "The server didn't confirm the delete" })
+                app.sync.supabase.signOut()
+                onDone()
+                if (clearPhone) {
+                    com.earshot.app.data.ClearPhone.clearAndRestart(app)
+                } else {
+                    say("Account deleted. This phone kept its library; you're signed out.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                accountError = when ((e as? com.earshot.app.data.sync.SupabaseException)?.status) {
+                    404 -> "The delete-account function isn't set up on the server yet."
+                    else -> e.message ?: "Couldn't delete the account"
+                }
+            } finally {
+                accountBusy = false
+            }
+        }
+    }
+
+    /** Subscriptions (this phone's library, without the phone-only Articles show) as OPML. */
+    fun exportOpml(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val feeds = repo.podcasts.getAll()
+                    .filter { !com.earshot.app.data.articles.Articles.isLocalFeed(it.feedUrl) }
+                    .map { com.earshot.app.data.feed.OpmlFeed(it.title, it.feedUrl) }
+                val text = com.earshot.app.data.export.Exports.opml(feeds, System.currentTimeMillis())
+                writeText(uri, text, bom = false)
+                say("Saved ${feeds.size} subscriptions")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say("Export failed: ${e.message}")
+            }
+        }
+    }
+
+    /** Listening history (phone, car and web, as synced to this phone) as CSV. */
+    fun exportListensCsv(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val listens = app.db.listens().observeAll().first()
+                writeText(uri, com.earshot.app.data.export.Exports.listensCsv(listens), bom = true)
+                say("Saved ${listens.size} listening stretches")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say("Export failed: ${e.message}")
+            }
+        }
+    }
+
+    /** UTF-8 text to a file the person chose; CSV gets a byte-order mark so Excel reads accents right. */
+    private suspend fun writeText(uri: Uri, text: String, bom: Boolean) = withContext(Dispatchers.IO) {
+        val out = app.contentResolver.openOutputStream(uri, "wt") ?: throw java.io.IOException("Couldn't open the file")
+        out.use {
+            if (bom) it.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
+            it.write(text.toByteArray(Charsets.UTF_8))
+        }
+    }
 
     fun syncNow() {
         viewModelScope.launch {
@@ -1208,14 +1640,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         handoffOffer = null
     }
 
-    fun playAt(episodeId: String, positionMs: Long) {
+    /** Row 34 (D2): a tap in Recently played resumes the episode from its saved place. */
+    fun playFromHistory(episodeId: String) {
         viewModelScope.launch {
             val item = repo.episodes.getWithPodcast(episodeId)
             if (item == null) {
                 say("That episode isn't in your library any more")
                 return@launch
             }
-            player.playAt(item, positionMs)
+            player.play(item)
+        }
+    }
+
+    /** [cause]: why, for the jump record (row 34, B2) when the episode is already playing. */
+    fun playAt(episodeId: String, positionMs: Long, cause: String = com.earshot.app.data.history.JumpCause.SEEK) {
+        viewModelScope.launch {
+            val item = repo.episodes.getWithPodcast(episodeId)
+            if (item == null) {
+                say("That episode isn't in your library any more")
+                return@launch
+            }
+            player.playAt(item, positionMs, cause)
         }
     }
 
@@ -1303,12 +1748,211 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---- Row 33 (E1, E2): Names and terms, word fixes ----
+    val podcastTerms = app.podcastTerms
+
+    /** The show's saved list and fixes (null until one is saved; then [podcastTerms].showTerms fills in). */
+    fun podcastTermsRow(feedUrl: String) = podcastTerms.observe(feedUrl)
+
+    fun saveTerms(podcastId: Long, terms: List<String>) {
+        viewModelScope.launch {
+            val p = app.db.podcasts().get(podcastId) ?: return@launch
+            podcastTerms.setTerms(p, terms)
+            say("Names and terms saved")
+        }
+    }
+
+    fun resetTerms(podcastId: Long) {
+        viewModelScope.launch {
+            val p = app.db.podcasts().get(podcastId) ?: return@launch
+            podcastTerms.resetTerms(p)
+        }
+    }
+
+    /** "Correct to…": fixes [from] everywhere in the show's transcripts (shown, not rewritten). */
+    fun addWordFix(podcastId: Long, from: String, to: String) {
+        viewModelScope.launch {
+            val p = app.db.podcasts().get(podcastId) ?: return@launch
+            podcastTerms.addFix(p, from, to)
+            say("\"$from\" now shows as \"$to\" in ${p.title}")
+        }
+    }
+
+    fun removeWordFix(podcastId: Long, from: String) {
+        viewModelScope.launch {
+            val p = app.db.podcasts().get(podcastId) ?: return@launch
+            podcastTerms.removeFix(p, from)
+        }
+    }
+
     /** Phase 19: through the service, so a timed transcript lets it land on a sentence start. */
     fun skipBack() = player.skipBackSnapped()
     /** Phase 14: during a found ad (Found ads = Show a Skip ad button), forward skips the ad, as in the car. */
     fun skipForward() {
         if (currentAd.value != null) skipAd() else player.skipBy(currentPrefs.value.skipForwardMs)
     }
+
+    // ---- Row 36: triage and library extras ----
+
+    /** D8: Queue or Archive in an episode's details moves on to the next New Episode. */
+    val autoAdvance: StateFlow<Boolean> = Settings.autoAdvance(app)
+    fun setAutoAdvance(on: Boolean) = Settings.setAutoAdvance(app, on)
+
+    /** D13: the quiet "why it's here" line. */
+    val whyHereOn: StateFlow<Boolean> = Settings.whyHere(app)
+    fun setWhyHere(on: Boolean) = Settings.setWhyHere(app, on)
+
+    /** D6: New Episodes by date or by show, and its quick filters. */
+    val inboxView: StateFlow<Settings.InboxView> = Settings.inboxView(app)
+    fun setInboxView(v: Settings.InboxView) = Settings.setInboxView(app, v)
+
+    /** D7: when New Episodes was last left; read once when it opens, so the line stays put while she's there. */
+    fun inboxLastLooked(): Long = Settings.inboxLastLooked(app)
+    fun markInboxLooked() = Settings.setInboxLastLooked(app, System.currentTimeMillis())
+
+    /** D9: the podcast page's chip, remembered per podcast. */
+    fun podcastFilter(feedUrl: String) = com.earshot.app.data.Triage.PageFilter.of(Settings.podcastFilter(app, feedUrl))
+    fun setPodcastFilter(feedUrl: String, f: com.earshot.app.data.Triage.PageFilter) = Settings.setPodcastFilter(app, feedUrl, f.key)
+
+    /** D10: star or unstar. */
+    fun setStarred(item: EpisodeWithPodcast, starred: Boolean) {
+        viewModelScope.launch {
+            repo.setStarred(item.episode.id, starred)
+            app.sync.request("star")
+            say(if (starred) "Starred: kept in New Episodes and its download is kept" else "Star removed")
+        }
+    }
+
+    /** D16: the pinned shows in the order given (also the car's Podcasts order). */
+    fun setPinnedOrder(ids: List<Long>) {
+        viewModelScope.launch { repo.setPinnedOrder(ids) }
+    }
+
+    /** What the rules need about one episode. */
+    private fun com.earshot.app.data.db.TriageRow.toTriage() = com.earshot.app.data.TriageEp(
+        id = id,
+        show = podcastId.toString(),
+        title = title,
+        pubDate = pubDate,
+        durationMs = if (feedDurationMs > 0) feedDurationMs else durationMs,
+        positionMs = positionMs,
+        played = played,
+        lastPlayedAt = lastPlayedAt,
+        inInbox = inInbox,
+        queued = queued,
+        changedAt = changedAt,
+        starred = starred,
+    )
+
+    /**
+     * D11, D12, D13: what New Episodes rows say beyond the basics (part, rerun, "why it's here"),
+     * worked out off the main thread from every episode of the shows in New Episodes.
+     */
+    val inboxNotes: StateFlow<Map<String, EpisodeNotes>> = repo.observeInboxShowRows()
+        .mapLatest { rows ->
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val out = HashMap<String, EpisodeNotes>()
+                for (group in rows.map { it.toTriage() }.groupBy { it.show }.values) {
+                    val parts = com.earshot.app.data.Triage.partInfos(group)
+                    val byId = group.associateBy { it.id }
+                    for (e in group.filter { it.inInbox }) {
+                        val part = parts[e.id]
+                        val rerun = com.earshot.app.data.Triage.rerun(e, group)
+                        val original = rerun?.originalId?.let { byId[it] }
+                        out[e.id] = EpisodeNotes(
+                            part = part,
+                            partButton = part?.queueLabel(com.earshot.app.data.Triage.partNumbers(part.earlierUnplayed, group)),
+                            rerun = rerun != null,
+                            rerunNote = original?.takeIf { com.earshot.app.data.Triage.playedOriginal(it) }
+                                ?.let { "You played the original on ${formatDate(it.lastPlayedAt)}" },
+                            why = com.earshot.app.data.Triage.whyHere(e, group),
+                        )
+                    }
+                }
+                out as Map<String, EpisodeNotes>
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    /** D12: "Queue part 1 first": the earlier unplayed parts go just before this one (or all to the end). */
+    fun queueEarlierPartsFirst(item: EpisodeWithPodcast, earlier: List<String>) {
+        if (earlier.isEmpty()) return
+        val ids = earlier + item.episode.id
+        undoable(ids, { n -> "Queued ${earlier.size} earlier part${if (earlier.size == 1) "" else "s"} first" }) {
+            val order = com.earshot.app.data.Triage.queueEarlierFirst(repo.queueIdsNow(), item.episode.id, earlier)
+            repo.setQueueOrder(order, newlyQueued = ids)
+            ids.size
+        }
+    }
+
+    /** D5: a one-shot sort of the queue, with Undo (puts the old order back). */
+    fun sortQueue(sort: com.earshot.app.data.Triage.QueueSort, keepTop: Int) {
+        viewModelScope.launch {
+            val queue = repo.episodes.getQueue()
+            if (queue.size < 2) return@launch
+            val before = queue.map { it.episode.id }
+            val titles = library.value.associate { it.podcast.id to it.podcast.title }
+            val items = queue.map {
+                com.earshot.app.data.TriageEp(
+                    id = it.episode.id,
+                    show = it.episode.podcastId.toString(),
+                    showTitle = titles[it.episode.podcastId] ?: it.podcastTitle,
+                    pubDate = it.episode.pubDate,
+                    durationMs = it.episode.durationMs,
+                    positionMs = it.episode.positionMs,
+                )
+            }
+            val after = com.earshot.app.data.Triage.sortQueue(items, sort, keepTop)
+            if (after == before) {
+                say("The queue is already in that order")
+                return@launch
+            }
+            repo.reorderQueue(after)
+            sayWithUndo("Queue sorted: ${sort.label.lowercase()}") { repo.reorderQueue(before) }
+        }
+    }
+
+    /** D6: queue every listed New Episode (end of the queue, newest last), with Undo. */
+    fun queueAllLast(ids: List<String>) {
+        if (ids.isEmpty()) return
+        undoable(ids, { n -> "Queued $n episode${if (n == 1) "" else "s"}" }) {
+            for (id in ids) repo.queueLast(id)
+            ids.size
+        }
+    }
+
+    /** D6: archive these New Episodes (a show's "Archive all", or "Keep newest"), with Undo. */
+    fun archiveMany(ids: List<String>) {
+        if (ids.isEmpty()) return
+        undoable(ids, { n -> "Archived $n episode${if (n == 1) "" else "s"}" }) {
+            for (id in ids) repo.archive(id)
+            ids.size
+        }
+    }
+
+    /** D14: loose ends she let go (not offered again; nothing else changes). */
+    val looseEndsLetGo: StateFlow<Set<String>> = Settings.looseEndsLetGo(app)
+
+    fun letGo(item: EpisodeWithPodcast) {
+        val before = looseEndsLetGo.value
+        Settings.setLooseEndsLetGo(app, before + item.episode.id)
+        sayWithUndo("Let go. It stays in Continue listening.") { Settings.setLooseEndsLetGo(app, looseEndsLetGo.value - item.episode.id) }
+    }
+}
+
+/** Row 36: what a New Episodes row says beyond the basics (D11, D12, D13). */
+data class EpisodeNotes(
+    val part: com.earshot.app.data.Triage.PartInfo? = null,
+    /** "Queue part 1 first", when an earlier part is unplayed. */
+    val partButton: String? = null,
+    val rerun: Boolean = false,
+    /** "You played the original on Mar 3". */
+    val rerunNote: String? = null,
+    /** "You finished 9 of the last 10 from this show". */
+    val why: String? = null,
+) {
+    /** The small labels on the row. */
+    val chips: List<String> get() = listOfNotNull(part?.label, "Rerun".takeIf { rerun })
 }
 
 /** Phase 16: a snackbar message, optionally with one action (Undo). */

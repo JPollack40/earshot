@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 /**
  * A playlist's filters as JSON, the same shape the web player uses (web/src/playlists.ts):
- * {"podcasts":[feed urls],"status":"unplayed","downloaded":false,"minMinutes":null,
+ * {"podcasts":[feed urls],"status":"unplayed","downloaded":false,"starred":false,"minMinutes":null,
  *  "maxMinutes":30,"withinDays":null,"keywords":"","sort":"newest","limit":100}
  */
 object PlaylistJson {
@@ -13,6 +13,7 @@ object PlaylistJson {
         .put("podcasts", JSONArray(f.podcasts))
         .put("status", f.status.key)
         .put("downloaded", f.downloaded)
+        .put("starred", f.starred)
         .put("minMinutes", f.minMinutes ?: JSONObject.NULL)
         .put("maxMinutes", f.maxMinutes ?: JSONObject.NULL)
         .put("withinDays", f.withinDays ?: JSONObject.NULL)
@@ -34,6 +35,7 @@ object PlaylistJson {
             podcasts = if (list == null) emptyList() else (0 until list.length()).mapNotNull { list.optString(it).ifBlank { null } },
             status = PlaylistFilters.Status.of(o.optString("status")),
             downloaded = o.optBoolean("downloaded", false),
+            starred = o.optBoolean("starred", false),
             minMinutes = o.optIntOrNull("minMinutes"),
             maxMinutes = o.optIntOrNull("maxMinutes"),
             withinDays = o.optIntOrNull("withinDays"),

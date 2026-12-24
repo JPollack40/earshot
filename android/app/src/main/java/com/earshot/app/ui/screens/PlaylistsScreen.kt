@@ -387,6 +387,15 @@ private fun PlaylistEditor(
                     Switch(checked = f.downloaded, onCheckedChange = { f = f.copy(downloaded = it) })
                 }
                 divider()
+                // Row 36 (D10)
+                Row(
+                    Modifier.fillMaxWidth().clickable { f = f.copy(starred = !f.starred) }.padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Starred only", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Switch(checked = f.starred, onCheckedChange = { f = f.copy(starred = it) })
+                }
+                divider()
                 ChoiceRow("Order", null, f.sort, PlaylistFilters.Sort.entries, { it.label }) { f = f.copy(sort = it) }
                 divider()
                 ChoiceRow("Show at most", null, f.limit, PlaylistFilters.LIMIT_CHOICES, { "$it episodes" }) { f = f.copy(limit = it) }

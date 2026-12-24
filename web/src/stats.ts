@@ -15,6 +15,8 @@ export interface ListenRow {
   started_at: number;
   ended_at: number;
   listened_ms: number;
+  /** Row 30: for the CSV export (the Stats page doesn't need it). */
+  from_ms?: number;
   to_ms: number;
   speed: number;
   device: string;
@@ -397,13 +399,13 @@ export async function loadListens(): Promise<ListenRow[]> {
   for (let i = 0; i < 200; i++) {
     const { data, error } = await supabase
       .from("listens")
-      .select("id,episode_id,feed_url,podcast_title,episode_title,started_at,ended_at,listened_ms,to_ms,speed,device")
+      .select("id,episode_id,feed_url,podcast_title,episode_title,started_at,ended_at,listened_ms,from_ms,to_ms,speed,device")
       .order("started_at", { ascending: true })
       .order("id", { ascending: true })
       .range(i * page, i * page + page - 1);
     if (error) throw new Error(error.message);
     const rows = (data ?? []) as ListenRow[];
-    out.push(...rows.map((r) => ({ ...r, started_at: Number(r.started_at), ended_at: Number(r.ended_at), listened_ms: Number(r.listened_ms), to_ms: Number(r.to_ms), speed: Number(r.speed) })));
+    out.push(...rows.map((r) => ({ ...r, started_at: Number(r.started_at), ended_at: Number(r.ended_at), listened_ms: Number(r.listened_ms), from_ms: Number(r.from_ms ?? 0), to_ms: Number(r.to_ms), speed: Number(r.speed) })));
     if (rows.length < page) break;
   }
   return out;

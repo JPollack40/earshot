@@ -1,10 +1,12 @@
 // Phase 21 (D1, D2): the owner console. Only accounts in public.app_owners can open it (the database
 // refuses everyone else; see supabase/migrations/014_owner_console.sql). Friends' accounts and app
 // versions, the device count against the 20 allowed, crash reports, the phase 16 switches, the
-// Deepgram credit, and Create friend account (through the "owner" function).
+// Deepgram credit, and Create friend account (through the "owner" function). Row 30: per person, Reset
+// password ("owner" function) and Delete account ("delete-account" function).
 import { useEffect, useState } from "react";
 import { callFunction, supabase } from "../supabase";
 import type { Nav } from "./common";
+import { deleteAccount, describeCounts, previewDelete } from "../account";
 
 // Asked once per signed-in account: cleared on every sign-in or sign-out, so switching accounts in the
 // same tab never keeps the last account's answer.
@@ -265,6 +267,7 @@ export function OwnerPage({ nav }: { nav: Nav }) {
               <th>Podcasts</th>
               <th>Problems (30 days)</th>
               <th>Devices</th>
+              <th>Manage</th>
             </tr>
           </thead>
           <tbody>
@@ -285,6 +288,9 @@ export function OwnerPage({ nav }: { nav: Nav }) {
                       <div className="muted">Last sync {when(d.last_sync_at)}</div>
                     </div>
                   ))}
+                </td>
+                <td>
+                  <PersonActions person={p} onDone={() => setTick((t) => t + 1)} />
                 </td>
               </tr>
             ))}
@@ -482,5 +488,129 @@ function CreateFriend({ onDone }: { onDone: () => void }) {
       </div>
       {result && <p>{result}</p>}
     </section>
+  );
+}
+
+/** A temporary password that's easy to read out or type: no 0/O, 1/l/I. */
+export function tempPassword(length = 14): string {
+  const chars = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = new Uint32Array(length);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => chars[b % chars.length]).join("");
+}
+
+/**
+ * Row 30: per person, "Reset password" (a temporary one you type or generate, then send yourself: there
+ * are no reset emails) and "Delete account" (typed DELETE, through the delete-account function). Owner
+ * accounts can't be deleted here.
+ */
+function PersonActions({ person, onDone }: { person: Person; onDone: () => void }) {
+  const [mode, setMode] = useState<"none" | "reset" | "delete">("none");
+  const [password, setPassword] = useState("");
+  const [typed, setTyped] = useState("");
+  const [summary, setSummary] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
+  const close = () => {
+    setMode("none");
+    setPassword("");
+    setTyped("");
+    setSummary(null);
+  };
+  if (mode === "reset") {
+    return (
+      <div className="owner-manage">
+        <div className="owner-row">
+          <input placeholder="New password (8+)" value={password} autoComplete="off" onChange={(e) => setPassword(e.target.value)} />
+          <button className="text" onClick={() => setPassword(tempPassword())}>
+            Generate
+          </button>
+        </div>
+        <div className="owner-row">
+          <button
+            className="text"
+            disabled={busy || password.length < 8}
+            onClick={() => {
+              setBusy(true);
+              callFunction<{ email: string }>("owner", { action: "reset_password", user_id: person.user_id, password })
+                .then(() => {
+                  void navigator.clipboard?.writeText(password).catch(() => undefined);
+                  setResult(`Set. Send ${person.email} the new password yourself (copied): ${password}`);
+                  close();
+                })
+                .catch((e: Error) => setResult(e.message))
+                .finally(() => setBusy(false));
+            }}
+          >
+            {busy ? "Setting…" : "Set password"}
+          </button>
+          <button className="text" onClick={close}>
+            Cancel
+          </button>
+        </div>
+        {result && <p className="small">{result}</p>}
+      </div>
+    );
+  }
+  if (mode === "delete") {
+    return (
+      <div className="owner-manage">
+        <p className="error small">
+          Deletes {person.email} and everything in the account{summary ? ` (${summary})` : ""}. This can't be undone.
+        </p>
+        <div className="owner-row">
+          <input placeholder="Type DELETE" value={typed} autoComplete="off" onChange={(e) => setTyped(e.target.value)} />
+          <button
+            className="text danger"
+            disabled={busy || typed !== "DELETE"}
+            onClick={() => {
+              setBusy(true);
+              deleteAccount(typed, person.user_id)
+                .then((r) => {
+                  setResult(`Deleted ${r.email}.${r.left.length ? ` Left over: ${r.left.join(", ")}` : ""}`);
+                  close();
+                  onDone();
+                })
+                .catch((e: Error) => setResult(e.message))
+                .finally(() => setBusy(false));
+            }}
+          >
+            {busy ? "Deleting…" : "Delete"}
+          </button>
+          <button className="text" onClick={close}>
+            Cancel
+          </button>
+        </div>
+        {result && <p className="small">{result}</p>}
+      </div>
+    );
+  }
+  return (
+    <div className="owner-manage">
+      <button
+        className="text"
+        onClick={() => {
+          setResult(null);
+          setMode("reset");
+        }}
+      >
+        Reset password
+      </button>
+      {!person.owner && (
+        <button
+          className="text"
+          onClick={() => {
+            setResult(null);
+            setMode("delete");
+            previewDelete(person.user_id)
+              .then((p) => setSummary(describeCounts(p.counts)))
+              .catch((e: Error) => setSummary(e.message));
+          }}
+        >
+          Delete account
+        </button>
+      )}
+      {result && <p className="small">{result}</p>}
+    </div>
   );
 }

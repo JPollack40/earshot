@@ -1,9 +1,10 @@
+import { withRerunWords } from "../triage";
 import { useMemo, useState } from "react";
 import * as store from "../store";
 import { DAY_CHOICES, DEFAULT_FILTERS, filtersOf, LIMIT_CHOICES, select, SORT_LABELS, STATUS_LABELS, summary, type PlaylistFilters, type PlaylistSort, type PlaylistStatus } from "../playlists";
 import { INBOX_DAY_CHOICES, INBOX_KEEP_CHOICES, MINUTE_CHOICES, NEW_EPISODE_ACTIONS, type NewEpisodeAction, type PodcastRow } from "../types";
 import { feedKey } from "../util";
-import { EpisodeItem, type Nav } from "./common";
+import { EpisodeItem, Sheet, type Nav } from "./common";
 import { Glyph, Icon } from "./Icons";
 
 // Smart playlists (phase 7) and the automation settings: the Playlists tab, a playlist's page, the
@@ -173,8 +174,7 @@ function PlaylistEditor({ title, name: initialName, filters, onSave, onClose }: 
   };
   const preview = select(f, s.episodes.values(), s.podcasts).length;
   return (
-    <div className="scrim" onClick={onClose}>
-      <div className="sheet" onClick={(ev) => ev.stopPropagation()}>
+    <Sheet label={title} onClose={onClose}>
         <div className="sheet-title">{title}</div>
         <div className="form">
           <label>
@@ -252,6 +252,10 @@ function PlaylistEditor({ title, name: initialName, filters, onSave, onClose }: 
             <input type="checkbox" checked={f.downloaded} onChange={(e) => set({ downloaded: e.target.checked })} />
             Downloaded only (the phone; ignored here)
           </label>
+          <label className="tick">
+            <input type="checkbox" checked={!!f.starred} onChange={(e) => set({ starred: e.target.checked })} />
+            Starred only
+          </label>
           <div>
             <div className="form-label">
               Podcasts <span className="muted small">{f.podcasts.length ? `${f.podcasts.length} chosen` : "none ticked = all"}</span>
@@ -278,8 +282,7 @@ function PlaylistEditor({ title, name: initialName, filters, onSave, onClose }: 
           <button onClick={onClose}>Cancel</button>
           <span className="muted small">{preview} episode{preview === 1 ? "" : "s"} match here now</span>
         </div>
-      </div>
-    </div>
+    </Sheet>
   );
 }
 
@@ -316,6 +319,17 @@ export function RulesPanel({ podcast }: { podcast: PodcastRow }) {
         Skip if the title contains{" "}
         <input value={exclude} placeholder="e.g. bonus, trailer" onChange={(e) => setExclude(e.target.value)} onBlur={() => update({ exclude_words: text(exclude) })} />
       </label>
+      {/* Row 36 (D11): the ready-made rule for reruns (the Rerun label itself never hides anything). */}
+      <button
+        className="text"
+        onClick={() => {
+          const v = withRerunWords(exclude);
+          setExclude(v);
+          update({ exclude_words: text(v) });
+        }}
+      >
+        Add rerun words
+      </button>
       <label>
         At least{" "}
         <select value={podcast.min_minutes ?? ""} onChange={(e) => update({ min_minutes: num(e.target.value) })}>

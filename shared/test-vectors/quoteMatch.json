@@ -1,0 +1,29 @@
+{
+  "about": "Row 27 (A12): is an AI quote in the transcript near its stated time? Times in ms. Window +/- 90 s, at least 75% of the quote's words together (all of them for 3 words or fewer), case, accents, punctuation, apostrophes and fillers (um, uh) ignored.",
+  "segments": [
+    { "s": 0, "e": 6000, "t": "Welcome back to the show. Today we're talking about sleep." },
+    { "s": 6000, "e": 14000, "t": "Um, so the big finding is that, uh, teenagers really do need nine hours." },
+    { "s": 14000, "e": 20000, "t": "And most of them get closer to six and a half on school nights." },
+    { "s": 300000, "e": 308000, "t": "Caffeine stays in your body for about five to six hours, which surprised me." },
+    { "s": 308000, "e": 316000, "t": "So that afternoon coffee? It's still with you at bedtime." },
+    { "s": 600000, "e": 606000, "t": "Café culture in Paris is a whole different thing." }
+  ],
+  "cases": [
+    { "name": "exact words, exact time", "at": 6000, "text": "the big finding is that teenagers really do need nine hours", "found": true },
+    { "name": "case and punctuation differ", "at": 6000, "text": "The big finding is that... teenagers REALLY do need nine hours!", "found": true },
+    { "name": "fillers in the transcript, not in the quote", "at": 6000, "text": "so the big finding is that teenagers really do need nine hours", "found": true },
+    { "name": "spans two transcript lines", "at": 6000, "text": "teenagers really do need nine hours. And most of them get closer to six and a half", "found": true },
+    { "name": "curly apostrophe vs straight", "at": 0, "text": "Today we’re talking about sleep", "found": true },
+    { "name": "stated time 80 s late is still inside the window", "at": 86000, "text": "most of them get closer to six and a half on school nights", "found": true },
+    { "name": "stated time 3 minutes off is outside the window", "at": 200000, "text": "most of them get closer to six and a half on school nights", "found": false },
+    { "name": "a few words changed (light paraphrase) still passes", "at": 300000, "text": "caffeine stays in the body for about five or six hours", "found": true },
+    { "name": "made-up sentence on the same topic", "at": 300000, "text": "you should never drink coffee after noon if you want deep sleep", "found": false },
+    { "name": "right words, wrong part of the episode", "at": 600000, "text": "teenagers really do need nine hours", "found": false },
+    { "name": "accents ignored", "at": 600000, "text": "Cafe culture in Paris is a whole different thing", "found": true },
+    { "name": "short quote needs every word", "at": 308000, "text": "afternoon coffee", "found": true },
+    { "name": "short quote with a word missing", "at": 308000, "text": "morning coffee", "found": false },
+    { "name": "words scattered far apart don't count", "at": 6000, "text": "welcome teenagers school nights show sleep finding hours", "found": false },
+    { "name": "empty quote", "at": 6000, "text": " ... ", "found": false },
+    { "name": "no transcript near the time", "at": 1200000, "text": "the big finding is that teenagers really do need nine hours", "found": false }
+  ]
+}

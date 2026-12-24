@@ -17,7 +17,14 @@ data class AdSpan(val startMs: Long, val endMs: Long, val label: String)
 data class SummaryPoint(val atMs: Long, val text: String)
 
 /** Phase 13: an answer to a typed question about an episode, with supporting quotes and their times. */
-data class EpisodeAnswer(val question: String, val answer: String, val quotes: List<SummaryPoint>, val model: String = "")
+data class EpisodeAnswer(val question: String, val answer: String, val quotes: List<AnswerQuote>, val model: String = "")
+
+/**
+ * Row 27 (A12): a supporting quote. [found]: the "ai" function found its words in the transcript near its
+ * time (shown with a tick) or didn't (greyed, "not found in the transcript"); null from a function deployed
+ * before row 27 (shown as before).
+ */
+data class AnswerQuote(val atMs: Long, val text: String, val found: Boolean? = null)
 
 data class EpisodeSummary(val text: String, val points: List<SummaryPoint>, val model: String = "")
 

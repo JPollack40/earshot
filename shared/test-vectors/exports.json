@@ -1,0 +1,100 @@
+{
+  "_comment": "Row 30 (H13): subscriptions as OPML and listening history as CSV. Phone: data/export/Exports.kt, web: src/exports.ts.",
+  "opml": [
+    {
+      "name": "escapes, cleans, skips blank and repeated addresses",
+      "createdMs": 1793513109000,
+      "feeds": [
+        {
+          "title": "The Daily",
+          "url": "https://feeds.simplecast.com/54nAGcIl"
+        },
+        {
+          "title": "Hard Fork & \"Friends\" <test> 'x'",
+          "url": "https://feeds.example.com/hf?a=1&b=2"
+        },
+        {
+          "title": "  99% Invisible\n\tweekly  ",
+          "url": " https://feeds.99percentinvisible.org/99percentinvisible "
+        },
+        {
+          "title": "Dup",
+          "url": "https://feeds.simplecast.com/54nAGcIl"
+        },
+        {
+          "title": "",
+          "url": "https://feeds.example.com/untitled"
+        },
+        {
+          "title": "Blank",
+          "url": "   "
+        },
+        {
+          "title": "Bell\u0007 show",
+          "url": "https://feeds.example.com/bell"
+        }
+      ],
+      "expected": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\">\n  <head>\n    <title>Earshot subscriptions</title>\n    <dateCreated>Sun, 01 Nov 2026 06:05:09 GMT</dateCreated>\n  </head>\n  <body>\n    <outline type=\"rss\" text=\"The Daily\" title=\"The Daily\" xmlUrl=\"https://feeds.simplecast.com/54nAGcIl\"/>\n    <outline type=\"rss\" text=\"Hard Fork &amp; &quot;Friends&quot; &lt;test&gt; &apos;x&apos;\" title=\"Hard Fork &amp; &quot;Friends&quot; &lt;test&gt; &apos;x&apos;\" xmlUrl=\"https://feeds.example.com/hf?a=1&amp;b=2\"/>\n    <outline type=\"rss\" text=\"99% Invisible weekly\" title=\"99% Invisible weekly\" xmlUrl=\"https://feeds.99percentinvisible.org/99percentinvisible\"/>\n    <outline type=\"rss\" text=\"https://feeds.example.com/untitled\" title=\"https://feeds.example.com/untitled\" xmlUrl=\"https://feeds.example.com/untitled\"/>\n    <outline type=\"rss\" text=\"Bell show\" title=\"Bell show\" xmlUrl=\"https://feeds.example.com/bell\"/>\n  </body>\n</opml>\n"
+    },
+    {
+      "name": "no subscriptions",
+      "createdMs": 1795850100000,
+      "feeds": [],
+      "expected": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\">\n  <head>\n    <title>Earshot subscriptions</title>\n    <dateCreated>Sat, 28 Nov 2026 07:15:00 GMT</dateCreated>\n  </head>\n  <body>\n  </body>\n</opml>\n"
+    }
+  ],
+  "csv": [
+    {
+      "name": "sorted by start then id, quoted, formula-guarded",
+      "listens": [
+        {
+          "id": "b",
+          "episode_id": "a1b2c3",
+          "feed_url": "https://feeds.example.com/hardfork",
+          "podcast_title": "Hard Fork",
+          "episode_title": "Is AI \"good\", or bad?\nPart 2",
+          "started_at": 1795850100000,
+          "ended_at": 1795851900000,
+          "listened_ms": 1710000,
+          "from_ms": 65000,
+          "to_ms": 3725000,
+          "speed": 1.5,
+          "device": "phone"
+        },
+        {
+          "id": "c",
+          "episode_id": "e3",
+          "feed_url": "https://feeds.example.com/radiolab",
+          "podcast_title": "Radiolab",
+          "episode_title": "Gröningen ünïcode",
+          "started_at": 1795850100000,
+          "ended_at": 1795850100000,
+          "listened_ms": 0,
+          "from_ms": 0,
+          "to_ms": 0,
+          "speed": 1,
+          "device": "web"
+        },
+        {
+          "id": "a",
+          "episode_id": "e2",
+          "feed_url": "https://feeds.example.com/x",
+          "podcast_title": "=cmd|' /C calc'!A0",
+          "episode_title": "-30- minutes, live",
+          "started_at": 1793513109000,
+          "ended_at": 1793513199000,
+          "listened_ms": 89999,
+          "to_ms": 59999,
+          "speed": 1.100000023841858,
+          "device": "car"
+        }
+      ],
+      "expected": "started_utc,ended_utc,podcast,episode,listened_minutes,from,to,speed,device,feed_url,episode_id\r\n2026-11-01T06:05:09Z,2026-11-01T06:06:39Z,'=cmd|' /C calc'!A0,\"'-30- minutes, live\",1.5,0:00:00,0:00:59,1.1,car,https://feeds.example.com/x,e2\r\n2026-11-28T07:15:00Z,2026-11-28T07:45:00Z,Hard Fork,\"Is AI \"\"good\"\", or bad?\nPart 2\",28.5,0:01:05,1:02:05,1.5,phone,https://feeds.example.com/hardfork,a1b2c3\r\n2026-11-28T07:15:00Z,2026-11-28T07:15:00Z,Radiolab,Gröningen ünïcode,0.0,0:00:00,0:00:00,1,web,https://feeds.example.com/radiolab,e3\r\n"
+    },
+    {
+      "name": "no history",
+      "listens": [],
+      "expected": "started_utc,ended_utc,podcast,episode,listened_minutes,from,to,speed,device,feed_url,episode_id\r\n"
+    }
+  ]
+}

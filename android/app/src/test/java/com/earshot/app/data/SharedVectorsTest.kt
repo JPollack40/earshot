@@ -1,6 +1,7 @@
 package com.earshot.app.data
 
 import com.earshot.app.data.db.Episode
+import com.earshot.app.data.transcript.Spelling
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -82,12 +83,133 @@ class SharedVectorsTest {
                     positionMs = o.getLong("positionMs"),
                     played = o.optBoolean("played"),
                     downloaded = o.optBoolean("downloaded"),
+                    starred = o.optBoolean("starred"),
                 )
             }
         for (c in v.getJSONArray("cases").objects()) {
             val filters = PlaylistJson.parse(c.getJSONObject("filters").toString())
             val ids = SmartPlaylists.select(filters, candidates, v.getLong("now"), Repository::feedKey)
             assertEquals(c.getString("name"), c.getJSONArray("ids").strings(), ids)
+        }
+    }
+
+    @Test
+    fun spelling() {
+        val v = vectors("spelling.json")
+        fun fixes(a: JSONArray) = a.objects().map { Spelling.Fix(it.getString("from"), it.getString("to")) }
+        for (c in v.getJSONArray("cleanWord").objects()) assertEquals(c.getString("in"), c.getString("out"), Spelling.cleanWord(c.getString("in")))
+        for (c in v.getJSONArray("count").objects()) {
+            assertEquals("${c.getString("from")} in ${c.getString("text")}", c.getInt("n"), Spelling.count(c.getString("text"), c.getString("from")))
+        }
+        for (c in v.getJSONArray("apply").objects()) {
+            val want = c.getJSONArray("pieces").objects().map { Spelling.Piece(it.getString("t"), if (it.isNull("o")) null else it.getString("o")) }
+            assertEquals(c.getString("name"), want, Spelling.apply(c.getString("text"), fixes(c.getJSONArray("fixes"))))
+        }
+        for (c in v.getJSONArray("suggest").objects()) {
+            assertEquals(c.getString("title"), c.getJSONArray("out").strings(),
+                Spelling.suggest(c.getString("title"), c.getString("author"), c.getJSONArray("people").strings()))
+        }
+        for (c in v.getJSONArray("keyterms").objects()) {
+            assertEquals(c.getJSONArray("out").strings(),
+                Spelling.keyterms(c.getJSONArray("terms").strings(), fixes(c.getJSONArray("fixes")), c.getJSONArray("people").strings()))
+        }
+    }
+
+    @Test
+    fun finishThreshold() {
+        val v = vectors("finishThreshold.json")
+        for (c in v.getJSONArray("cases").objects()) {
+            assertEquals(
+                c.getString("name"), c.getBoolean("finished"),
+                FinishRule.countsAsFinished(c.getLong("positionMs"), c.getLong("durationMs"), c.getLong("thresholdMs")),
+            )
+        }
+        for (c in v.getJSONArray("effective").objects()) {
+            val show = if (c.isNull("show")) null else c.getLong("show")
+            assertEquals(c.toString(), c.getLong("out"), FinishRule.effectiveMs(c.getLong("app"), show))
+        }
+    }
+
+    /** Row 27 (A11): where a sync pull starts (web: syncCursor.ts). */
+    @Test
+    fun pullCursor() {
+        var c = com.earshot.app.data.sync.PullCursor()
+        for ((i, st) in vectors("pullCursor.json").getJSONArray("steps").objects().withIndex()) {
+            if (st.getString("op") == "from") {
+                assertEquals("step $i", st.getLong("expect"), c.pullFrom())
+            } else {
+                c = c.afterPull(st.getLong("at"), st.getLong("highest"), st.getBoolean("complete"))
+                val cps = st.getJSONArray("checkpoints").let { a -> (0 until a.length()).map { a.getJSONArray(it).getLong(0) to a.getJSONArray(it).getLong(1) } }
+                assertEquals("step $i floor", st.getLong("floor"), c.floor)
+                assertEquals("step $i top", st.getLong("top"), c.top)
+                assertEquals("step $i checkpoints", cps, c.checkpoints)
+                // What SharedPreferences keeps reads back the same.
+                assertEquals("step $i encoding", c.checkpoints, com.earshot.app.data.sync.PullCursor.decodeCheckpoints(c.encodeCheckpoints()))
+            }
+        }
+    }
+
+    // Row 30 (H13): the OPML and CSV exports.
+    @Test
+    fun exports() {
+        val v = vectors("exports.json")
+        for (c in v.getJSONArray("opml").objects()) {
+            val feeds = c.getJSONArray("feeds").objects().map { com.earshot.app.data.feed.OpmlFeed(it.getString("title"), it.getString("url")) }
+            assertEquals(c.getString("name"), c.getString("expected"), com.earshot.app.data.export.Exports.opml(feeds, c.getLong("createdMs")))
+        }
+        for (c in v.getJSONArray("csv").objects()) {
+            val listens = c.getJSONArray("listens").objects().map { o ->
+                com.earshot.app.data.db.Listen(
+                    id = o.getString("id"),
+                    episodeId = o.getString("episode_id"),
+                    feedUrl = o.getString("feed_url"),
+                    podcastTitle = o.getString("podcast_title"),
+                    episodeTitle = o.getString("episode_title"),
+                    startedAt = o.getLong("started_at"),
+                    endedAt = o.getLong("ended_at"),
+                    listenedMs = o.getLong("listened_ms"),
+                    fromMs = o.optLong("from_ms", 0),
+                    toMs = o.getLong("to_ms"),
+                    speed = o.getDouble("speed").toFloat(),
+                    device = o.getString("device"),
+                )
+            }
+            assertEquals(c.getString("name"), c.getString("expected"), com.earshot.app.data.export.Exports.listensCsv(listens))
+        }
+    }
+
+    @Test
+    fun globalSearch() {
+        val v = vectors("globalSearch.json")
+        for (c in v.getJSONArray("rank").objects()) {
+            assertEquals(
+                "${c.getString("title")} / ${c.getString("query")}",
+                c.getInt("rank"),
+                GlobalSearch.rank(c.getString("title"), c.getString("other"), c.getString("query")),
+            )
+        }
+        for (c in v.getJSONArray("ranked").objects()) {
+            val items = c.getJSONArray("items").objects()
+            val out = GlobalSearch.ranked(items, c.getString("query"), { it.getString("title") }, { it.getString("other") }).map { it.getString("id") }
+            assertEquals(c.getString("query"), c.getJSONArray("out").strings(), out)
+        }
+        for (c in v.getJSONArray("sections").objects()) {
+            val count = c.getInt("count")
+            val expanded = c.getBoolean("expanded")
+            assertEquals("shown $count", c.getInt("shown"), GlobalSearch.shown(count, expanded))
+            assertEquals("label $count", if (c.isNull("label")) null else c.getString("label"), GlobalSearch.showAllLabel(count, expanded))
+        }
+        for (c in v.getJSONArray("recent").objects()) {
+            assertEquals(c.getString("add"), c.getJSONArray("after").strings(), GlobalSearch.addRecent(c.getJSONArray("before").strings(), c.getString("add")))
+        }
+        for (c in v.getJSONArray("directoryEpisodes").objects()) {
+            val kept = GlobalSearch.directoryEpisodes(
+                c.getJSONArray("results").objects(),
+                c.getJSONArray("followed").strings(),
+                { it.getString("feedUrl") },
+                { it.getString("key") },
+            ).map { it.getString("key") }
+            assertEquals(c.getJSONArray("keep").strings(), kept)
         }
     }
 }

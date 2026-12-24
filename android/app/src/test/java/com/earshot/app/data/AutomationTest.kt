@@ -79,4 +79,21 @@ class AutomationTest {
         val inbox = listOf(InboxEntry("a", 1, now - 90 * day), InboxEntry("b", 1, now - 80 * day))
         assertTrue(Automation.toArchive(inbox, now, days = { 0 }, keep = { 0 }).isEmpty())
     }
+
+    @Test
+    fun tidyNeverArchivesStarred() {
+        val now = 100 * day
+        val inbox = listOf(
+            InboxEntry("old-starred", 1, now - 60 * day, starred = true),
+            InboxEntry("old", 1, now - 50 * day),
+            InboxEntry("k1", 2, now - 1 * day),
+            InboxEntry("k2-starred", 2, now - 2 * day, starred = true),
+            InboxEntry("k3", 2, now - 3 * day),
+            InboxEntry("k4", 2, now - 4 * day),
+        )
+        // Podcast 1 archives after 14 days; podcast 2 keeps its latest 2. Starred ones stay and
+        // don't use up a "keep latest" place.
+        val out = Automation.toArchive(inbox, now, days = { if (it == 1L) 14 else 0 }, keep = { if (it == 2L) 2 else 0 })
+        assertEquals(setOf("old", "k4"), out)
+    }
 }

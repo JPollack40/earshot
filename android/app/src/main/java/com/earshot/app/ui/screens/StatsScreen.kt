@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -114,6 +115,7 @@ fun StatsScreen(vm: AppViewModel) {
 
     StatsScaffold(vm, title = "Stats", eyebrow = "Your listening", summary = summary, tintUrl = d?.result?.topPodcasts?.firstOrNull()?.let { art[Repository.feedKey(it.feedUrl)] }) {
         if (list == null || d == null) return@StatsScaffold
+        RecentlyPlayedLink(vm) // row 34 (D2)
         if (list.isEmpty()) {
             EmptyStats()
             return@StatsScaffold
@@ -127,6 +129,28 @@ fun StatsScreen(vm: AppViewModel) {
         Reviews(vm, d.reviews)
         LibraryCheckupSection(vm) // phase 22 (B6)
         Footer(d.historyStart)
+    }
+}
+
+/** Row 34 (D2): the way to Recently played, the episode-by-episode history. */
+@Composable
+private fun RecentlyPlayedLink(vm: AppViewModel) {
+    Section(null) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClickLabel = "Open Recently played") { vm.navigate(Screen.RecentlyPlayed) }
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.History, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Recently played", style = MaterialTheme.typography.titleSmall)
+                Text("Every episode you touched, by day, with how far and where", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+        }
     }
 }
 

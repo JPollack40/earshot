@@ -31,12 +31,17 @@ class OpmlImporter(private val repo: Repository, private val scope: CoroutineSco
     val isRunning: Boolean get() = job?.isActive == true
 
     /** Returns false if an import is already running. */
-    fun start(uri: Uri): Boolean {
+    fun start(uri: Uri): Boolean = launchImport { repo.readOpml(uri) }
+
+    /** Row 38 (H2): imports a list already read (an OPML file opened from another app, after the confirm sheet). */
+    fun startFeeds(feeds: List<com.earshot.app.data.feed.OpmlFeed>): Boolean = launchImport { feeds }
+
+    private fun launchImport(read: suspend () -> List<com.earshot.app.data.feed.OpmlFeed>): Boolean {
         if (isRunning) return false
         job = scope.launch {
             _status.value = ImportStatus.Reading
             try {
-                val feeds = repo.readOpml(uri)
+                val feeds = read()
                 if (feeds.isEmpty()) {
                     _status.value = ImportStatus.Error("No podcast feeds found in that file")
                     return@launch

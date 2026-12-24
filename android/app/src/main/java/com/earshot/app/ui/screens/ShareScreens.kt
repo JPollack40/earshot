@@ -115,7 +115,7 @@ fun ShareSettings(vm: AppViewModel, divider: @Composable () -> Unit) {
     divider()
     SettingRow(
         title = "Restore from a backup",
-        subtitle = "Replaces everything on this phone with the backup, then restarts Earshot.",
+        subtitle = if (vm.backupBusy) "Working on a backup…" else "Checks the backup first, then replaces everything on this phone with it and restarts Earshot.",
         onClick = { if (!vm.backupBusy) open.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
     ) {}
     divider()
@@ -144,7 +144,7 @@ fun ShareSettings(vm: AppViewModel, divider: @Composable () -> Unit) {
             text = {
                 Text(
                     "Made $date with Earshot ${info.appVersion}: ${info.podcasts} podcasts, ${info.episodes} episodes.\n\n" +
-                        "Everything on this phone is replaced by the backup and Earshot restarts. Downloads aren't in the backup; " +
+                        "The backup passed its checks and opens in this version. Everything on this phone is replaced by it and Earshot restarts; your current library is kept until the restored one has opened. Downloads aren't in the backup; " +
                         "they download again. A phone that isn't signed in yet can sign in afterwards (Settings, Sync).",
                 )
             },

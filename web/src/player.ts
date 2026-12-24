@@ -74,10 +74,21 @@ export const hooks = {
   onDuration: (_id: string, _ms: number) => {},
   /** [stop]: the sleep timer was set to the end of this episode, so don't start the next one. */
   onEnded: (_e: EpisodeRow, _stop: boolean) => {},
+  /** Row 35 (B4): another episode replaces [e], left at [positionMs] of [durationMs]. */
+  onLeave: (_e: EpisodeRow, _positionMs: number, _durationMs: number) => {},
   /** Phase 20 (C5): a play or pause asked for here (handoff). */
   onPlayStart: () => {},
   onPause: () => {},
 };
+
+/**
+ * Row 31: more listeners for a play (true) or pause (false) asked for in this tab (the hooks above
+ * belong to handoff). Used to keep one tab playing and to show what's playing in the tab title.
+ */
+export const controlListeners = new Set<(playing: boolean) => void>();
+
+/** Whether this tab wants to be playing (true from the moment play is pressed, even while loading). */
+export const wantsToPlay = (): boolean => wantPlaying;
 
 // ---- Web Audio chain (built on first play, once the user has interacted) ----
 let ctx: AudioContext | null = null;
@@ -309,6 +320,7 @@ export function load(e: EpisodeRow, autoplay: boolean) {
     return;
   }
   if (state.episode && !audio.paused) hooks.onPosition(state.episode.id, audio.currentTime * 1000, true);
+  if (state.episode) hooks.onLeave(state.episode, audio.currentTime * 1000, state.durationMs || state.episode.duration_ms);
   // Always try the cross-origin element first; its error handler moves to the plain one.
   audio.pause();
   if (audio === plain) {
@@ -358,6 +370,7 @@ export function play() {
   set({ buffering: true, error: null, errorDetails: null });
   void audio.play().catch(playFailed);
   hooks.onPlayStart();
+  for (const l of controlListeners) l(true);
 }
 
 export function pause() {
@@ -366,6 +379,7 @@ export function pause() {
   pausedAt = Date.now();
   pausedId = state.episode?.id ?? null;
   hooks.onPause();
+  for (const l of controlListeners) l(false);
 }
 
 export function toggle() {

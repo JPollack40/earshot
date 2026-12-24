@@ -124,6 +124,12 @@ android {
     }
 }
 
+// Row 25 (A3): Room writes the database layout of each version to app/schemas/<class>/<version>.json
+// on every build. Commit those files: they are the record future upgrade tests check against.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

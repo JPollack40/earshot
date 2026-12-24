@@ -18,6 +18,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class EarshotApp : Application() {
@@ -45,13 +47,17 @@ class EarshotApp : Application() {
     /** Transcripts and bookmarks (phase 6). */
     val transcripts: Transcripts by lazy { Transcripts(this) }
 
+    /** Row 33: each show's Names and terms and word fixes. */
+    val podcastTerms: com.earshot.app.data.transcript.PodcastTermsStore by lazy { com.earshot.app.data.transcript.PodcastTermsStore(this) }
+
     override fun onCreate() {
         super.onCreate()
         // Phase 16: crash reports first, so a crash anywhere below is caught; then Serena's switches
         // (last good copy) before anything reads them.
         com.earshot.app.data.CrashReports.install(this)
         com.earshot.app.data.RemoteConfig.load(this)
-        db = AppDatabase.build(this)
+        // Row 25 (A1): keeps a copy before an upgrade, and finishes (or undoes) a restore.
+        db = com.earshot.app.data.LibrarySafety.open(this)
         repository = Repository(this, db)
         // Generated chapters (phase 11) are used when the feed and the audio file have none.
         chapters.fallback = { ep -> ai.chapters(ep.id) }
@@ -60,6 +66,7 @@ class EarshotApp : Application() {
             createNotificationChannel(NotificationChannel(CHANNEL_DOWNLOADS, "Downloads", NotificationManager.IMPORTANCE_LOW))
             createNotificationChannel(NotificationChannel(CHANNEL_TRANSCRIPTS, "Transcribing", NotificationManager.IMPORTANCE_LOW))
             createNotificationChannel(NotificationChannel(CHANNEL_DRIVE, "After a drive", NotificationManager.IMPORTANCE_LOW)) // phase 20
+            createNotificationChannel(NotificationChannel(CHANNEL_PLAYBACK, "Playback notices", NotificationManager.IMPORTANCE_LOW)) // row 35 (B5)
         }
         RefreshWorker.schedule(this)
         CleanupWorker.schedule(this)
@@ -67,7 +74,15 @@ class EarshotApp : Application() {
         cleanupDownloads("app start")
         transcripts.fetchMissingInBackground("app start")
         checkSerialShowsOnce()
+        com.earshot.app.data.notes.NotesFolder.watch(this) // row 38 (H6): keep the notes folder up to date
         com.earshot.app.push.Push.init(this)
+        // Row 26 (A9): earbuds may start a closed Earshot only when the queue has something to resume.
+        appScope.launch {
+            repository.episodes.observeQueue()
+                .map { it.isNotEmpty() }
+                .distinctUntilChanged()
+                .collect { com.earshot.app.playback.MediaButtonStart.noteQueue(this@EarshotApp, it) }
+        }
         refreshRemoteConfig(force = true)
         appScope.launch {
             try {
@@ -129,5 +144,6 @@ class EarshotApp : Application() {
         const val CHANNEL_DOWNLOADS = "downloads"
         const val CHANNEL_TRANSCRIPTS = "transcripts"
         const val CHANNEL_DRIVE = "drive"
+        const val CHANNEL_PLAYBACK = "playback_notices"
     }
 }

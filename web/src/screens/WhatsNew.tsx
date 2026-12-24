@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Sheet } from "./common";
 
 // What's new: the notes of the latest GitHub release. Opens by itself once after a new release
 // (the first visit only remembers the version), and from the Theme menu at any time.
@@ -101,13 +102,6 @@ export function WhatsNew() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!open) return;
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && close();
-    document.addEventListener("keydown", esc);
-    return () => document.removeEventListener("keydown", esc);
-  });
-
   function close() {
     if (notes?.version) writeSeen(notes.version);
     setOpen(false);
@@ -115,8 +109,7 @@ export function WhatsNew() {
 
   if (!open) return null;
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="sheet whats-new" role="dialog" aria-label="What's new">
+    <Sheet className="whats-new" label="What's new" onClose={close}>
         <div className="sheet-title">{notes?.version ? `What's new in ${notes.version}` : "What's new"}</div>
         {error ? <p className="wn-msg error">Couldn't load the release notes: {error}</p> : !notes ? <p className="wn-msg muted">Loading…</p> : <div className="wn-body">{plainNotes(notes.body) || "No notes for this release."}</div>}
         <div className="actions">
@@ -125,7 +118,6 @@ export function WhatsNew() {
           </a>
           <button onClick={close}>OK</button>
         </div>
-      </div>
-    </div>
+    </Sheet>
   );
 }

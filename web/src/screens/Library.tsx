@@ -8,8 +8,12 @@ import { Art, EpisodeItem, type Nav } from "./common";
 import { Glyph, Icon } from "./Icons";
 import { ANDROID_APP_URL, AppearanceMenu, Hero, newCounts, signOut } from "./Sidebar";
 import { PlaylistsTab, TidyPanel, tidyLabel } from "./Playlists";
+import { ForYouRow } from "./ForYou";
+import { LooseEnds, NewEpisodesTab, PinnedOrder, QueueSortBar, looseEndIds } from "./Triage";
+import { GlobalSearchField } from "./GlobalSearch";
 
-export type Tab = "queue" | "new" | "latest" | "playlists" | "podcasts";
+import type { Tab } from "../router";
+export type { Tab };
 
 export function Library({ nav, tab }: { nav: Nav; tab: Tab }) {
   const s = store.useStore();
@@ -20,6 +24,7 @@ export function Library({ nav, tab }: { nav: Nav; tab: Tab }) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [tidyOpen, setTidyOpen] = useState(false);
   const [allContinue, setAllContinue] = useState(false);
+  const [pinOrderOpen, setPinOrderOpen] = useState(false);
   const queue = store.queue(s);
   const continuing = store.continueListening(s);
   const inbox = store.inbox(s);
@@ -64,6 +69,9 @@ export function Library({ nav, tab }: { nav: Nav; tab: Tab }) {
             Sync problem
           </span>
         )}
+        <button className="icon hero-search" title="Search everything" onClick={() => nav.open({ name: "find" })}>
+          <Icon name="search" />
+        </button>
         <button className="icon" title="Browse podcasts" onClick={() => nav.open({ name: "browse" })}>
           <Icon name="browse" />
         </button>
@@ -72,6 +80,9 @@ export function Library({ nav, tab }: { nav: Nav; tab: Tab }) {
         </button>
         <button className="icon" title="Bookmarks" onClick={() => nav.open({ name: "bookmarks" })}>
           <Icon name="bookmark" />
+        </button>
+        <button className="icon" title="Recently played" onClick={() => nav.open({ name: "history" })}>
+          <Icon name="history" />
         </button>
         <button className="icon" title="Stats" onClick={() => nav.open({ name: "stats" })}>
           <Icon name="stats" />
@@ -86,6 +97,9 @@ export function Library({ nav, tab }: { nav: Nav; tab: Tab }) {
         <a className="icon" href={ANDROID_APP_URL} target="_blank" rel="noreferrer" title="Get the Android app">
           ⬇
         </a>
+        <button className="icon" title="Account: password, export, privacy" onClick={() => nav.open({ name: "account" })}>
+          <Icon name="account" />
+        </button>
         <button className="icon" title="Sign out" onClick={signOut}>
           <Icon name="signOut" />
         </button>
@@ -95,6 +109,7 @@ export function Library({ nav, tab }: { nav: Nav; tab: Tab }) {
     <>
       <header className="bar">
         <h1>Earshot</h1>
+        <GlobalSearchField nav={nav} onPage={false} />
         <span className="spacer" />
         {s.error && (
           <span className="error small" title={s.error}>
@@ -109,6 +124,9 @@ export function Library({ nav, tab }: { nav: Nav; tab: Tab }) {
         </button>
         <button className="text" title="Bookmarks" onClick={() => nav.open({ name: "bookmarks" })}>
           Bookmarks
+        </button>
+        <button className="text" title="Recently played" onClick={() => nav.open({ name: "history" })}>
+          History
         </button>
         <button className="text" title="Listening stats" onClick={() => nav.open({ name: "stats" })}>
           Stats
@@ -128,6 +146,9 @@ export function Library({ nav, tab }: { nav: Nav; tab: Tab }) {
         <a className="text" href={ANDROID_APP_URL} target="_blank" rel="noreferrer" title="Download the Android app (latest release on GitHub)">
           Android app
         </a>
+        <button className="text" title="Password, export, privacy, delete account" onClick={() => nav.open({ name: "account" })}>
+          Account
+        </button>
         <button className="text" title="Sign out" onClick={signOut}>
           Sign out
         </button>
@@ -177,14 +198,18 @@ export function Library({ nav, tab }: { nav: Nav; tab: Tab }) {
                   </button>
                 )}
               </div>
-              {(allContinue ? continuing : continuing.slice(0, 3)).map((e) => (
-                <EpisodeItem key={e.id} e={e} podcastTitle={titleOf(e.feed_url)} art={artOf(e.feed_url)} />
-              ))}
+              <LooseEnds continuing={continuing} titleOf={titleOf} artOf={artOf} />
+              {(() => {
+                const loose = looseEndIds(continuing);
+                const rest = continuing.filter((e) => !loose.has(e.id));
+                return (allContinue ? rest : rest.slice(0, 3)).map((e) => <EpisodeItem key={e.id} e={e} podcastTitle={titleOf(e.feed_url)} art={artOf(e.feed_url)} />);
+              })()}
               <div className="subbar">
                 <span className="muted small">Queue · {queue.length}</span>
               </div>
             </>
           )}
+          <QueueSortBar queue={queue} titleOf={titleOf} playingId={p.episode?.id} />
           {queue.length === 0 && <div className="empty">Your queue is empty. Use Play next or Play last on any episode, or queue from New Episodes.</div>}
           {queue.map((e, i) => (
             <EpisodeItem
@@ -218,40 +243,20 @@ export function Library({ nav, tab }: { nav: Nav; tab: Tab }) {
       )}
 
       {s.loaded && tab === "new" && (
-        <section className="list">
-          <div className="subbar">
-            <span className="muted small">{inbox.length ? `${inbox.length} new` : ""}</span>
-            <span className="spacer" />
-            <button className="text" title="Archive old New Episodes automatically" aria-expanded={tidyOpen} onClick={() => setTidyOpen(!tidyOpen)}>
-              {tidyLabel(s)}
-            </button>
-            {inbox.length > 0 && (
-              <button className="text" onClick={store.archiveAll}>
-                Archive all
+        <>
+          <ForYouRow nav={nav} />
+          <NewEpisodesTab
+            inbox={inbox}
+            titleOf={titleOf}
+            artOf={artOf}
+            tidy={
+              <button className="text" title="Archive old New Episodes automatically" aria-expanded={tidyOpen} onClick={() => setTidyOpen(!tidyOpen)}>
+                {tidyLabel(s)}
               </button>
-            )}
-          </div>
+            }
+          />
           {tidyOpen && <TidyPanel />}
-          {inbox.length === 0 && <div className="empty">All caught up. New episodes from your podcasts show up here.</div>}
-          {inbox.map((e) => (
-            <EpisodeItem
-              key={e.id}
-              e={e}
-              podcastTitle={titleOf(e.feed_url)}
-              art={artOf(e.feed_url)}
-              extra={
-                <>
-                  <button className="icon" title="Add to the end of the queue" onClick={() => store.queueLast(e)}>
-                    <Glyph name="queueLast" text="⤓" />
-                  </button>
-                  <button className="icon" title="Archive" onClick={() => store.archive(e)}>
-                    <Glyph name="close" text="✕" />
-                  </button>
-                </>
-              }
-            />
-          ))}
-        </section>
+        </>
       )}
 
       {s.loaded && tab === "latest" && (
@@ -275,11 +280,25 @@ export function Library({ nav, tab }: { nav: Nav; tab: Tab }) {
             </button>
           </div>
           <span className="spacer" />
+          {lib.filter((x) => x.pinned).length > 1 && (
+            <button className="text" aria-expanded={pinOrderOpen} onClick={() => setPinOrderOpen(!pinOrderOpen)}>
+              Order pinned
+            </button>
+          )}
           <button className="text" onClick={() => nav.open({ name: "add" })}>
             Add podcast
           </button>
         </div>
       )}
+      {s.loaded && tab === "podcasts" && !glow && lib.filter((x) => x.pinned).length > 1 && (
+        <div className="subbar">
+          <span className="spacer" />
+          <button className="text" aria-expanded={pinOrderOpen} onClick={() => setPinOrderOpen(!pinOrderOpen)}>
+            Order pinned
+          </button>
+        </div>
+      )}
+      {s.loaded && tab === "podcasts" && pinOrderOpen && <PinnedOrder />}
 
       {s.loaded && tab === "podcasts" && glow && a.podcastView === "grid" && (
         <section className="podcast-grid">

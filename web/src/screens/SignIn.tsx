@@ -41,6 +41,9 @@ export function SignIn() {
       <p className="muted small">
         On Android? <a href="https://github.com/JPollack40/earshot/releases/latest" target="_blank" rel="noreferrer">Get the Earshot app</a> (open the .apk on your phone).
       </p>
+      <p className="muted small">
+        <a href="#privacy">What Earshot stores about you</a>
+      </p>
     </form>
   );
 }

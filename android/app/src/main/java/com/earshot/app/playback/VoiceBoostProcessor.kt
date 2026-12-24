@@ -25,6 +25,9 @@ import kotlin.math.tanh
  *    sit higher.
  * 3. A soft limiter so the output never clips.
  *
+ * Row 28 (B7): it now runs after the speed change, so its limiter is the last stage that changes the
+ * level and the time constants above are in listening time (at 2x, 3 s of listening is 6 s of episode).
+ *
  * Always "active" in the audio chain so it can be switched on and off mid-episode without
  * reconfiguring the player; when [enabled] is false it passes audio through untouched.
  */

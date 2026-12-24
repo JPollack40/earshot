@@ -86,12 +86,13 @@ object Automation {
             (p.minMinutes ?: 0) > 0 || (p.maxMinutes ?: 0) > 0 ||
             p.inboxDays != null || p.inboxKeep != null
 
-    /** A New Episodes entry, as far as tidying is concerned. */
-    data class InboxEntry(val id: String, val podcastId: Long, val pubDate: Long)
+    /** A New Episodes entry, as far as tidying is concerned. [starred] (row 36, D10): never tidied away. */
+    data class InboxEntry(val id: String, val podcastId: Long, val pubDate: Long, val starred: Boolean = false)
 
     /**
      * Which New Episodes entries the tidy-up rules archive now. [days] and [keep] give each
-     * podcast's effective values (its own, else the defaults); 0 = off.
+     * podcast's effective values (its own, else the defaults); 0 = off. Starred entries are never
+     * archived and don't count towards "keep latest" (row 36, D10).
      */
     fun toArchive(
         inbox: List<InboxEntry>,
@@ -100,7 +101,7 @@ object Automation {
         keep: (Long) -> Int,
     ): Set<String> {
         val out = mutableSetOf<String>()
-        for ((podcastId, entries) in inbox.groupBy { it.podcastId }) {
+        for ((podcastId, entries) in inbox.filterNot { it.starred }.groupBy { it.podcastId }) {
             val d = days(podcastId)
             if (d > 0) {
                 val cutoff = now - d * DAY_MS
