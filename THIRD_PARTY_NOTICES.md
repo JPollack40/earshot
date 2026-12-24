@@ -29,7 +29,7 @@ Versions are pinned in `android/gradle/libs.versions.toml` and `web/package.json
 | Sora font (via @fontsource-variable/sora) | The Sora Project Authors | [SIL Open Font License 1.1](android/third_party/Sora-OFL.txt) |
 
 Build and test tools (Gradle, the Android Gradle Plugin, KSP, Vite, TypeScript, Vitest, JUnit,
-AndroidX Test, Compose UI Test, Media3 Test Utils, Robolectric, Roborazzi, org.json) are used to build or test Earshot but aren't shipped in the APK or the web player.
+AndroidX Test, Compose UI Test, Media3 Test Utils, WorkManager Testing, Robolectric, Roborazzi, org.json) are used to build or test Earshot but aren't shipped in the APK or the web player.
 
 ## Apache License 2.0 notice
 

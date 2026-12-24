@@ -146,6 +146,7 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.all { test ->
             test.maxHeapSize = "2g"
+            test.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
             if (screenshots != null) {
                 require(screenshots == "verify" || screenshots == "record") { "earshot.screenshots must be verify or record" }
                 test.systemProperty("roborazzi.test.$screenshots", "true")
@@ -216,6 +217,7 @@ dependencies {
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.roborazzi)
+    testImplementation(libs.work.testing)
 
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.runner)

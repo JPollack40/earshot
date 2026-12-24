@@ -22,7 +22,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-class EarshotApp : Application() {
+/** Open only for the screenshot tests, which start it with a WorkManager that runs nothing. */
+open class EarshotApp : Application() {
     lateinit var db: AppDatabase
         private set
     lateinit var repository: Repository

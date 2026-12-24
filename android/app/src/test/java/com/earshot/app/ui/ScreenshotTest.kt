@@ -2,12 +2,14 @@ package com.earshot.app.ui
 
 import android.Manifest
 import android.os.SystemClock
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.work.Configuration
+import androidx.work.testing.WorkManagerTestInitHelper
 import com.earshot.app.EarshotApp
 import com.earshot.app.data.Settings
 import com.earshot.app.data.db.Episode
@@ -53,7 +55,7 @@ import java.util.TimeZone
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 // instrumentedPackages: the screens read the time with System.currentTimeMillis(), which then follows the test's clock.
-@Config(application = EarshotApp::class, qualifiers = PHONE, instrumentedPackages = ["com.earshot.app.ui"])
+@Config(application = ScreenshotApp::class, qualifiers = PHONE, instrumentedPackages = ["com.earshot.app.ui"])
 class ScreenshotTest {
     @get:Rule val compose = createEmptyComposeRule()
 
@@ -280,6 +282,17 @@ class ScreenshotTest {
             internet?.let(ProxySelector::setDefault)
             timeZone?.let(TimeZone::setDefault)
         }
+    }
+}
+
+/**
+ * The real app, with a WorkManager that accepts work and never runs it. (Android starts WorkManager before the
+ * app; Robolectric leaves that out.)
+ */
+class ScreenshotApp : EarshotApp() {
+    override fun onCreate() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(this, Configuration.Builder().setExecutor { }.build())
+        super.onCreate()
     }
 }
 
