@@ -459,6 +459,10 @@ fun SettingsScreen(vm: AppViewModel) {
                 PhraseSkipSettings(vm, divider) // phase 19: Skip intro, Muted topics
             }
 
+            if (show("Articles")) {
+                ArticleSettings(divider)
+            }
+
             if (show("Notes folder")) {
                 NotesFolderSettings(divider) // row 38 (H6)
             }

@@ -146,13 +146,15 @@ export function PrivacyPage({ onBack }: { onBack?: () => void }) {
             any ad service it uses) sees your IP address. The phone also fetches feeds directly; the web player fetches them through the server.
           </li>
           <li>
-            <strong>Deepgram</strong> (transcripts): when a transcript is made, the server sends Deepgram the episode's public audio address, and Deepgram
+            <strong>Deepgram</strong> (transcripts and article voices): when a transcript is made, the server sends Deepgram the episode's public audio address, and Deepgram
             fetches the audio and sends back the text, along with that show's "Names and terms" list. Nothing about you is sent. Deepgram keeps audio and
             transcripts to improve its own models unless the request opts out (its <code>mip_opt_out=true</code> setting); Earshot sends that opt-out with
             every request. Audiobooks are files on your phone, so when you bookmark a moment in one, the phone sends the 15 seconds either side of it (or
             the stretch you set, up to 3 minutes) through the server to Deepgram. The server doesn't store that audio; the text is kept with your bookmark.
             When you pick audiobook chapters to transcribe, the phone sends the sound of those chapters the same way (with the book's "Names and terms" if
             you set any). The server stores neither the audio nor the text: a book's transcript stays on your phone.
+            If you pick a Deepgram voice for articles on the phone, the text of each web article you share to Earshot goes through the server to Deepgram to
+            be read aloud, with the same opt-out. The server stores neither the text nor the sound.
           </li>
           <li>
             <strong>Google Gemini</strong> (the AI features): summaries, chapters, Find ads, Find mentions, Muted topics, Highlights, Ask about this episode, bookmark titles and Browse suggestions

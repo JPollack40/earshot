@@ -119,10 +119,12 @@ friends, and the data below is used only to make the app work. The web player ha
   first). Nothing is sent to Google's crash tools.
 - **Update check:** release builds ask GitHub once a day whether there's a newer release.
 - **Audiobooks and articles:** books are read from files on your phone, and a shared article is
-  fetched from its own site and read aloud on the phone. An article stays on that phone. For a book,
+  fetched from its own site and read aloud on the phone. An article stays on that phone. If you pick a
+  Deepgram voice in Settings > Articles, the article's text goes through Earshot's server to Deepgram
+  to be read (with the same opt-out from model training); the server keeps neither text nor sound. For a book,
   how far you are in each file and your bookmarks (with their text, and the book's title) sync through
   your Earshot account, so another phone with the same files carries on from there; its listening
-  history isn't synced. The audio of both isn't sent anywhere, with two exceptions. When you bookmark a moment in an audiobook while signed in, the phone sends the 15
+  history isn't synced. The audio of both isn't sent anywhere, with two exceptions, both for books. When you bookmark a moment in an audiobook while signed in, the phone sends the 15
   seconds either side of it (or the stretch you set, up to 3 minutes) through Earshot's server to
   Deepgram, with the same opt-out from model training, and the text that comes back goes to Google
   Gemini with the book's title for a short bookmark title. Earshot's server keeps the text only as

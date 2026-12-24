@@ -97,4 +97,31 @@ class ArticlesTest {
             f.delete()
         }
     }
+
+    @Test fun cloudVoicePiecesFitDeepgramAndJoin() {
+        val long = "A sentence of about forty characters here. ".repeat(100).trim()
+        val pieces = ArticleText.pieces(listOf("Heading.", long), CloudVoice.PIECE_CHARS)
+        assertTrue(pieces.all { it.length <= 2000 })
+        assertEquals("Heading.", pieces.first())
+
+        // One second of sound, one stray byte, and a pause of 350 ms after it.
+        val p = CloudVoice.pcm(ByteArray(CloudVoice.SAMPLE_RATE * 2 + 1) { 7 }, pauseMs = 350)
+        assertEquals(1350L, p.durationMs)
+        assertEquals(7, p.data[CloudVoice.SAMPLE_RATE * 2 - 1].toInt())
+        assertEquals(0, p.data[CloudVoice.SAMPLE_RATE * 2].toInt())
+        assertTrue(p.sameFormat(CloudVoice.pcm(ByteArray(2))))
+        assertTrue(runCatching { CloudVoice.pcm(ByteArray(0)) }.exceptionOrNull() is java.io.IOException)
+    }
+
+    @Test fun cloudVoiceCostAndChoice() {
+        assertEquals("less than a cent", CloudVoice.cost(104))
+        assertEquals("about 36 cents", CloudVoice.cost(12_000))
+        assertEquals("about $1.50", CloudVoice.cost(CloudVoice.MAX_CHARS))
+        assertNull(CloudVoice.byId(null)) // the phone's voice
+        assertNull(CloudVoice.byId("gone"))
+        assertEquals("Draco", CloudVoice.byId("draco")?.name)
+        assertTrue(CloudVoice.passing(429))
+        assertFalse(CloudVoice.passing(402)) // credit used up: straight to the phone's voice
+        assertFalse(CloudVoice.passing(503)) // paused by Serena
+    }
 }
