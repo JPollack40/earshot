@@ -28,7 +28,7 @@ const EDGE_RUN = 6;
 // An intro says the show's name, at most this long before the repeated part ("Welcome to ..."). After it doesn't count:
 // an ad often runs straight into the hosts' own hello.
 const NAME_BEFORE_MS = 3_000;
-const ADDRESS = new Set(["com", "slash", "code"]); // after these, the name is part of an ad's web address or code
+const ADDRESS = new Set(["com", "org", "net", "edu", "io", "slash", "code"]); // after these, the name is part of an ad's web address or code
 const NOT_NAME = new Set(["the", "a", "podcast", "show"]);
 const COMMON = new Set(["american", "history", "little", "people", "really", "stories", "things"]); // too common to tell a show by
 

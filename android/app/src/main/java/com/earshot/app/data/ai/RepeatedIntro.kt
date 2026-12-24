@@ -27,7 +27,7 @@ object RepeatedIntro {
      * count: an ad often runs straight into the hosts' own hello. */
     private const val NAME_BEFORE_MS = 3_000L
     /** After these, the name is part of an ad's web address or code. */
-    private val ADDRESS = setOf("com", "slash", "code")
+    private val ADDRESS = setOf("com", "org", "net", "edu", "io", "slash", "code")
     private val NOT_NAME = setOf("the", "a", "podcast", "show")
     /** Too common to tell a show by. */
     private val COMMON = setOf("american", "history", "little", "people", "really", "stories", "things")
