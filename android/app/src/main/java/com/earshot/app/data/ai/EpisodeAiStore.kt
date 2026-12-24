@@ -21,6 +21,7 @@ data class EpisodeAiState(
     val chapters: List<Chapter>? = null,
     val summary: EpisodeSummary? = null,
     val ads: List<AdSpan>? = null,
+    val mentions: List<Mention>? = null,
 )
 
 /**
@@ -175,6 +176,7 @@ class EpisodeAiStore(private val app: EarshotApp) {
             add(AiKinds.ADS)
             if (dao.get(episode.id, AiKinds.CHAPTERS) != null) add(AiKinds.CHAPTERS)
             if (dao.get(episode.id, AiKinds.SUMMARY) != null) add(AiKinds.SUMMARY)
+            if (dao.get(episode.id, AiKinds.MENTIONS) != null) add(AiKinds.MENTIONS)
         }
         for (kind in kinds) {
             try {
@@ -206,6 +208,7 @@ class EpisodeAiStore(private val app: EarshotApp) {
                 AiKinds.CHAPTERS -> s.copy(chapters = parseChapters(r.dataJson))
                 AiKinds.SUMMARY -> s.copy(summary = parseSummary(r.dataJson, r.model))
                 AiKinds.ADS -> s.copy(ads = parseAds(r.dataJson))
+                AiKinds.MENTIONS -> s.copy(mentions = parseMentions(r.dataJson))
                 else -> s
             }
         }
@@ -235,6 +238,15 @@ class EpisodeAiStore(private val app: EarshotApp) {
             }
             EpisodeSummary(o.optString("summary").trim(), points, model)
         }.getOrNull()
+
+        fun parseMentions(json: String): List<Mention> = runCatching {
+            val a = JSONObject(json).optJSONArray("mentions") ?: JSONArray()
+            (0 until a.length()).mapNotNull { i ->
+                val o = a.optJSONObject(i) ?: return@mapNotNull null
+                val name = o.optString("name").trim()
+                if (name.isEmpty()) null else Mention(o.optLong("at"), name, o.optString("type").ifBlank { "other" }, o.optString("note").trim())
+            }.sortedBy { it.atMs }
+        }.getOrDefault(emptyList())
 
         fun parseAds(json: String): List<AdSpan> = runCatching {
             val a = JSONObject(json).optJSONArray("ads") ?: JSONArray()

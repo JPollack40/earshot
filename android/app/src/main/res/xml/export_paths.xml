@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Folder the share sheet may read Markdown exports from (see MainActivity.shareMarkdown). -->
+<!-- Audiobooks phase 1: book covers, shown in the app, the notification and Android Auto (see BookLibrary). -->
 <paths>
     <cache-path name="exports" path="exports/" />
+    <files-path name="book_covers" path="books/covers/" />
 </paths>

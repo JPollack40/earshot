@@ -13,6 +13,7 @@ import com.earshot.app.data.db.Listen
 import com.earshot.app.data.db.Playlist
 import com.earshot.app.data.db.Podcast
 import com.earshot.app.data.TidyDefaults
+import com.earshot.app.data.feed.OpmlFeed
 import com.earshot.app.playback.PlaybackService
 import com.earshot.app.playback.SmartSpeedStrength
 import kotlinx.coroutines.CancellationException
@@ -31,7 +32,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 
-data class SyncStatus(val running: Boolean = false, val lastSyncAt: Long = 0, val error: String? = null)
+data class SyncStatus(
+    val running: Boolean = false,
+    val lastSyncAt: Long = 0,
+    val error: String? = null,
+    /** What a long sync is doing right now ("Getting your shows: 12 of 44"), shown in Settings > Sync. */
+    val step: String? = null,
+)
 
 /**
  * Two-way sync with Supabase (tables in supabase/migrations/001_sync.sql).
@@ -87,7 +94,7 @@ class SyncEngine(private val app: EarshotApp) {
     suspend fun sync(reason: String): Boolean {
         if (!canSync) return false
         return lock.withLock {
-            _status.value = _status.value.copy(running = true)
+            _status.value = _status.value.copy(running = true, step = null)
             try {
                 val pushed = push()
                 val pulled = pull()
@@ -98,11 +105,11 @@ class SyncEngine(private val app: EarshotApp) {
                 com.earshot.app.data.AppDevices.report(app, supabase, now) // phase 21: for the owner console, hourly
                 true
             } catch (e: CancellationException) {
-                _status.value = _status.value.copy(running = false)
+                _status.value = _status.value.copy(running = false, step = null)
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Sync ($reason) failed", e)
-                _status.value = _status.value.copy(running = false, error = e.message ?: e.toString())
+                _status.value = _status.value.copy(running = false, step = null, error = e.message ?: e.toString())
                 false
             }
         }
@@ -141,14 +148,42 @@ class SyncEngine(private val app: EarshotApp) {
                 upsertPodcasts(hidden)
                 pushedPodcastIds += hidden.map { it.id }
             }
-            val up = batch.filter { !com.earshot.app.data.articles.Articles.isArticle(it.id) }.mapNotNull { e -> byId[e.podcastId]?.let { e to it.feedUrl } }
+            val up = batch.filter { !com.earshot.app.data.articles.Articles.isLocalEpisode(it.id) }.mapNotNull { e -> byId[e.podcastId]?.let { e to it.feedUrl } }
             if (up.isNotEmpty()) upsertEpisodes(up)
             app.db.withTransaction { for (e in batch) episodeDao.markClean(e.id, e.changedAt) }
             n += batch.size
             if (batch.size < 500) break
         }
+        n += syncBooks() // before the bookmarks, which need to know whether audiobook ones can go up
         return n + pushSettings() + phase6 { pushTranscripts() } + phase6 { pushBookmarks() } +
             phase7 { pushPlaylists() } + phase7 { pushListens() } + row33 { pushPodcastTerms() } + row33b { pushSpeakerNames() }
+    }
+
+    /** Audiobook sync is there: 031_audiobook_sync.sql has been run. */
+    private var booksReady = false
+    private val bookSync by lazy { com.earshot.app.data.books.BookSync(app, prefs) }
+
+    /** Audiobook places, both ways. Until 031 has been run they stay on this phone. */
+    private suspend fun syncBooks(): Int = try {
+        bookSync.sync(supabase).also { booksReady = true }
+    } catch (e: SupabaseException) {
+        if (!missingSchema(e)) throw e
+        Log.w(TAG, "Sync: book_parts table missing (run 031_audiobook_sync.sql)")
+        booksReady = false
+        0
+    }
+
+    /**
+     * How a bookmark goes up. One in an audiobook goes by its part's key, with its words (the server has no
+     * transcript of a book) and without this phone's file addresses; null = it stays here.
+     */
+    private suspend fun bookmarkUp(b: Bookmark): JSONObject? {
+        if (com.earshot.app.data.books.Books.keyOfRemote(b.episodeId) != null) return bookmarkJson(b).put("quote", b.quote ?: JSONObject.NULL)
+        if (!com.earshot.app.data.articles.Articles.isLocalEpisode(b.episodeId)) return bookmarkJson(b)
+        if (!booksReady) return null
+        val key = episodeDao.get(b.episodeId)?.bookKey ?: return null
+        return bookmarkJson(b.copy(episodeId = com.earshot.app.data.books.Books.remoteId(key), feedUrl = "", imageUrl = null, audioUrl = null))
+            .put("quote", b.quote ?: JSONObject.NULL)
     }
 
     /** Like [phase6], for the podcast_terms table (021_podcast_terms.sql, row 33). */
@@ -207,7 +242,23 @@ class SyncEngine(private val app: EarshotApp) {
      */
     private var row36Columns = true
 
+    /**
+     * v20 columns (episodes.snoozed_until, podcasts.skip_types) come from supabase/migrations/029_snooze_types.sql.
+     * Until it has been run, rows go up without them (logged) and the rest of sync keeps working.
+     */
+    private var snoozeColumns = true
+
     private suspend fun upsertPodcasts(list: List<Podcast>) {
+        if (snoozeColumns && row36Columns && rulesColumns && phase10Columns) {
+            try {
+                supabase.upsert("podcasts", "user_id,feed_url", JSONArray(list.map { podcastJson(it, rules = true, p10 = true, r36 = true, v20 = true) }))
+                return
+            } catch (e: SupabaseException) {
+                if (!missingSchema(e)) throw e
+                snoozeColumns = false
+                Log.w(TAG, "Sync: podcasts have no skip_types column yet (run 029_snooze_types.sql)")
+            }
+        }
         if (row36Columns && rulesColumns && phase10Columns) {
             try {
                 supabase.upsert("podcasts", "user_id,feed_url", JSONArray(list.map { podcastJson(it, rules = true, p10 = true, r36 = true) }))
@@ -242,6 +293,16 @@ class SyncEngine(private val app: EarshotApp) {
     }
 
     private suspend fun upsertEpisodes(rows: List<Pair<Episode, String>>) {
+        if (snoozeColumns && row36Columns && phase10Columns) {
+            try {
+                supabase.upsert("episodes", "user_id,id", JSONArray(rows.map { (e, feed) -> episodeJson(e, feed, p10 = true, r36 = true, v20 = true) }))
+                return
+            } catch (e: SupabaseException) {
+                if (!missingSchema(e)) throw e
+                snoozeColumns = false
+                Log.w(TAG, "Sync: episodes have no snoozed_until column yet (run 029_snooze_types.sql)")
+            }
+        }
         if (row36Columns && phase10Columns) {
             try {
                 supabase.upsert("episodes", "user_id,id", JSONArray(rows.map { (e, feed) -> episodeJson(e, feed, p10 = true, r36 = true) }))
@@ -320,7 +381,7 @@ class SyncEngine(private val app: EarshotApp) {
             if (batch.isEmpty()) break
             val rows = JSONArray()
             for (l in batch) {
-                if (com.earshot.app.data.articles.Articles.isArticle(l.episodeId)) continue // phase 23: phone only
+                if (com.earshot.app.data.articles.Articles.isLocalEpisode(l.episodeId)) continue // phase 23: phone only
                 rows.put(
                     JSONObject()
                         .put("id", l.id)
@@ -367,7 +428,7 @@ class SyncEngine(private val app: EarshotApp) {
             if (batch.isEmpty()) break
             val rows = JSONArray()
             for (t in batch) {
-                if (com.earshot.app.data.articles.Articles.isArticle(t.episodeId)) continue // phase 23: phone only
+                if (com.earshot.app.data.articles.Articles.isLocalEpisode(t.episodeId)) continue // phase 23: phone only
                 rows.put(
                     JSONObject()
                         .put("episode_id", t.episodeId)
@@ -391,8 +452,10 @@ class SyncEngine(private val app: EarshotApp) {
         for (round in 0 until 20) {
             val batch = dao.dirty(500)
             if (batch.isEmpty()) break
-            val up = batch.filter { !com.earshot.app.data.articles.Articles.isArticle(it.episodeId) } // phase 23: phone only
-            if (up.isNotEmpty()) supabase.upsert("bookmarks", "user_id,id", JSONArray(up.map(::bookmarkJson)))
+            // Phase 23: an article's bookmarks stay on this phone. Every row of one upload has the same columns.
+            for (rows in batch.mapNotNull { bookmarkUp(it) }.groupBy { it.has("quote") }.values) {
+                supabase.upsert("bookmarks", "user_id,id", JSONArray(rows))
+            }
             for (b in batch) dao.markClean(b.id, b.changedAt)
             n += batch.size
             if (batch.size < 500) break
@@ -417,6 +480,7 @@ class SyncEngine(private val app: EarshotApp) {
             .put("smartSpeedStrength", d.smartSpeedStrength.key) // row 28; the web keeps keys it does not use
             .put("inboxDays", t.inboxDays)
             .put("inboxKeep", t.inboxKeep)
+            .put("skipTypes", t.skipTypes)
             .put("adSkip", Settings.adSkip(app).value)
             .put("resumeRewind", Settings.resumeRewind(app).value)
             .put("finishThresholdMs", d.finishThresholdMs) // row 35 (B4): the web player uses it too
@@ -430,7 +494,7 @@ class SyncEngine(private val app: EarshotApp) {
     private suspend fun pull(): Int {
         var n = 0
         var rulesChanged = false
-        n += pullTable("podcasts", "rev_podcasts") { if (applyPodcast(it)) rulesChanged = true }
+        n += pullTable("podcasts", "rev_podcasts", onPage = ::addMissingShows) { if (applyPodcast(it)) rulesChanged = true }
         val newlyQueued = mutableSetOf<String>()
         var anyPlayed = false
         var anyEpisode = false
@@ -446,7 +510,10 @@ class SyncEngine(private val app: EarshotApp) {
             }
         }
         if (playedChanges.isNotEmpty()) logPlayedChanges(playedChanges)
-        if (anyEpisode) repo.tidyQueueAfterSync(newlyQueued)
+        if (anyEpisode) {
+            repo.tidyQueueAfterSync(newlyQueued)
+            com.earshot.app.work.SnoozeWorker.schedule(app) // snoozed or brought back on another device
+        }
         if (anyPlayed) app.cleanupDownloads("sync")
         n += pullTable("settings", "rev_settings") { if (applySettings(it)) rulesChanged = true }
         n += phase7 { pullTable("playlists", "rev_playlists") { applyPlaylist(it) } }
@@ -496,7 +563,13 @@ class SyncEngine(private val app: EarshotApp) {
      * Row 27 (A11): the cursor asks again for the last few minutes of changes ([PullCursor]), so a row committed
      * late is still picked up. Rows seen before may come again: every apply keeps the newer change only.
      */
-    private suspend fun pullTable(table: String, revKey: String, pageSize: Int = 500, apply: suspend (JSONObject) -> Unit): Int {
+    private suspend fun pullTable(
+        table: String,
+        revKey: String,
+        pageSize: Int = 500,
+        onPage: suspend (JSONArray) -> Unit = {},
+        apply: suspend (JSONObject) -> Unit,
+    ): Int {
         var cursor = loadCursor(revKey)
         val startedAt = System.currentTimeMillis()
         var last = cursor.pullFrom()
@@ -506,6 +579,9 @@ class SyncEngine(private val app: EarshotApp) {
         val columns = if (table == "transcripts") "episode_id,source,timed,segments,changed_at,rev" else "*"
         while (true) {
             val page = supabase.select("$table?select=$columns&rev=gt.$last&order=rev.asc&limit=$pageSize")
+            onPage(page)
+            // Only a pull of more than one page is slow enough to be worth telling about.
+            if (n > 0) SyncSteps.label(table, n)?.let(::step)
             for (i in 0 until page.length()) {
                 val o = page.getJSONObject(i)
                 apply(o)
@@ -516,7 +592,10 @@ class SyncEngine(private val app: EarshotApp) {
             val complete = page.length() < pageSize
             cursor = cursor.afterPull(startedAt, seen, complete)
             saveCursor(revKey, cursor)
-            if (complete) return n
+            if (complete) {
+                step(null)
+                return n
+            }
         }
     }
 
@@ -539,27 +618,36 @@ class SyncEngine(private val app: EarshotApp) {
         }
     }
 
+    private fun step(text: String?) {
+        _status.value = _status.value.copy(step = text)
+    }
+
+    /**
+     * Reads the feeds of the shows on this page that this phone doesn't have yet, a few at a time and with retries.
+     * One after another, a new phone's first sync took many minutes on "Syncing…". A feed that
+     * still fails is skipped (logged): a dead one mustn't block every later sync.
+     */
+    private suspend fun addMissingShows(page: JSONArray) {
+        val missing = (0 until page.length()).map { page.getJSONObject(it) }
+            .filter { it.optBoolean("subscribed", true) }
+            .map { it.getString("feed_url") }
+            .filter { repo.findPodcast(it) == null }
+        if (missing.isEmpty()) return
+        step(SyncSteps.shows(0, missing.size))
+        val result = repo.importFeeds(missing.map { OpmlFeed(title = it, url = it) }, parallelism = 6, fromSync = true) { done, total ->
+            step(SyncSteps.shows(done, total))
+        }
+        for (f in result.failed) Log.w(TAG, "Sync: couldn't add $f, added elsewhere")
+    }
+
     /** Returns true if it changed the podcast's tidy-up rules. */
     private suspend fun applyPodcast(o: JSONObject): Boolean {
         val feedUrl = o.getString("feed_url")
         val changedAt = o.optLong("changed_at")
         val subscribed = o.optBoolean("subscribed", true)
-        var local = repo.findPodcast(feedUrl)
-        if (local == null) {
-            if (!subscribed) return false // hidden podcasts come in with their episodes, when needed
-            try {
-                repo.subscribe(feedUrl, inboxNewest = false) // fetches the feed
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // A dead or unreachable feed mustn't block every later sync; it's skipped (logged).
-                Log.w(TAG, "Sync: couldn't subscribe to $feedUrl added elsewhere", e)
-                return false
-            }
-            local = repo.findPodcast(feedUrl) ?: return false
-        } else if (changedAt <= local.changedAt) {
-            return false // this phone's copy is as new or newer
-        }
+        // Hidden podcasts come in with their episodes, when needed; a missing show's feed couldn't be read.
+        val local = repo.findPodcast(feedUrl) ?: return false
+        if (changedAt <= local.changedAt) return false // this phone's copy is as new or newer
         // Rule columns are missing from rows written before 003 was run: keep this phone's values then.
         fun <T> rule(name: String, read: () -> T?, mine: T?): T? = if (o.has(name)) read() else mine
         val inboxDays = rule("inbox_days", { o.optNullableLong("inbox_days")?.toInt() }, local.inboxDays)
@@ -584,6 +672,7 @@ class SyncEngine(private val app: EarshotApp) {
             changedAt = changedAt,
         )
         if (o.has("ad_trim")) podcastDao.applyRemoteAdTrim(local.id, o.optNullableString("ad_trim"))
+        if (o.has("skip_types")) podcastDao.applyRemoteSkipTypes(local.id, o.optNullableString("skip_types"))
         if (o.has("pin_order")) podcastDao.applyRemotePinOrder(local.id, o.optNullableLong("pin_order")?.toInt() ?: 0)
         when {
             becomesSubscribed -> repo.subscribe(local.feedUrl, inboxNewest = false)
@@ -643,11 +732,12 @@ class SyncEngine(private val app: EarshotApp) {
         val inInbox = o.optBoolean("in_inbox")
         val played = o.optBoolean("played")
         val positionMs = o.optLong("position_ms")
+        val snoozedUntil = o.optNullableLong("snoozed_until") ?: 0L
         val local = episodeDao.get(id)
         if (local == null) {
             // Only bring in episodes that need to be visible here: queued, new, partly played or starred.
             val starred = o.optBoolean("starred")
-            if (queuePosition == null && !inInbox && !starred && (played || positionMs == 0L)) return null
+            if (queuePosition == null && !inInbox && !starred && snoozedUntil == 0L && (played || positionMs == 0L)) return null
             val feedUrl = o.getString("feed_url")
             val podcast = repo.findPodcast(feedUrl) ?: createHiddenPodcast(feedUrl)
             episodeDao.insertAll(
@@ -678,6 +768,7 @@ class SyncEngine(private val app: EarshotApp) {
                         feedDurationMs = o.optLong("duration_ms"),
                         skippedChapters = skippedChaptersOf(o),
                         starred = starred,
+                        snoozedUntil = snoozedUntil,
                     ),
                 ),
             )
@@ -694,6 +785,7 @@ class SyncEngine(private val app: EarshotApp) {
             changedAt = changedAt,
         )
         if (o.has("skipped_chapters")) episodeDao.applyRemoteSkippedChapters(id, skippedChaptersOf(o))
+        if (o.has("snoozed_until")) episodeDao.applyRemoteSnooze(id, snoozedUntil, System.currentTimeMillis())
         if (o.has("starred")) episodeDao.applyRemoteStarred(id, o.optBoolean("starred"))
         return Applied(
             queued = queuePosition != null && local.queuePosition == null,
@@ -755,20 +847,25 @@ class SyncEngine(private val app: EarshotApp) {
         val changedAt = o.optLong("changed_at")
         val local = dao.get(id)
         if (local != null && local.changedAt >= changedAt) return
+        // Audiobook sync: this phone's copy of the book, when it has one.
+        val key = com.earshot.app.data.books.Books.keyOfRemote(o.getString("episode_id"))
+        val part = key?.let { k -> episodeDao.bookParts().firstOrNull { it.bookKey == k } }
+        val book = part?.let { podcastDao.get(it.podcastId) }
         dao.upsert(
             Bookmark(
                 id = id,
-                episodeId = o.getString("episode_id"),
-                feedUrl = o.optString("feed_url"),
+                episodeId = part?.id ?: o.getString("episode_id"),
+                feedUrl = book?.feedUrl ?: o.optString("feed_url"),
                 episodeTitle = o.optString("episode_title"),
                 podcastTitle = o.optString("podcast_title"),
-                imageUrl = o.optNullableString("image_url"),
-                audioUrl = o.optNullableString("audio_url"),
+                imageUrl = book?.imageUrl ?: o.optNullableString("image_url"),
+                audioUrl = part?.audioUrl ?: o.optNullableString("audio_url"),
                 positionMs = o.optLong("position_ms"),
                 startMs = o.optLong("start_ms"),
                 endMs = o.optLong("end_ms"),
                 note = o.optString("note"),
                 title = o.optNullableString("title"),
+                quote = if (o.isNull("quote")) local?.quote else o.optString("quote"), // audiobooks only
                 createdAt = o.optLong("created_at"),
                 deleted = o.optBoolean("deleted"),
                 dirty = false,
@@ -787,6 +884,7 @@ class SyncEngine(private val app: EarshotApp) {
         val newTidy = TidyDefaults(
             inboxDays = p.optInt("inboxDays", tidy.inboxDays),
             inboxKeep = p.optInt("inboxKeep", tidy.inboxKeep),
+            skipTypes = p.optString("skipTypes", tidy.skipTypes),
         )
         Settings.applyRemoteTidy(app, newTidy)
         if (p.has("adSkip")) Settings.applyRemoteAdSkip(app, p.optString("adSkip"))
@@ -812,7 +910,7 @@ class SyncEngine(private val app: EarshotApp) {
     private fun skippedChaptersOf(o: JSONObject): String? =
         o.optJSONArray("skipped_chapters")?.takeIf { it.length() > 0 }?.toString()
 
-    private fun podcastJson(p: Podcast, rules: Boolean, p10: Boolean, r36: Boolean = false) = JSONObject()
+    private fun podcastJson(p: Podcast, rules: Boolean, p10: Boolean, r36: Boolean = false, v20: Boolean = false) = JSONObject()
         .put("feed_url", p.feedUrl)
         .put("title", p.title)
         .put("author", p.author)
@@ -838,9 +936,10 @@ class SyncEngine(private val app: EarshotApp) {
             }
             if (p10) put("ad_trim", p.adTrim ?: JSONObject.NULL)
             if (r36) put("pin_order", if (p.pinned) p.sortOrder else JSONObject.NULL)
+            if (v20) put("skip_types", p.skipTypes ?: JSONObject.NULL)
         }
 
-    private fun episodeJson(e: Episode, feedUrl: String, p10: Boolean, r36: Boolean = false) = JSONObject()
+    private fun episodeJson(e: Episode, feedUrl: String, p10: Boolean, r36: Boolean = false, v20: Boolean = false) = JSONObject()
         .put("id", e.id)
         .put("feed_url", feedUrl)
         .put("guid", e.guid)
@@ -867,6 +966,7 @@ class SyncEngine(private val app: EarshotApp) {
                 put("episode_no", e.episodeNo ?: JSONObject.NULL)
             }
             if (r36) put("starred", e.starred)
+            if (v20) put("snoozed_until", if (e.snoozedUntil > 0) e.snoozedUntil else JSONObject.NULL)
         }
 
     private fun bookmarkJson(b: Bookmark) = JSONObject()

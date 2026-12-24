@@ -2,14 +2,17 @@
 
 package com.earshot.app.ui.theme
 
+import android.os.Build
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.ExperimentalTextApi
@@ -95,10 +98,21 @@ val LocalGlow = staticCompositionLocalOf { false }
 /**
  * Dark and dense by default. [glow] picks the phase 5c look; false is Classic. Phase 22: [trueBlack] makes
  * the backgrounds pure black (saves power on OLED screens), [textScale] above 1 makes all text bigger.
+ * [wallpaper] takes the colours from the phone's wallpaper (Android 12 and later).
  */
 @Composable
-fun EarshotTheme(glow: Boolean = false, trueBlack: Boolean = false, textScale: Float = 1f, content: @Composable () -> Unit) {
-    val base = if (glow) GlowColors else ClassicColors
+fun EarshotTheme(
+    glow: Boolean = false,
+    trueBlack: Boolean = false,
+    textScale: Float = 1f,
+    wallpaper: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val base = when {
+        wallpaper && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> dynamicDarkColorScheme(LocalContext.current)
+        glow -> GlowColors
+        else -> ClassicColors
+    }
     val colors = if (trueBlack) blackOf(base) else base
     val density = LocalDensity.current
     val scaled = if (textScale != 1f) Density(density.density, density.fontScale * textScale) else density

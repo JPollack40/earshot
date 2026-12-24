@@ -22,6 +22,9 @@ object Articles {
 
     fun isArticle(episodeId: String) = episodeId.startsWith(ID_PREFIX)
 
+    /** Articles and audiobook parts: made or kept on this phone, so never downloaded or synced. */
+    fun isLocalEpisode(episodeId: String) = isArticle(episodeId) || com.earshot.app.data.books.Books.isBook(episodeId)
+
     /** The same page shared twice is the same episode. */
     fun episodeId(url: String): String {
         val key = url.trim().substringBefore('#').trimEnd('/')

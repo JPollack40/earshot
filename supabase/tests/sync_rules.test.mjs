@@ -88,3 +88,17 @@ test("queue next from the server moves rows by 1 ms past their own time", async 
   assert.equal(Number(n.queue_position), 1);
   assert.equal(Number((await get(pg, "a")).queue_position), 0);
 });
+
+// A new phone reads every feed at its first sync and uploads the episodes of the last 60 days. Those rows
+// are stamped 1 (SyncStamp.UNTOUCHED on the phone), so they never replace real listening state.
+test("a new phone's untouched episodes don't replace played marks, positions or the queue", async () => {
+  const pg = await db();
+  await put(pg, { id: "heard", played: true, changed_at: 2000 });
+  await put(pg, { id: "half", position_ms: 600_000, queue_position: 3, changed_at: 2000 });
+  for (const id of ["heard", "half", "unknown"]) await put(pg, { id, changed_at: 1 });
+  assert.equal((await get(pg, "heard")).played, true);
+  const half = await get(pg, "half");
+  assert.equal(Number(half.position_ms), 600_000);
+  assert.equal(Number(half.queue_position), 3);
+  assert.ok(await get(pg, "unknown"), "an episode the server didn't have is still added");
+});

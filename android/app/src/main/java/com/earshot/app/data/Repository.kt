@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.map
 import com.earshot.app.data.feed.Chapter
 import com.earshot.app.data.feed.ChaptersParser
 import com.earshot.app.data.feed.Persons
+import com.earshot.app.data.feed.FeedMove
 import com.earshot.app.data.feed.FeedParser
 import com.earshot.app.data.feed.FeedValidators
 import com.earshot.app.data.feed.AudioReplaced
@@ -30,6 +31,7 @@ import com.earshot.app.data.feed.ParsedEpisode
 import com.earshot.app.data.feed.ParsedFeed
 import com.earshot.app.data.net.Http
 import com.earshot.app.work.DownloadWorker
+import com.earshot.app.work.SnoozeWorker
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -172,9 +174,9 @@ class Repository(private val context: Context, private val db: AppDatabase) {
      * [inboxNewest]: put the newest episode in the Inbox (single subscribe), or nothing (OPML import,
      * so importing many feeds doesn't flood the Inbox). Later refreshes inbox every new episode.
      */
-    suspend fun subscribe(rawUrl: String, inboxNewest: Boolean = true): Podcast = withContext(Dispatchers.IO) {
+    suspend fun subscribe(rawUrl: String, inboxNewest: Boolean = true, fromSync: Boolean = false): Podcast = withContext(Dispatchers.IO) {
         val url = normalizeUrl(rawUrl)
-        findPodcast(url)?.let { existing ->
+        (if (fromSync) findPodcast(url) else findFollowed(url))?.let { existing ->
             if (existing.subscribed) return@withContext existing
             // Was unsubscribed but kept for its queued episodes, or is being previewed: bring it back.
             podcasts.setSubscribed(existing.id, true)
@@ -184,7 +186,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
             // Same rule as a fresh subscribe: only the newest episode goes to the Inbox (when not
             // already played or queued). A preview has already stored every episode, so the refresh
             // above finds none "new" and can't do this itself.
-            episodes.markRecentForUpload(existing.id, System.currentTimeMillis() - AppDatabase.RECENT_MS)
+            episodes.markRecentForUpload(existing.id, System.currentTimeMillis() - AppDatabase.RECENT_MS, SyncStamp.UNTOUCHED)
             if (inboxNewest) {
                 episodes.getForPodcast(existing.id, 1).firstOrNull()?.episode?.let { newest ->
                     if (!newest.played && newest.queuePosition == null) episodes.setInInbox(newest.id, true)
@@ -206,6 +208,8 @@ class Repository(private val context: Context, private val db: AppDatabase) {
                 personsJson = Persons.toJson(feed.persons),
                 complete = feed.complete,
                 serial = feed.serial,
+                // From another device: that device's pin, speed and rules are applied next and always win.
+                changedAt = if (fromSync) SyncStamp.UNTOUCHED else System.currentTimeMillis(),
             ),
         )
         saveEpisodes(id, url, feed, if (inboxNewest) InboxMode.NEWEST else InboxMode.NONE, upload = true)
@@ -258,7 +262,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
     suspend fun preview(rawUrl: String): Podcast = withContext(Dispatchers.IO) {
         previewLock.withLock {
             val url = normalizeUrl(rawUrl)
-            val existing = findPodcast(url)
+            val existing = findFollowed(url)
             if (existing != null) {
                 if (!existing.subscribed) {
                     runCatching { refresh(existing, InboxMode.NONE) }
@@ -324,6 +328,22 @@ class Repository(private val context: Context, private val db: AppDatabase) {
     suspend fun archive(id: String) = episodes.setInInbox(id, false)
 
     suspend fun archiveInbox(): Int = episodes.archiveInbox()
+
+    // ---- Snooze ----
+
+    fun observeSnoozed() = episodes.observeSnoozed()
+
+    /** Takes [id] out of New Episodes until [until] (ms). */
+    suspend fun snooze(id: String, until: Long) {
+        episodes.snooze(id, until)
+        SnoozeWorker.schedule(context.applicationContext as com.earshot.app.EarshotApp)
+    }
+
+    /** "Bring back": ends one snooze now. */
+    suspend fun wake(id: String) = episodes.wake(id, System.currentTimeMillis())
+
+    /** Ends every snooze that is due. */
+    suspend fun wakeSnoozed(now: Long = System.currentTimeMillis()): Int = episodes.wakeSnoozed(now)
 
     // ---- Queue ----
     // The queue is small (tens of episodes), so every change simply renumbers it 0..n-1.
@@ -485,6 +505,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
     suspend fun importFeeds(
         feeds: List<OpmlFeed>,
         parallelism: Int = 4,
+        fromSync: Boolean = false,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
     ): ImportResult = withContext(Dispatchers.IO) {
         val unique = feeds.distinctBy { normalizeUrl(it.url) }
@@ -494,7 +515,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
             unique.map { f ->
                 async {
                     gate.withPermit {
-                        val failure = subscribeWithRetry(f)
+                        val failure = subscribeWithRetry(f, fromSync)
                         onProgress(done.incrementAndGet(), unique.size)
                         failure
                     }
@@ -510,11 +531,11 @@ class Repository(private val context: Context, private val db: AppDatabase) {
      * Network errors are retried (phones often drop connections while switching between Wi-Fi and
      * mobile data); anything else, like a broken feed, fails at once. Returns the title on failure.
      */
-    private suspend fun subscribeWithRetry(f: OpmlFeed): String? {
+    private suspend fun subscribeWithRetry(f: OpmlFeed, fromSync: Boolean): String? {
         val retryDelaysMs = longArrayOf(2_000, 5_000)
         for (attempt in 0..retryDelaysMs.size) {
             try {
-                subscribe(f.url, inboxNewest = false)
+                subscribe(f.url, inboxNewest = false, fromSync = fromSync)
                 return null
             } catch (e: CancellationException) {
                 throw e
@@ -582,11 +603,45 @@ class Repository(private val context: Context, private val db: AppDatabase) {
         if (fetched.etag != podcast.feedEtag || fetched.lastModified != podcast.feedLastModified) {
             podcasts.setFeedValidators(podcast.id, fetched.etag, fetched.lastModified)
         }
+        noteMove(podcast, fetched)
         found
     }
 
     /** Row 28 (K2): a feed read in full, with the validators its server sent. */
-    private class FetchedFeed(val feed: ParsedFeed, val etag: String?, val lastModified: String?)
+    private class FetchedFeed(
+        val feed: ParsedFeed,
+        val etag: String?,
+        val lastModified: String?,
+        val readFrom: String,
+        /** Where a permanent redirect led, when there was one. */
+        val redirectedTo: String?,
+    )
+
+    /**
+     * The show has moved. itunes:new-feed-url: read from there from now on, once it is seen to be the same show
+     * with the same episode ids. A permanent redirect: only remembered, for the day the old address stops
+     * answering; until then the old address keeps deciding where to go.
+     */
+    private suspend fun noteMove(podcast: Podcast, fetched: FetchedFeed) {
+        val redirect = FeedMove.candidate(fetched.redirectedTo, fetched.readFrom, podcast.feedUrl)
+        if (redirect != null && fetched.readFrom == podcast.feedUrl && redirect != podcast.redirectUrl) {
+            podcasts.setRedirectUrl(podcast.id, redirect)
+        }
+        val url = FeedMove.candidate(fetched.feed.newFeedUrl, fetched.readFrom, podcast.feedUrl) ?: return
+        if (url == podcast.fetchUrl) return
+        val moved = try {
+            fetchFeed(url)
+        } catch (e: Exception) {
+            Log.w(TAG, "\"${podcast.title}\" says it moved to $url, which can't be read (${e.message})")
+            return
+        }
+        if (!FeedMove.sameShow(fetched.feed.episodes, moved.episodes)) {
+            Log.w(TAG, "\"${podcast.title}\" says it moved to $url, but the episodes there don't match: staying")
+            return
+        }
+        podcasts.setFetchUrl(podcast.id, url)
+        Log.i(TAG, "\"${podcast.title}\" moved: now read from $url")
+    }
 
     /**
      * Row 28 (A19): the show replaced a downloaded episode's audio. The old file goes (unless it is
@@ -636,7 +691,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
         var ok = true
         for (p in podcasts.getAll()) {
             try {
-                val serial = fetchFeed(p.feedUrl).serial
+                val serial = fetchFeed(p.readUrl).serial
                 if (serial != p.serial) podcasts.setSerial(p.id, serial)
             } catch (e: CancellationException) {
                 throw e
@@ -654,7 +709,27 @@ class Repository(private val context: Context, private val db: AppDatabase) {
      * saved, so a broken fetch or save never stops the next refresh from reading the feed in full.
      */
     private fun fetchFeedIfChanged(podcast: Podcast): FetchedFeed? {
-        val conn = Http.open(podcast.feedUrl, headers = FeedValidators.requestHeaders(podcast.feedEtag, podcast.feedLastModified))
+        // Where the show says it is, then where it was followed, then where that address last redirected to.
+        val addresses = listOfNotNull(podcast.readUrl, podcast.feedUrl, podcast.redirectUrl).distinct()
+        var failure: Exception? = null
+        for ((i, address) in addresses.withIndex()) {
+            try {
+                return readFeed(podcast, address, conditional = i == 0)
+            } catch (e: Exception) {
+                if (failure == null) failure = e
+                if (i < addresses.lastIndex) Log.w(TAG, "\"${podcast.title}\": $address failed (${e.message}), trying another address")
+            }
+        }
+        throw requireNotNull(failure)
+    }
+
+    private fun readFeed(podcast: Podcast, address: String, conditional: Boolean): FetchedFeed? {
+        var movedTo: String? = null
+        val conn = Http.open(
+            address,
+            headers = if (conditional) FeedValidators.requestHeaders(podcast.feedEtag, podcast.feedLastModified) else emptyMap(),
+            onMoved = { movedTo = it },
+        )
         try {
             if (conn.responseCode == java.net.HttpURLConnection.HTTP_NOT_MODIFIED) {
                 Log.i(TAG, "Feed unchanged (304): \"${podcast.title}\"")
@@ -667,7 +742,14 @@ class Repository(private val context: Context, private val db: AppDatabase) {
             } catch (e: Exception) {
                 throw FeedFormatException("Couldn't read that feed (${e.message})", e)
             }
-            return FetchedFeed(feed, FeedValidators.keep(conn.getHeaderField("ETag")), FeedValidators.keep(conn.getHeaderField("Last-Modified")))
+            return FetchedFeed(
+                feed,
+                // Only the address read next time may set these: one server's tag means nothing to another.
+                etag = if (conditional) FeedValidators.keep(conn.getHeaderField("ETag")) else null,
+                lastModified = if (conditional) FeedValidators.keep(conn.getHeaderField("Last-Modified")) else null,
+                readFrom = address,
+                redirectedTo = movedTo,
+            )
         } finally {
             conn.disconnect()
         }
@@ -708,8 +790,9 @@ class Repository(private val context: Context, private val db: AppDatabase) {
         }
         val newest = parsed.filter { it.id !in existing }
         // New-episode rules (phase 7) apply to episodes found by a refresh of a subscribed podcast.
+        val skipDefault = Settings.tidyDefaults(context).value.skipTypes
         val actions = if (inbox == InboxMode.ALL_NEW && rules != null) {
-            newest.associate { it.id to Automation.actionFor(rules, it.title, it.durationMs) }
+            newest.associate { it.id to Automation.actionFor(rules, it.title, it.durationMs, it.episodeType, skipDefault) }
         } else {
             emptyMap()
         }
@@ -723,7 +806,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
         val fresh = newest.map { e ->
             val inInbox = e.id in inboxIds
             val share = upload && (inInbox || e.pubDate > now - AppDatabase.RECENT_MS)
-            e.copy(inInbox = inInbox, dirty = share, changedAt = if (share) now else 0)
+            e.copy(inInbox = inInbox, dirty = share, changedAt = SyncStamp.forNewEpisode(share, inInbox, subscribing = inbox != InboxMode.ALL_NEW, now))
         }
         db.withTransaction {
             episodes.insertAll(fresh)
@@ -745,6 +828,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
                         episodeNo = e.episodeNo,
                         personsJson = e.personsJson,
                         enclosureBytes = e.enclosureBytes,
+                        episodeType = e.episodeType,
                     )
                 }
             }
@@ -803,6 +887,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
             maxMinutes = n.maxMinutes?.takeIf { it > 0 },
             inboxDays = n.inboxDays,
             inboxKeep = n.inboxKeep,
+            skipTypes = n.skipTypes,
         )
         if (n.inboxDays != p.inboxDays || n.inboxKeep != p.inboxKeep) tidyInbox()
     }
@@ -1088,7 +1173,7 @@ class Repository(private val context: Context, private val db: AppDatabase) {
 
     /** Starts a download. Phase 17: refused (false) while downloads are at the storage limit. */
     suspend fun download(id: String): Boolean {
-        if (com.earshot.app.data.articles.Articles.isArticle(id)) return true // phase 23: already on the phone
+        if (com.earshot.app.data.articles.Articles.isLocalEpisode(id)) return true // phase 23 + audiobooks: already on the phone
         if (overStorageCap()) {
             Log.i(TAG, "Not downloading $id: downloads are at the storage limit")
             return false
@@ -1294,6 +1379,11 @@ class Repository(private val context: Context, private val db: AppDatabase) {
             .trimEnd('/')
     }
 
+    /** Like [findPodcast], and also by the address a followed show has moved to, so following it there makes no duplicate. */
+    suspend fun findFollowed(url: String): Podcast? = findPodcast(url) ?: feedKey(url).let { key ->
+        podcasts.getAllIncludingHidden().firstOrNull { p -> listOfNotNull(p.fetchUrl, p.redirectUrl).any { feedKey(it) == key } }
+    }
+
     /** The podcast with this feed (including hidden and previewed ones), matched by [feedKey]. */
     suspend fun findPodcast(url: String): Podcast? {
         podcasts.findByFeedUrl(url)?.let { return it }
@@ -1321,6 +1411,7 @@ private fun ParsedEpisode.toEntity(podcastId: Long, feedUrl: String) = Episode(
     episodeNo = episodeNo,
     personsJson = Persons.toJson(persons),
     enclosureBytes = enclosureBytes,
+    episodeType = episodeType,
 )
 
 /** Which newly found episodes go to the Inbox. */

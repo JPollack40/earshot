@@ -150,6 +150,25 @@ fun AiDialog(vm: AppViewModel, item: EpisodeWithPodcast, onDismiss: () -> Unit) 
                 ) { vm.generateAi(item, AiKinds.SUMMARY) }
                 vm.aiErrors["$id|${AiKinds.SUMMARY}"]?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
 
+                // ---- Mentioned in this episode (phase 19, A4) ----
+                Section("Mentioned in this episode")
+                val mentions = ai.mentions
+                when {
+                    mentions == null -> Text("Books, films, people, places and podcasts they talk about, with the times.", style = MaterialTheme.typography.bodySmall)
+                    mentions.isEmpty() -> Text("Nothing to look up was found in this episode.", style = MaterialTheme.typography.bodySmall)
+                    else -> mentions.forEach { m ->
+                        TimeRow(m.atMs, "${m.name} (${m.type})" + if (m.note.isNotEmpty()) ": ${m.note}" else "", jump)
+                        if (m.type == "podcast") {
+                            TextButton(onClick = { onDismiss(); vm.findShow(m.name) }, modifier = Modifier.padding(start = 44.dp)) { Text("Find this podcast") }
+                        }
+                    }
+                }
+                MakeButton(
+                    label = if (mentions == null) "Find mentions" else "Find mentions again",
+                    busy = busy(AiKinds.MENTIONS),
+                ) { vm.generateAi(item, AiKinds.MENTIONS) }
+                vm.aiErrors["$id|${AiKinds.MENTIONS}"]?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+
                 // ---- Chapters ----
                 Section("Chapters")
                 val generated = ai.chapters

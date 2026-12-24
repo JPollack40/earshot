@@ -20,6 +20,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.earshot.app.EarshotApp
+import com.earshot.app.data.articles.AacEncoder
 import com.earshot.app.data.articles.Article
 import com.earshot.app.data.articles.ArticleText
 import com.earshot.app.data.articles.Articles
@@ -28,6 +29,7 @@ import com.earshot.app.data.db.Episode
 import com.earshot.app.data.db.Podcast
 import com.earshot.app.data.net.Http
 import com.earshot.app.data.transcript.Segment
+import com.earshot.app.playback.PlaybackService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +44,7 @@ import kotlin.coroutines.resume
 /**
  * Phase 23: turns a shared web article into an episode of "Articles", read aloud by the phone's own
  * text-to-speech voice, and adds it to the end of the queue. The page is fetched once; reading it aloud
- * works offline. The audio is a WAV file in the app's own storage (filesDir/articles), the transcript is
+ * works offline. The audio is an .m4a file in the app's own storage (filesDir/articles), the transcript is
  * the article's paragraphs, each timed to the audio.
  */
 class ArticleWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -68,6 +70,7 @@ class ArticleWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             make(app, id, url, article)
             notifyDone("Article ready", "\"${article.title}\" is at the end of your queue and in New Episodes.")
             prune(app)
+            shrinkOldOnes(app)
             Result.success()
         } catch (e: CancellationException) {
             throw e
@@ -103,6 +106,8 @@ class ArticleWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 }
                 w.finish()
             }
+            runCatching { setForeground(foregroundInfo("Saving the article", article.title, 0, 0)) }
+            val audio = smaller(out)
             val db = app.db
             val podcastId = articlesShow(app)
             db.episodes().insertAll(
@@ -114,8 +119,8 @@ class ArticleWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                         title = article.title,
                         description = "Read aloud from ${article.site}, ${article.words} words.\n$url",
                         pubDate = System.currentTimeMillis(),
-                        audioUrl = Uri.fromFile(out).toString(),
-                        mimeType = "audio/wav",
+                        audioUrl = Uri.fromFile(audio).toString(),
+                        mimeType = mimeOf(audio),
                         durationMs = at,
                         imageUrl = article.imageUrl,
                     ),
@@ -126,6 +131,7 @@ class ArticleWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             app.db.episodes().setInInbox(id, true) // Serena: articles go in the queue AND New Episodes (phone only, never synced)
         } catch (e: Exception) {
             out.delete()
+            File(dir, "$id.m4a").delete()
             throw e
         } finally {
             tts.shutdown()
@@ -147,6 +153,42 @@ class ArticleWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 complete = true, // no automatic refreshes
             ),
         )
+    }
+
+    /** The .m4a made from [wav], which is then deleted; or [wav] itself when this phone couldn't encode it. */
+    private fun smaller(wav: File): File {
+        val m4a = File(wav.parentFile, wav.nameWithoutExtension + ".m4a")
+        return try {
+            AacEncoder.encode(wav, m4a)
+            wav.delete()
+            m4a
+        } catch (e: Exception) {
+            Log.w(TAG, "Couldn't make the article's audio smaller, keeping the WAV", e)
+            m4a.delete()
+            wav
+        }
+    }
+
+    private fun mimeOf(audio: File) = if (audio.extension == "m4a") "audio/mp4" else "audio/wav"
+
+    /** Articles made before the .m4a step: 130 MB each. One that's playing or queued keeps its file for now: the player may already hold its address. */
+    private suspend fun shrinkOldOnes(app: EarshotApp) {
+        for (wav in File(app.filesDir, DIR).listFiles { f -> f.extension == "wav" }.orEmpty()) {
+            val id = wav.nameWithoutExtension
+            val episode = app.db.episodes().get(id) ?: continue
+            if (id == PlaybackService.protectedEpisodeId || episode.queuePosition != null) continue
+            val m4a = File(wav.parentFile, "$id.m4a")
+            try {
+                AacEncoder.encode(wav, m4a)
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't make an older article's audio smaller", e)
+                m4a.delete()
+                continue
+            }
+            // The database first: the WAV goes only when nothing points at it any more.
+            app.db.episodes().setAudio(id, Uri.fromFile(m4a).toString(), mimeOf(m4a))
+            wav.delete()
+        }
     }
 
     /** Deletes article audio whose episode has gone (unfollowed, or removed from the library). */

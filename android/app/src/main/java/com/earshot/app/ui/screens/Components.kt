@@ -6,11 +6,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Snooze
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.filled.VerticalAlignBottom
 import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,7 +60,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -67,6 +72,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.earshot.app.data.db.DownloadState
@@ -150,14 +157,24 @@ fun EpisodeRow(
     /** Row 36: small labels ("Part 2 of 3", "Rerun") and a quiet "why it's here" line. */
     chips: List<String> = emptyList(),
     why: String? = null,
+    /** Long-press starts selecting; while [selecting], a tap adds or removes the row. */
+    selecting: Boolean = false,
+    selected: Boolean = false,
+    onSelect: (() -> Unit)? = null,
 ) {
     val e = item.episode
+    val isSelected = selected
     Row(
         modifier = Modifier
             .fillMaxWidth()
             // Opaque, so a swipe's coloured background only shows where the row has moved away.
-            .background(MaterialTheme.colorScheme.surface)
-            .clickable(onClick = onOpen)
+            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)
+            .combinedClickable(
+                onClick = if (selecting && onSelect != null) onSelect else onOpen,
+                onLongClick = onSelect,
+                onLongClickLabel = if (onSelect == null) null else if (selected) "Deselect" else "Select",
+            )
+            .then(if (selecting) Modifier.semantics { this.selected = isSelected } else Modifier)
             .padding(start = if (leading != null) 0.dp else 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -290,6 +307,24 @@ private fun DownloadButton(item: EpisodeWithPodcast, onDownload: () -> Unit) {
     }
 }
 
+/** "Snooze", with the mornings to choose from. */
+@Composable
+private fun SnoozeButton(onSnooze: (com.earshot.app.data.Snooze.Choice) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box {
+        OutlinedButton(onClick = { open = true }) {
+            Icon(Icons.Filled.Snooze, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Snooze")
+        }
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (c in com.earshot.app.data.Snooze.choices(System.currentTimeMillis())) {
+                androidx.compose.material3.DropdownMenuItem(text = { Text(c.label) }, onClick = { open = false; onSnooze(c) })
+            }
+        }
+    }
+}
+
 /** Bottom sheet with full show notes and actions for one episode. */
 @Composable
 fun EpisodeSheet(
@@ -328,6 +363,8 @@ fun EpisodeSheet(
     onQueueEarlierParts: (() -> Unit)? = null,
     /** Row 36 (D8). */
     stepper: SheetStepper? = null,
+    /** Shown for New Episodes: out of the list until the given number of mornings from now. */
+    onSnooze: ((com.earshot.app.data.Snooze.Choice) -> Unit)? = null,
 ) {
     val e = item.episode
     // After Queue / Archive: the next episode (D8), else close.
@@ -501,6 +538,7 @@ fun EpisodeSheet(
                         Spacer(Modifier.width(4.dp))
                         Text("Archive")
                     }
+                    if (onSnooze != null) SnoozeButton { onSnooze(it); afterTriage() }
                 }
             }
             if (onMarkOlder != null || onMarkNewer != null) {

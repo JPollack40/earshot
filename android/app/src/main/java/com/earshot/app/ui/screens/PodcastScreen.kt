@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.activity.compose.BackHandler
@@ -93,6 +94,11 @@ private data class EpisodeMatches(val query: String, val episodes: List<EpisodeW
 @Composable
 fun PodcastScreen(vm: AppViewModel, podcastId: Long) {
     val podcast by remember(podcastId) { vm.podcast(podcastId) }.collectAsStateWithLifecycle(null)
+    // Audiobooks phase 1: the player's show link (or anything else) on a book opens the book's page.
+    if (com.earshot.app.data.books.Books.isBookFeed(podcast?.feedUrl)) {
+        BookScreen(vm, podcastId)
+        return
+    }
     val episodes by remember(podcastId) { vm.episodesFor(podcastId) }.collectAsStateWithLifecycle(emptyList())
     var menuOpen by remember { mutableStateOf(false) }
     var chapterRulesOpen by remember { mutableStateOf(false) } // phase 19 (B4)
@@ -429,6 +435,16 @@ fun PodcastScreen(vm: AppViewModel, podcastId: Long) {
                                     )
                                 }
                             }
+                            // Browse and previews: hear what the show is about first.
+                            val trailer = remember(episodes) { episodes.filter { it.episode.episodeType == "trailer" }.maxByOrNull { it.episode.pubDate } }
+                            if (previewing && trailer != null) {
+                                Spacer(Modifier.height(6.dp))
+                                OutlinedButton(onClick = { vm.play(trailer) }) {
+                                    Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Play trailer")
+                                }
+                            }
                             // Podcasting 2.0 extras (phase 10): people, funding, finished shows.
                             val people = remember(p.personsJson) { Persons.parse(p.personsJson) }
                             if (people.isNotEmpty()) {
@@ -585,7 +601,7 @@ enum class EpisodeSort { NEWEST, OLDEST, NUMBER }
 
 fun sortEpisodes(list: List<EpisodeWithPodcast>, mode: EpisodeSort): List<EpisodeWithPodcast> = when (mode) {
     EpisodeSort.NEWEST -> list
-    EpisodeSort.OLDEST -> list.sortedBy { it.episode.pubDate }
+    EpisodeSort.OLDEST -> list.sortedWith(compareBy({ it.episode.pubDate }, { it.episode.episodeNo ?: 0.0 }))
     // Numbers compare as numbers (2 before 10); unnumbered episodes go last, oldest first.
     EpisodeSort.NUMBER -> list.sortedWith(
         compareBy<EpisodeWithPodcast>({ it.episode.episodeNo == null }, { it.episode.season ?: 0 }, { it.episode.episodeNo ?: 0.0 }, { it.episode.pubDate }),

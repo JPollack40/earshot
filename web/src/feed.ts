@@ -33,6 +33,8 @@ export interface ParsedFeed {
   complete?: boolean;
   /** Episode guests and hosts, by episode id. */
   episodePersons?: Record<string, Person[]>;
+  /** The newest episode the feed labels a trailer (itunes:episodeType). */
+  trailerId?: string | null;
 }
 
 function persons(el: Element): Person[] {
@@ -146,6 +148,7 @@ export async function parseFeed(xml: string, feedUrl: string): Promise<ParsedFee
 
   const episodes: EpisodeRow[] = [];
   const episodePersons: Record<string, Person[]> = {};
+  let trailer: { id: string; at: number } | null = null;
   for (const item of Array.from(channel.children).filter((c) => c.localName === "item" && !c.namespaceURI)) {
     const enclosure = childEl(item, "enclosure", [null]);
     const audioUrl = enclosure?.getAttribute("url")?.trim();
@@ -169,6 +172,8 @@ export async function parseFeed(xml: string, feedUrl: string): Promise<ParsedFee
     const episodeNo = num(childrenNamed(item, "episode", PODCAST_NS)[0]?.textContent ?? "") ?? num(childText(item, "episode", NS_ITUNES));
     const people = persons(item);
     if (people.length) episodePersons[id] = people;
+    const at = isFinite(pub) ? pub : 0;
+    if (childText(item, "episodeType", NS_ITUNES).toLowerCase() === "trailer" && (!trailer || at > trailer.at)) trailer = { id, at };
     episodes.push({
       id,
       feed_url: feedUrl,
@@ -209,6 +214,7 @@ export async function parseFeed(xml: string, feedUrl: string): Promise<ParsedFee
     persons: persons(channel),
     complete: updateFrequency?.getAttribute("complete")?.trim().toLowerCase() === "true" || childText(channel, "complete", NS_ITUNES).toLowerCase() === "yes",
     episodePersons,
+    trailerId: trailer?.id ?? null,
   };
 }
 

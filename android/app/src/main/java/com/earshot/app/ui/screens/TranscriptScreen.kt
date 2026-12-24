@@ -301,7 +301,7 @@ fun TranscriptScreen(vm: AppViewModel, episodeId: String, focusMs: Long?) {
                             )
                         }
                         if (marks.isNotEmpty()) {
-                            IconButton(onClick = { editing = marks.first() }, modifier = Modifier.size(36.dp)) {
+                            IconButton(onClick = { editing = marks.first() }, modifier = Modifier.size(48.dp)) {
                                 Icon(
                                     Icons.Filled.Bookmark,
                                     contentDescription = "Bookmark at ${formatClock(marks.first().positionMs)}",

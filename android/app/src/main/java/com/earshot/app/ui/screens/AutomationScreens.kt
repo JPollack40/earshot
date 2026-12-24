@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.earshot.app.data.Automation
 import com.earshot.app.data.Automation.NewEpisodeAction
+import com.earshot.app.data.Automation.SkipTypes
 import com.earshot.app.data.TidyDefaults
 import com.earshot.app.data.db.Podcast
 
@@ -41,6 +42,7 @@ fun rulesSummary(p: Podcast, d: TidyDefaults): String? {
     p.maxMinutes?.takeIf { it > 0 }?.let { parts += "at most $it min" }
     p.inboxDays?.let { parts += "archive after ${inboxDaysLabel(it).lowercase()}" }
     p.inboxKeep?.let { parts += "keep ${inboxKeepLabel(it).lowercase()}" }
+    p.skipTypes?.let { parts += "trailers and bonus: ${SkipTypes.of(it).label.lowercase()}" }
     return "Rules: " + parts.joinToString(" · ")
 }
 
@@ -62,6 +64,7 @@ fun PodcastRulesDialog(
     var max by remember { mutableStateOf(podcast.maxMinutes) }
     var days by remember { mutableStateOf(podcast.inboxDays) }
     var keep by remember { mutableStateOf(podcast.inboxKeep) }
+    var skipTypes by remember { mutableStateOf(podcast.skipTypes) }
     val divider = @Composable { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp) }
     val minutes = listOf<Int?>(null) + Automation.MINUTE_CHOICES
 
@@ -102,6 +105,14 @@ fun PodcastRulesDialog(
                     onClick = { exclude = com.earshot.app.data.Triage.withRerunWords(exclude) },
                     modifier = Modifier.padding(horizontal = 8.dp),
                 ) { Text("Add rerun words (rebroadcast, encore, rerun…)") }
+                ChoiceRow(
+                    "Trailers and bonus episodes",
+                    "When the podcast labels them",
+                    skipTypes,
+                    listOf<String?>(null) + SkipTypes.entries.map { it.key },
+                    { it?.let { k -> SkipTypes.of(k).label } ?: "Default (${SkipTypes.of(defaults.skipTypes).label.lowercase()})" },
+                ) { skipTypes = it }
+                divider()
                 ChoiceRow("At least", "Shorter ones are skipped", min, minutes, { it?.let { m -> "$m min" } ?: "Any length" }) { min = it }
                 divider()
                 ChoiceRow("At most", "Longer ones are skipped", max, minutes, { it?.let { m -> "$m min" } ?: "Any length" }) { max = it }
@@ -135,6 +146,7 @@ fun PodcastRulesDialog(
                         maxMinutes = max,
                         inboxDays = days,
                         inboxKeep = keep,
+                        skipTypes = skipTypes,
                     )
                 }
                 onDismiss()
@@ -161,5 +173,9 @@ fun TidySettings(d: TidyDefaults, onChange: ((TidyDefaults) -> TidyDefaults) -> 
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
     ChoiceRow("Keep per podcast in New Episodes", "Older ones are archived", d.inboxKeep, Automation.INBOX_KEEP_CHOICES, ::inboxKeepLabel) { v ->
         onChange { it.copy(inboxKeep = v) }
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
+    ChoiceRow("New trailers and bonus episodes", "When the podcast labels them", SkipTypes.of(d.skipTypes), SkipTypes.entries, { it.label }) { v ->
+        onChange { it.copy(skipTypes = v.key) }
     }
 }

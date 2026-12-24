@@ -8,7 +8,11 @@ object AiKinds {
     const val CHAPTERS = "chapters"
     const val SUMMARY = "summary"
     const val ADS = "ads"
+    const val MENTIONS = "mentions"
 }
+
+/** Something talked about in the episode. [type]: "book", "film", "person", "place", "podcast" or "other". */
+data class Mention(val atMs: Long, val name: String, val type: String, val note: String)
 
 /** One ad read or ad break, from [startMs] to where the episode's own content resumes ([endMs]). */
 data class AdSpan(val startMs: Long, val endMs: Long, val label: String)

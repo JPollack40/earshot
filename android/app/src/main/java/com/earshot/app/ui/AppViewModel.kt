@@ -86,10 +86,13 @@ sealed interface Screen {
     data class StatsReview(val kind: com.earshot.app.data.stats.ReviewKind, val from: Long) : Screen
     /** Row 35 (D1): everything Earshot did without a tap, with Undo (Settings > Automation > Activity). */
     data object Activity : Screen
+    /** Audiobooks phase 1: one book's page. */
+    data class BookDetail(val podcastId: Long) : Screen
     /** Row 33b: Sent to you, Sent, topic alerts, people you follow. */
     data object ForYou : Screen
     /** Row 32 (D3): the one search field. */
     data object GlobalSearch : Screen
+    data object FreeBooks : Screen // LibriVox
 }
 
 /** Library tabs. Phase 7: Playlists added; the app opens on Podcasts. Phase 13: Browse replaced Latest. */
@@ -99,7 +102,9 @@ object Tabs {
     const val BROWSE = 2
     const val PLAYLISTS = 3
     const val PODCASTS = 4
-    val NAMES = listOf("Queue", "New Episodes", "Browse", "Playlists", "Podcasts")
+    /** Audiobooks phase 1. */
+    const val BOOKS = 5
+    val NAMES = listOf("Queue", "New Episodes", "Browse", "Playlists", "Podcasts", "Books")
 }
 
 /** A Markdown file to hand to the share sheet. */
@@ -121,10 +126,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Glow's bottom bar: go back to the library on [tab], closing any pages on top (previews close as usual). */
     fun showTab(tab: Int) {
         libraryTab = tab
+        if (twoPanesShowing) return // the page beside the library stays open
         while (backStack.size > 1) back()
     }
 
+    /** Fold layouts: the library is on the left and pages open on the right. */
+    var twoPanesShowing = false
+
+    /** The last touch was in the library pane, so what it opens replaces the page on the right. */
+    var touchedLibraryPane = false
+
     fun navigate(screen: Screen) {
+        if (twoPanesShowing && touchedLibraryPane) while (backStack.size > 1) back()
         backStack.add(screen)
     }
 
@@ -139,6 +152,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val p = repo.podcasts.get(podcastId) ?: return@launch
             if (p.subscribed) navigate(Screen.PodcastDetail(podcastId)) else openPodcast(p.feedUrl)
         }
+    }
+
+    /** "Find this podcast": the search page, already filled in. */
+    fun findShow(name: String) {
+        showPlayer = false
+        globalSearch.onQuery(name)
+        navigate(Screen.GlobalSearch)
     }
 
     /** The same, by feed address (bookmarks and transcripts keep only the feed). */
@@ -343,6 +363,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Data ----
     val library = repo.observeLibrary().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val inbox = repo.observeInbox().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val snoozed = repo.observeSnoozed().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val queue = repo.observeQueue().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     /** Phase 13: started, unfinished episodes that aren't queued (top of the Queue tab). */
     val continueListening = repo.episodes.observeContinue(20).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -1033,6 +1054,91 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---- Audiobooks (phase 1) ----
+    val books = app.db.podcasts().observeBooks().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val booksScanning: StateFlow<Boolean> = app.books.scanning
+    /** A book file Earshot had to leave out (encrypted by a work app), shown once in the Books tab. */
+    val booksProblem: StateFlow<String?> = app.books.problem
+
+    fun dismissBooksProblem() = app.books.clearProblem()
+    var booksFolder by mutableStateOf(Settings.booksFolder(app))
+        private set
+
+    fun bookParts(podcastId: Long) = app.db.episodes().observeBookParts(podcastId)
+
+    fun openBook(podcastId: Long) = navigate(Screen.BookDetail(podcastId))
+
+    /** The folder picker's answer for "Watch an Audiobooks folder" (null stops watching). */
+    fun setBooksFolder(uri: Uri?) {
+        booksFolder = uri?.toString()
+        viewModelScope.launch {
+            val n = app.books.setWatchedFolder(uri)
+            if (uri != null) say(if (n == 0) "Watching that folder. No new books in it yet" else "Added $n book${if (n == 1) "" else "s"}")
+        }
+    }
+
+    fun checkBooksFolder(quiet: Boolean = true) {
+        if (booksFolder == null) return
+        viewModelScope.launch {
+            val n = app.books.scanWatched()
+            if (n > 0) say("Added $n book${if (n == 1) "" else "s"}") else if (!quiet) say("No new books in the folder")
+        }
+    }
+
+    /** "Add book" with a folder: the whole folder is one book. */
+    fun addBookFolder(uri: Uri) {
+        viewModelScope.launch {
+            val book = app.books.addFolder(uri)
+            if (book == null) say("No audio files in that folder") else say("Added \u201C${book.title}\u201D")
+        }
+    }
+
+    /** "Add book" with one file (an m4b, usually). */
+    fun addBookFile(uri: Uri) {
+        viewModelScope.launch {
+            val book = app.books.addFile(uri)
+            if (book == null) {
+                if (app.books.problem.value == null) say("That file isn't audio Earshot can play")
+            } else {
+                say("Added \u201C${book.title}\u201D")
+            }
+        }
+    }
+
+    /** Play (or resume) a book from its first unfinished part. */
+    fun playBook(podcastId: Long) {
+        viewModelScope.launch {
+            val part = app.books.startPart(podcastId) ?: return@launch
+            player.play(part)
+            showPlayer = true
+        }
+    }
+
+    fun queueBook(podcastId: Long) {
+        viewModelScope.launch {
+            val part = app.books.queue(podcastId)
+            say(if (part == null) "This book has no parts to queue" else "Added to the queue")
+        }
+    }
+
+    fun setBookWhole(podcastId: Long, whole: Boolean) {
+        viewModelScope.launch { app.books.setWhole(podcastId, whole) }
+    }
+
+    /** Takes a book out of Earshot (its files stay on the phone). Not while it's playing. */
+    fun removeBook(podcastId: Long) {
+        viewModelScope.launch {
+            val playing = nowPlaying.value.episodeId?.let { repo.episodes.get(it) }?.podcastId == podcastId
+            if (playing) {
+                say("Stop playing this book first")
+                return@launch
+            }
+            app.books.remove(podcastId)
+            if (backStack.lastOrNull() == Screen.BookDetail(podcastId)) back()
+            say("Removed from Earshot. The files are still on your phone")
+        }
+    }
+
     // ---- Episodes ----
     fun play(item: EpisodeWithPodcast) = player.play(item)
 
@@ -1116,6 +1222,34 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Selected episodes, queued ones included (they leave the queue). */
+    fun setManyPlayed(ids: List<String>) {
+        if (ids.isEmpty()) return
+        undoable(ids, { n -> "Marked $n episode${if (n == 1) "" else "s"} played" }) {
+            for (id in ids) repo.setPlayed(id, true)
+            app.cleanupDownloads("marked played")
+            ids.size
+        }
+    }
+
+    /** Selected episodes; videos and streams that can't be saved are left out (one alone asks or says why). */
+    fun downloadMany(items: List<EpisodeWithPodcast>) {
+        if (items.size == 1) return download(items.single())
+        val audio = items.filter { com.earshot.app.playback.MediaSupport.of(it.episode.audioUrl, it.episode.mimeType) == null }
+        viewModelScope.launch {
+            var n = 0
+            for (item in audio) {
+                if (!repo.download(item.episode.id)) {
+                    sayOverStorageCap()
+                    return@launch
+                }
+                n++
+            }
+            val left = items.size - n
+            say("Downloading $n episode${if (n == 1) "" else "s"}" + if (left > 0) ". $left can't be downloaded this way." else "")
+        }
+    }
+
     // ---- Inbox and queue ----
     fun queueNext(item: EpisodeWithPodcast) {
         viewModelScope.launch { repo.queueNext(item.episode.id) }
@@ -1154,6 +1288,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Out of New Episodes until that morning; Undo puts it straight back. */
+    fun snooze(item: EpisodeWithPodcast, choice: com.earshot.app.data.Snooze.Choice) {
+        val until = com.earshot.app.data.Snooze.until(System.currentTimeMillis(), choice.days)
+        undoable(listOf(item.episode.id), { "Snoozed until ${formatDate(until)}" }) {
+            repo.snooze(item.episode.id, until)
+            1
+        }
+    }
+
+    fun wake(item: EpisodeWithPodcast) {
+        viewModelScope.launch { repo.wake(item.episode.id) }
+    }
+
     fun archiveInbox() {
         viewModelScope.launch {
             val ids = repo.episodes.getInbox().map { it.episode.id }
@@ -1174,6 +1321,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // Phase 22: true black and text size.
     val trueBlack: StateFlow<Boolean> = Settings.trueBlack(app)
     fun setTrueBlack(on: Boolean) = Settings.setTrueBlack(app, on)
+    val twoPanes: StateFlow<Boolean> = Settings.twoPanes(app)
+    fun setTwoPanes(on: Boolean) = Settings.setTwoPanes(app, on)
+    val wallpaperColors: StateFlow<Boolean> = Settings.wallpaperColors(app)
+    fun setWallpaperColors(on: Boolean) = Settings.setWallpaperColors(app, on)
     val textSize: StateFlow<String> = Settings.textSize(app)
     fun setTextSize(value: String) = Settings.setTextSize(app, value)
 
@@ -1653,6 +1804,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** [cause]: why, for the jump record (row 34, B2) when the episode is already playing. */
+    /** What the bookmark reel plays for [list], in that order: downloaded audio first, else the stream. */
+    suspend fun reelClips(list: List<Bookmark>): List<ReelClip> = list.mapNotNull { b ->
+        val e = repo.episodes.get(b.episodeId)
+        val file = e?.localPath?.let { java.io.File(it) }?.takeIf { e.downloadState == com.earshot.app.data.db.DownloadState.DONE && it.exists() }
+        val uri = file?.let { android.net.Uri.fromFile(it).toString() } ?: e?.audioUrl ?: b.audioUrl ?: return@mapNotNull null
+        if (com.earshot.app.playback.MediaSupport.of(uri, e?.mimeType) == com.earshot.app.playback.MediaSupport.Kind.HLS) return@mapNotNull null
+        ReelClip(b.id, b.title?.ifBlank { null } ?: b.episodeTitle, b.podcastTitle, uri, b.startMs, b.endMs)
+    }
+
     fun playAt(episodeId: String, positionMs: Long, cause: String = com.earshot.app.data.history.JumpCause.SEEK) {
         viewModelScope.launch {
             val item = repo.episodes.getWithPodcast(episodeId)

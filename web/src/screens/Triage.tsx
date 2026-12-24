@@ -62,6 +62,8 @@ export function NewEpisodesTab({ inbox, titleOf, artOf, tidy }: { inbox: Episode
   const [whyOn, setWhyOn] = useState(prefs.getWhyHere);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [snoozedOpen, setSnoozedOpen] = useState(false);
+  const snoozed = store.snoozed(s);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // D7: read when the tab opens and kept while she is here; moved on when she leaves it.
   const [lastLooked] = useState(prefs.getLastLooked);
@@ -234,6 +236,28 @@ export function NewEpisodesTab({ inbox, titleOf, artOf, tidy }: { inbox: Episode
             </div>
           );
         })}
+      {snoozed.length > 0 && (
+        <>
+          <button className="text" aria-expanded={snoozedOpen} onClick={() => setSnoozedOpen(!snoozedOpen)}>
+            Snoozed ({snoozed.length}) {snoozedOpen ? "▴" : "▾"}
+          </button>
+          {snoozedOpen &&
+            snoozed.map((e) => (
+              <div key={`z:${e.id}`} className="row">
+                <Art url={e.image_url ?? artOf(e.feed_url)} size={36} />
+                <div className="row-main">
+                  <div className="title">{e.title}</div>
+                  <div className="meta">
+                    {titleOf(e.feed_url)} · back {formatDate(e.snoozed_until!)}
+                  </div>
+                </div>
+                <button className="text" onClick={() => store.wake(e)}>
+                  Bring back
+                </button>
+              </div>
+            ))}
+        </>
+      )}
       {open && (
         <EpisodeSheet
           e={s.episodes.get(open.id) ?? open}

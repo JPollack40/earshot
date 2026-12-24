@@ -20,6 +20,8 @@ data class ParsedFeed(
     val complete: Boolean = false,
     /** Phase 20 (B3): itunes:type "serial", a show meant to be heard in order. */
     val serial: Boolean = false,
+    /** itunes:new-feed-url: the show says it has moved here (checked by [FeedMove] before it is used). */
+    val newFeedUrl: String? = null,
 )
 
 /** A podcast:person: host, guest and so on. [role] is lower-case ("host" when the feed doesn't say). */
@@ -42,6 +44,8 @@ data class ParsedEpisode(
     val persons: List<Person> = emptyList(),
     /** Row 28: the enclosure's length attribute in bytes (0 when missing or not a number). */
     val enclosureBytes: Long = 0,
+    /** itunes:episodeType when it is "trailer" or "bonus"; null = a full episode, or not said. */
+    val episodeType: String? = null,
 )
 
 /** Streaming RSS parser covering plain RSS 2.0, iTunes tags and the Podcasting 2.0 namespace. */
@@ -74,6 +78,7 @@ object FeedParser {
         var audioUrl: String? = null
         var mimeType: String? = null
         var enclosureBytes = 0L
+        var episodeType: String? = null
         var durationMs = 0L
         var imageUrl: String? = null
         var chaptersUrl: String? = null
@@ -103,6 +108,7 @@ object FeedParser {
                 episodeNo = episodeNo,
                 persons = persons.toList(),
                 enclosureBytes = enclosureBytes,
+                episodeType = episodeType,
             )
         }
     }
@@ -124,6 +130,7 @@ object FeedParser {
         val persons = mutableListOf<Person>()
         var complete = false
         var serial = false
+        var newFeedUrl: String? = null
         var item: ItemBuilder? = null
         val episodes = mutableListOf<ParsedEpisode>()
 
@@ -151,6 +158,7 @@ object FeedParser {
                             "duration" -> cur.durationMs = parseDuration(readText(p))
                             "image" -> cur.imageUrl = p.getAttributeValue(null, "href")
                             "summary" -> cur.summary = readText(p)
+                            "episodeType" -> cur.episodeType = readText(p).lowercase(Locale.US).takeIf { it == "trailer" || it == "bonus" }
                             // podcast:season / podcast:episode win when both are present.
                             "season" -> readText(p).toIntOrNull()?.let { if (cur.season == null) cur.season = it }
                             "episode" -> readText(p).toDoubleOrNull()?.let { if (cur.episodeNo == null) cur.episodeNo = it }
@@ -187,6 +195,7 @@ object FeedParser {
                             "summary" -> summary = readText(p)
                             "complete" -> if (readText(p).equals("yes", ignoreCase = true)) complete = true
                             "type" -> serial = readText(p).equals("serial", ignoreCase = true)
+                            "new-feed-url" -> newFeedUrl = readText(p).ifBlank { null }
                         }
                         NS_PODCAST -> when (name) {
                             "funding" -> if (fundingUrl == null) {
@@ -221,6 +230,7 @@ object FeedParser {
             persons = persons,
             complete = complete,
             serial = serial,
+            newFeedUrl = newFeedUrl,
         )
     }
 

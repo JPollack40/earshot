@@ -9,6 +9,7 @@ import * as spelling from "../src/spelling";
 import { countsAsFinished, effectiveThreshold } from "../src/finish";
 import { filtersOf, normalize, select, words, type PlaylistRow } from "../src/playlists";
 import { groupByDay, howFar, openByDefault, trail, type HistoryListen } from "../src/history";
+import { snoozeChoices, snoozeUntil } from "../src/snooze";
 import { afterPull, newCursor, pullFrom } from "../src/syncCursor";
 import { addRecent, directoryEpisodes, rank, ranked, showAllLabel, shown } from "../src/globalSearch";
 
@@ -98,6 +99,12 @@ describe("shared test vectors", () => {
     for (const c of v.apply) expect(spelling.apply(c.text, c.fixes), c.name).toEqual(c.pieces);
     for (const c of v.suggest) expect(spelling.suggest(c.title, c.author, c.people), c.title).toEqual(c.out);
     for (const c of v.keyterms) expect(spelling.keyterms(c.terms, c.fixes, c.people)).toEqual(c.out);
+  });
+
+  test("snooze", () => {
+    for (const c of vectors("snooze.json").choices) expect(snoozeChoices(c.weekday).map((x) => [x.label, x.days]), `weekday ${c.weekday}`).toEqual(c.out);
+    const until = new Date(snoozeUntil(new Date(2026, 11, 31, 23, 50), 1));
+    expect([until.getFullYear(), until.getMonth(), until.getDate(), until.getHours()]).toEqual([2027, 0, 1, 6]);
   });
 
   test("finishThreshold", () => {

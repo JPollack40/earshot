@@ -1,0 +1,10 @@
+{
+  "about": "Snooze choices by weekday (1 = Monday ... 7 = Sunday): the labels offered and how many days ahead each one is. Episodes come back at 6 AM local time.",
+  "choices": [
+    { "weekday": 1, "out": [["Tomorrow", 1], ["Saturday", 5], ["Next week (Monday)", 7]] },
+    { "weekday": 3, "out": [["Tomorrow", 1], ["Saturday", 3], ["Next week (Monday)", 5]] },
+    { "weekday": 5, "out": [["Tomorrow", 1], ["Next week (Monday)", 3]] },
+    { "weekday": 6, "out": [["Tomorrow", 1], ["Next week (Monday)", 2]] },
+    { "weekday": 7, "out": [["Tomorrow", 1], ["Saturday", 6]] }
+  ]
+}

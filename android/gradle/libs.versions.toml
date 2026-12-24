@@ -14,11 +14,16 @@ coreKtx = "1.19.1"
 media3 = "1.11.1"
 room = "2.8.5"
 work = "2.12.0"
+# Fold layouts: where the hinge is and whether the phone is half folded.
+window = "1.5.1"
 coil = "3.6.3"
 reorderable = "3.1.0"
 junit = "4.13.2"
 # Real org.json for JVM unit tests (Android's copy is only a stub there): shared test vectors, phase 15.
 orgJson = "20260814"
+# Emulator tests (GitHub Actions): AndroidX Test, never shipped in the app.
+androidxTestRunner = "1.7.0"
+androidxTestExtJunit = "1.3.0"
 # Firebase Cloud Messaging (phase 10 new-episode notifications). Inert without app/google-services.json.
 firebaseBom = "34.6.0"
 
@@ -50,11 +55,15 @@ room-compiler = { group = "androidx.room", name = "room-compiler", version.ref =
 
 work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "work" }
 
+androidx-window = { group = "androidx.window", name = "window", version.ref = "window" }
+
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
 coil-network-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil" }
 
 reorderable = { group = "sh.calvin.reorderable", name = "reorderable", version.ref = "reorderable" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+androidx-test-runner = { group = "androidx.test", name = "runner", version.ref = "androidxTestRunner" }
+androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxTestExtJunit" }
 org-json = { group = "org.json", name = "json", version.ref = "orgJson" }
 
 [plugins]

@@ -135,7 +135,7 @@ object Settings {
     private fun tidyFlow(context: Context): MutableStateFlow<TidyDefaults> = synchronized(this) {
         tidy ?: run {
             val p = prefs(context)
-            MutableStateFlow(TidyDefaults(p.getInt("inbox_days", 0), p.getInt("inbox_keep", 0))).also { tidy = it }
+            MutableStateFlow(TidyDefaults(p.getInt("inbox_days", 0), p.getInt("inbox_keep", 0), p.getString("skip_types", null) ?: "none")).also { tidy = it }
         }
     }
 
@@ -146,6 +146,7 @@ object Settings {
         prefs(context).edit()
             .putInt("inbox_days", t.inboxDays)
             .putInt("inbox_keep", t.inboxKeep)
+            .putString("skip_types", t.skipTypes)
             .putLong("playback_changed_at", System.currentTimeMillis())
             .putBoolean("playback_dirty", true)
             .apply()
@@ -155,7 +156,7 @@ object Settings {
     fun applyRemoteTidy(context: Context, t: TidyDefaults) {
         val flow = tidyFlow(context)
         synchronized(this) { flow.value = t }
-        prefs(context).edit { putInt("inbox_days", t.inboxDays).putInt("inbox_keep", t.inboxKeep) }
+        prefs(context).edit { putInt("inbox_days", t.inboxDays).putInt("inbox_keep", t.inboxKeep).putString("skip_types", t.skipTypes) }
     }
 
     // ---- Found ads (phase 11), synced in the same settings row: "auto", "button" or "off" ----
@@ -331,6 +332,32 @@ object Settings {
         prefs(context).edit { putBoolean("true_black", on) }
     }
 
+    /** Fold layouts: the library and a page side by side when unfolded, this phone only. */
+    private var twoPanes: MutableStateFlow<Boolean>? = null
+
+    fun twoPanes(context: Context): StateFlow<Boolean> = synchronized(this) {
+        twoPanes ?: MutableStateFlow(prefs(context).getBoolean("two_panes", true)).also { twoPanes = it }
+    }
+
+    fun setTwoPanes(context: Context, on: Boolean) {
+        twoPanes(context)
+        twoPanes?.value = on
+        prefs(context).edit { putBoolean("two_panes", on) }
+    }
+
+    /** The app's accent colours come from the phone's wallpaper (Android 12 and later), this phone only. */
+    private var wallpaperColors: MutableStateFlow<Boolean>? = null
+
+    fun wallpaperColors(context: Context): StateFlow<Boolean> = synchronized(this) {
+        wallpaperColors ?: MutableStateFlow(prefs(context).getBoolean("wallpaper_colors", false)).also { wallpaperColors = it }
+    }.asStateFlow()
+
+    fun setWallpaperColors(context: Context, on: Boolean) {
+        wallpaperColors(context)
+        wallpaperColors?.value = on
+        prefs(context).edit { putBoolean("wallpaper_colors", on) }
+    }
+
     fun textSize(context: Context): StateFlow<String> = synchronized(this) {
         textSize ?: MutableStateFlow(prefs(context).getString("text_size", TEXT_COMPACT) ?: TEXT_COMPACT).also { textSize = it }
     }.asStateFlow()
@@ -489,5 +516,12 @@ object Settings {
 
     fun setAutoDownloadQueued(context: Context, enabled: Boolean) {
         prefs(context).edit { putBoolean("auto_download_queued", enabled) }
+    }
+
+    /** Audiobooks phase 1: the watched Audiobooks folder (a document tree address), or null. This phone only. */
+    fun booksFolder(context: Context): String? = prefs(context).getString("books_folder", null)
+
+    fun setBooksFolder(context: Context, uri: String?) {
+        prefs(context).edit { if (uri == null) remove("books_folder") else putString("books_folder", uri) }
     }
 }

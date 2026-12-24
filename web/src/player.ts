@@ -79,6 +79,10 @@ export const hooks = {
   /** Phase 20 (C5): a play or pause asked for here (handoff). */
   onPlayStart: () => {},
   onPause: () => {},
+  /** The system's "next track" key. */
+  onNext: () => {},
+  /** The show's name and artwork, for the lock screen and media keys. */
+  describe: (_e: EpisodeRow): { show: string; artwork: string | null } => ({ show: "", artwork: null }),
 };
 
 /**
@@ -540,12 +544,46 @@ export function current(): EpisodeRow | null {
 // ---- OS media keys and lock screen (Media Session API) ----
 function updateMediaSession(e: EpisodeRow) {
   if (!("mediaSession" in navigator)) return;
+  const about = hooks.describe(e);
+  const artwork = e.image_url ?? about.artwork;
   navigator.mediaSession.metadata = new MediaMetadata({
     title: e.title,
-    artwork: e.image_url ? [{ src: e.image_url }] : [],
+    artist: about.show,
+    artwork: artwork ? [{ src: artwork }] : [],
   });
   navigator.mediaSession.setActionHandler("play", play);
   navigator.mediaSession.setActionHandler("pause", pause);
   navigator.mediaSession.setActionHandler("seekbackward", () => skipBy(-prefs.skipBackMs));
   navigator.mediaSession.setActionHandler("seekforward", () => skipBy(prefs.skipForwardMs));
+  // Not every browser knows these: an unknown one throws.
+  const extra: [MediaSessionAction, MediaSessionActionHandler][] = [
+    ["seekto", (d) => d.seekTime != null && seekTo(d.seekTime * 1000)],
+    ["nexttrack", () => hooks.onNext()],
+    ["previoustrack", () => seekTo(0)],
+    ["stop", pause],
+  ];
+  for (const [action, handler] of extra) {
+    try {
+      navigator.mediaSession.setActionHandler(action, handler);
+    } catch {
+      // not supported here
+    }
+  }
+}
+
+/** Play state and progress for the system's own scrubber (lock screen, media keys panel). */
+function reportPosition() {
+  if (!("mediaSession" in navigator) || !state.episode) return;
+  navigator.mediaSession.playbackState = audio.paused ? "paused" : "playing";
+  const duration = audio.duration;
+  if (!isFinite(duration) || duration <= 0) return;
+  // The listener's speed, not the faster one Smart Speed uses in silences.
+  navigator.mediaSession.setPositionState?.({ duration, position: Math.min(duration, audio.currentTime), playbackRate: prefs.speed });
+}
+for (const el of [fx, plain]) {
+  for (const type of ["playing", "pause", "seeked", "durationchange", "ratechange"]) {
+    el.addEventListener(type, () => {
+      if (el === audio && !skipping) reportPosition();
+    });
+  }
 }

@@ -78,7 +78,24 @@ data class Podcast(
      * she leaves it. 0 = only at the very end; null = the app-wide setting.
      */
     val finishThresholdMs: Long? = null,
-)
+    /**
+     * Audiobooks phase 1 (v18), this phone only: a book (feedUrl "earshot:book:...", see data/books/Books.kt)
+     * in the queue plays to its end before the next item (true), or one chapter at a time (false, the default).
+     */
+    @ColumnInfo(defaultValue = "0") val bookWhole: Boolean = false,
+    /** v20, synced as podcasts.skip_types: which new trailers and bonus episodes are skipped ([com.earshot.app.data.Automation.SkipTypes] key); null = app default. */
+    val skipTypes: String? = null,
+    /**
+     * v20, this phone only: where the feed is read now that the show has moved it ([com.earshot.app.data.feed.FeedMove]).
+     * [feedUrl] never changes: episode ids and sync are built on it. Null = still at [feedUrl].
+     */
+    val fetchUrl: String? = null,
+    /** v20, this phone only: where [feedUrl] last redirected to for good; read only when the other addresses fail. */
+    val redirectUrl: String? = null,
+) {
+    /** The address to read the feed from. */
+    val readUrl: String get() = fetchUrl ?: feedUrl
+}
 
 @Entity(
     tableName = "episodes",
@@ -144,6 +161,14 @@ data class Episode(
     @ColumnInfo(defaultValue = "0") val audioUpdatedAt: Long = 0,
     /** Row 36 (v17, D10), synced: starred, a keep-flag. Never tidied out of New Episodes; its download is kept. */
     @ColumnInfo(defaultValue = "0") val starred: Boolean = false,
+    /** v20, synced: snoozed out of New Episodes until this time (ms); 0 = not snoozed. */
+    @ColumnInfo(defaultValue = "0") val snoozedUntil: Long = 0,
+    /** v20, this phone only: when it last came back from a snooze, so tidy-up counts its days from then. */
+    @ColumnInfo(defaultValue = "0") val returnedAt: Long = 0,
+    /** v20, from the feed: itunes:episodeType when it is "trailer" or "bonus" (null = a full episode). */
+    val episodeType: String? = null,
+    /** v21, audiobook parts: the same file's key on every phone (see Books.syncKey), so its place can sync. */
+    val bookKey: String? = null,
 )
 
 object DownloadState {
@@ -176,6 +201,21 @@ data class PodcastWithCount(
     @Embedded val podcast: Podcast,
     val unplayedCount: Int,
 )
+
+/**
+ * Audiobooks phase 1: a book with its progress. [totalMs] is the length of all its parts, [doneMs]
+ * what's been heard (finished parts in full, plus the place in a started part).
+ */
+data class BookRow(
+    @Embedded val podcast: Podcast,
+    val parts: Int,
+    val totalMs: Long,
+    val doneMs: Long,
+    val lastPlayedAt: Long,
+) {
+    val fraction: Float get() = if (totalMs <= 0) 0f else (doneMs.toFloat() / totalMs).coerceIn(0f, 1f)
+    val finished: Boolean get() = totalMs > 0 && doneMs >= totalMs - 5_000
+}
 
 /**
  * A saved transcript for one episode (v6). [segmentsJson] is the shared format (see
@@ -221,6 +261,12 @@ data class Bookmark(
     val note: String = "",
     /** Phase 13 (v10): a short title made from the transcript passage (null = none yet). */
     val title: String? = null,
+    /**
+     * v19, audiobooks only: the words said from [startMs] to [endMs], transcribed from the book's file
+     * for this bookmark. Null = not transcribed yet, "" = no speech there. Podcast bookmarks quote
+     * their episode's transcript instead.
+     */
+    val quote: String? = null,
     val createdAt: Long,
     @ColumnInfo(defaultValue = "0") val deleted: Boolean = false,
     @ColumnInfo(defaultValue = "1") val dirty: Boolean = true,

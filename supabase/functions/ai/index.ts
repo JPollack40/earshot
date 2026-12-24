@@ -4,9 +4,11 @@
 //   "chapters": chapters for an episode that has none (shown as generated)
 //   "summary":  a short summary plus key moments with timestamps
 //   "ads":      ad reads and sponsor segments, so players can skip them
+//   "mentions": books, films, people, places and podcasts talked about, with times (030_ai_mentions.sql)
 //   "ask":      (phase 13) { question }: an answer from the transcript with quotes and their times; not saved.
 //               Row 27: each quote also carries found (true when its words are in the transcript near its time)
-//   "title":    (phase 13) { startMs, endMs }: a short title for a bookmark's passage; not saved
+//   "title":    (phase 13) { startMs, endMs }: a short title for a bookmark's passage; not saved.
+//               With { passage } (audiobook bookmarks) it titles that text and reads no transcript
 // Reads the user's saved transcript (it must have timings), asks Gemini, checks the answer, saves it in
 // public.episode_ai (006_ai.sql) as the user, and returns { kind, data, model }.
 //
@@ -35,7 +37,8 @@ function json(body: unknown, status = 200): Response {
 }
 
 type Segment = { s: number; e: number; t: string; sp?: string | null };
-type Kind = "chapters" | "summary" | "ads";
+type Kind = "chapters" | "summary" | "ads" | "mentions";
+const MENTION_TYPES = ["book", "film", "person", "place", "podcast", "other"];
 
 function clock(ms: number): string {
   const s = Math.floor(ms / 1000);
@@ -143,6 +146,12 @@ const PROMPTS: Record<Kind, string> = {
     "the start timestamp (where the ad begins) and the end timestamp (where the episode's own content resumes), and a short " +
     "label such as the sponsor's name. Use the transcript timestamps. If there are none, return an empty list. " +
     "Don't include the show's normal introduction or credits.",
+  mentions:
+    "List what a listener might want to look up later: books, films and TV series, people, places and other podcasts " +
+    "that are actually talked about in this episode, not just named in passing. Leave out the show itself, its hosts, " +
+    "today's guests and everything in ads. At most 30, each once, at the timestamp where it is first talked about. " +
+    "name: exactly as spoken in the transcript, for a book or film its title only. type: book, film, person, place, podcast or other. " +
+    "note: up to 12 words on what was said about it. If there are none, return an empty list.",
 };
 
 // Gemini structured output (OpenAPI-style schema).
@@ -169,7 +178,41 @@ const SCHEMAS: Record<Kind, unknown> = {
     },
     required: ["ads"],
   },
+  mentions: {
+    type: "OBJECT",
+    properties: {
+      mentions: {
+        type: "ARRAY",
+        items: {
+          type: "OBJECT",
+          properties: { at: { type: "STRING" }, name: { type: "STRING" }, type: { type: "STRING", enum: MENTION_TYPES }, note: { type: "STRING" } },
+          required: ["at", "name", "type", "note"],
+        },
+      },
+    },
+    required: ["mentions"],
+  },
 };
+
+/** The mentions whose name is in the transcript near its time (so nothing made up is listed), each once, in order. */
+// deno-lint-ignore no-explicit-any
+export function checkMentions(o: any, segments: Segment[]): { at: number; name: string; type: string; note: string }[] {
+  const seen = new Set<string>();
+  // deno-lint-ignore no-explicit-any
+  return (Array.isArray(o?.mentions) ? o.mentions : []).map((m: any) => ({
+    at: parseClock(m?.at),
+    name: String(m?.name ?? "").trim().slice(0, 120),
+    type: MENTION_TYPES.includes(m?.type) ? m.type : "other",
+    note: String(m?.note ?? "").trim().slice(0, 200),
+  }))
+    .filter((m: { at: number | null; name: string }) => m.at != null && m.name && quoteFound(segments, m.at, m.name))
+    .sort((a: { at: number }, b: { at: number }) => a.at - b.at)
+    .filter((m: { name: string }) => {
+      const key = quoteWords(m.name).join(" ");
+      return seen.has(key) ? false : (seen.add(key), true);
+    })
+    .slice(0, 40);
+}
 
 /** Checks and normalises Gemini's answer into the stored shape (times in ms, sorted, within the episode). */
 // deno-lint-ignore no-explicit-any
@@ -338,6 +381,21 @@ function serviceHeaders(): Record<string, string> {
   return h;
 }
 
+/** Phase 13: a short title for a bookmarked passage of [what] ("a podcast" or "an audiobook"). */
+async function titleFor(key: string, what: string, context: string, passage: string, episodeId: string): Promise<Response> {
+  const prompt =
+    `Write a short, specific title (3 to 8 words) for this moment of ${what}, as a note to find it again later. ` +
+    "Name the topic or claim, not the speaker's manner. No quotation marks, no final full stop.\n\n" +
+    `${context}\n\nPassage:\n${passage}`;
+  const g = await gemini(key, prompt, { type: "OBJECT", properties: { title: { type: "STRING" } }, required: ["title"] }, 0.3, true);
+  if (g.error) return g.error;
+  const o = await answerOf(g.res, g.model);
+  const title = String(o?.title ?? "").replace(/^["'“”]+|["'“”.]+$/g, "").trim().slice(0, 80);
+  if (!title) return json({ error: "Gemini didn't give a title. Try again." }, 502);
+  console.log(`Gemini ${g.model}: title for ${episodeId} OK`);
+  return json({ kind: "title", data: { title }, model: g.model });
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "Use POST" }, 405);
@@ -362,7 +420,7 @@ Deno.serve(async (req: Request) => {
   if (!base) return json({ error: "Sign in first" }, 401);
 
   let body: {
-    episodeId?: string; kind?: string; title?: string; podcast?: string; question?: string; startMs?: number; endMs?: number;
+    episodeId?: string; kind?: string; title?: string; podcast?: string; question?: string; startMs?: number; endMs?: number; passage?: string;
     upToMs?: number; lastMinutes?: number; description?: string; podcasts?: { feed?: string; title?: string }[];
   };
   try {
@@ -379,7 +437,7 @@ Deno.serve(async (req: Request) => {
   const userFilter = actAs ? `&user_id=eq.${actAs}` : "";
   const kind = body.kind as Kind | "ask" | "title" | "recap" | "playlist";
   if (!(kind in PROMPTS || kind === "ask" || kind === "title" || kind === "recap" || kind === "playlist") || (!episodeId && kind !== "playlist")) {
-    return json({ error: "episodeId and kind (chapters, summary, ads, ask, title, recap or playlist) are required" }, 400);
+    return json({ error: "episodeId and kind (chapters, summary, ads, mentions, ask, title, recap or playlist) are required" }, 400);
   }
 
   const cfg = await readAppConfig(base, apikey);
@@ -446,6 +504,14 @@ Deno.serve(async (req: Request) => {
     };
     console.log(`Gemini ${g.model}: playlist OK`);
     return json({ kind, data: { name: String(o.name ?? "").trim().slice(0, 40) || "Playlist", filters }, model: g.model });
+  }
+
+  // Audiobook bookmarks: the phone sends the words around the bookmark. A book has no transcript on the server.
+  if (kind === "title" && body.passage !== undefined) {
+    const passage = String(body.passage).replace(/\s+/g, " ").trim().slice(0, 4_000);
+    if (!passage) return json({ error: "No transcript text at this bookmark" }, 400);
+    const about = [body.podcast ? `Book: ${body.podcast}` : "", body.title ? `Part: ${body.title}` : ""].filter(Boolean).join("\n");
+    return await titleFor(key, "an audiobook", about, passage, episodeId);
   }
 
   // The user's own transcript (row-level security keeps it to theirs).
@@ -515,17 +581,7 @@ Deno.serve(async (req: Request) => {
     const to = Number(body.endMs ?? 0) + 5_000;
     const passage = t.segments.filter((s) => (s.e || s.s) >= from && s.s <= to).map((s) => s.t.replace(/\s+/g, " ").trim()).join(" ").slice(0, 4_000);
     if (!passage) return json({ error: "No transcript text at this bookmark" }, 400);
-    const prompt =
-      "Write a short, specific title (3 to 8 words) for this moment of a podcast, as a note to find it again later. " +
-      "Name the topic or claim, not the speaker's manner. No quotation marks, no final full stop.\n\n" +
-      `${context}\n\nPassage:\n${passage}`;
-    const g = await gemini(key, prompt, { type: "OBJECT", properties: { title: { type: "STRING" } }, required: ["title"] }, 0.3, true);
-    if (g.error) return g.error;
-    const o = await answerOf(g.res, g.model);
-    const title = String(o?.title ?? "").replace(/^["'“”]+|["'“”.]+$/g, "").trim().slice(0, 80);
-    if (!title) return json({ error: "Gemini didn't give a title. Try again." }, 502);
-    console.log(`Gemini ${g.model}: title for ${episodeId} OK`);
-    return json({ kind, data: { title }, model: g.model });
+    return await titleFor(key, "a podcast", context, passage, episodeId);
   }
 
   // Phase 19 (A2): "Catch me up": a recap of only the part already heard (no spoilers), or of the last few
@@ -563,7 +619,7 @@ Deno.serve(async (req: Request) => {
   const model = g.model;
   const parsed = await answerOf(g.res, model);
   if (parsed == null) return json({ error: "Gemini's answer wasn't readable. Try again." }, 502);
-  const data = normalise(kind, parsed, lastMs);
+  const data = kind === "mentions" ? { mentions: checkMentions(parsed, t.segments) } : normalise(kind, parsed, lastMs);
   console.log(`Gemini ${model}: ${kind} for ${episodeId} OK`);
   if (kind === "chapters" && (data as { chapters: unknown[] }).chapters.length < 2) return json({ error: "Gemini couldn't find chapters in this episode." }, 502);
 

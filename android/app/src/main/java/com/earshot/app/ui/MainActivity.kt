@@ -11,7 +11,20 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.WindowInsets
@@ -71,9 +84,11 @@ class MainActivity : ComponentActivity() {
             val theme by vm.appTheme.collectAsStateWithLifecycle()
             val black by vm.trueBlack.collectAsStateWithLifecycle()
             val textSize by vm.textSize.collectAsStateWithLifecycle()
+            val wallpaper by vm.wallpaperColors.collectAsStateWithLifecycle()
             EarshotTheme(
                 glow = theme == Settings.THEME_GLOW,
                 trueBlack = black,
+                wallpaper = wallpaper,
                 textScale = if (textSize == Settings.TEXT_COMFORTABLE) Settings.COMFORTABLE_SCALE else 1f,
             ) {
                 EarshotRoot(vm)
@@ -224,6 +239,15 @@ fun EarshotRoot(vm: AppViewModel) {
 
     BackHandler(enabled = vm.backStack.size > 1) { vm.back() }
 
+    // Fold layouts: two panes when unfolded, with the player on the right while no page is open there.
+    val twoPanes by vm.twoPanes.collectAsStateWithLifecycle()
+    val wide = isWideWindow() && twoPanes
+    val foldAt = tabletopFold()
+    val docked = wide && vm.backStack.size == 1 && now.episodeId != null
+    SideEffect { vm.twoPanesShowing = wide }
+    LaunchedEffect(docked, vm.showPlayer) { if (docked) vm.showPlayer = false }
+    val playerShowing = vm.showPlayer || docked
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         // Screens draw their own top bars; only the bottom (nav bar / mini player) is handled here.
@@ -236,9 +260,9 @@ fun EarshotRoot(vm: AppViewModel) {
                 val queue by vm.queue.collectAsStateWithLifecycle()
                 val inbox by vm.inbox.collectAsStateWithLifecycle()
                 Column {
-                    if (!vm.showPlayer) JumpBackChip(vm)
-                    if (!vm.showPlayer) com.earshot.app.ui.screens.SkipAdChip(vm)
-                    if (now.episodeId != null) {
+                    if (!playerShowing) JumpBackChip(vm)
+                    if (!playerShowing) com.earshot.app.ui.screens.SkipAdChip(vm)
+                    if (now.episodeId != null && !docked) {
                         GlowMiniPlayer(
                             now = now,
                             skipBackMs = prefs.skipBackMs,
@@ -251,16 +275,16 @@ fun EarshotRoot(vm: AppViewModel) {
                         )
                     }
                     GlowNavBar(
-                        selected = if (vm.backStack.last() == Screen.Library) vm.libraryTab else -1,
+                        selected = if (wide || vm.backStack.last() == Screen.Library) vm.libraryTab else -1,
                         queueCount = queue.size,
                         newCount = inbox.size,
                         onSelect = vm::showTab,
                     )
                 }
-            } else if (now.episodeId != null) {
+            } else if (now.episodeId != null && !docked) {
                 Column {
-                    if (!vm.showPlayer) JumpBackChip(vm)
-                    if (!vm.showPlayer) com.earshot.app.ui.screens.SkipAdChip(vm)
+                    if (!playerShowing) JumpBackChip(vm)
+                    if (!playerShowing) com.earshot.app.ui.screens.SkipAdChip(vm)
                     MiniPlayer(
                         now = now,
                         onOpen = { vm.showPlayer = true },
@@ -273,25 +297,28 @@ fun EarshotRoot(vm: AppViewModel) {
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                when (val screen = vm.backStack.last()) {
-                    Screen.Library -> LibraryScreen(vm)
-                    is Screen.PodcastDetail -> PodcastScreen(vm, screen.podcastId)
-                    Screen.Add -> AddScreen(vm)
-                    Screen.Settings -> SettingsScreen(vm)
-                    is Screen.TranscriptView -> TranscriptScreen(vm, screen.episodeId, screen.focusMs)
-                    Screen.Bookmarks -> BookmarksScreen(vm)
-                    Screen.TranscriptSearch -> TranscriptSearchScreen(vm)
-                    is Screen.PlaylistDetail -> PlaylistScreen(vm, screen.playlistId)
-                    Screen.CarSetup -> com.earshot.app.ui.screens.CarSetupScreen(vm)
-                    Screen.Stats -> StatsScreen(vm)
-                    Screen.RecentlyPlayed -> RecentlyPlayedScreen(vm)
-                    is Screen.StatsReview -> StatsReviewScreen(vm, screen.kind, screen.from)
-                    Screen.BrowseList -> com.earshot.app.ui.screens.BrowseListScreen(vm)
-                    Screen.BrowseCategories -> com.earshot.app.ui.screens.BrowseCategoriesScreen(vm)
-                    Screen.BrowseSettings -> com.earshot.app.ui.screens.BrowseSettingsScreen(vm)
-                    Screen.Activity -> com.earshot.app.ui.screens.ActivityScreen(vm)
-                    Screen.ForYou -> com.earshot.app.ui.screens.ForYouScreen(vm) // row 33b
-                    Screen.GlobalSearch -> com.earshot.app.ui.screens.GlobalSearchScreen(vm)
+                if (wide) {
+                    // Fold layouts: the library on the left half, the open page or the player on the right.
+                    Row(Modifier.fillMaxSize()) {
+                        Box(Modifier.weight(1f).fillMaxHeight().noteTouch { vm.touchedLibraryPane = true }) { LibraryScreen(vm) }
+                        VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Box(Modifier.weight(1f).fillMaxHeight().noteTouch { vm.touchedLibraryPane = false }) {
+                            val screen = vm.backStack.last()
+                            when {
+                                screen != Screen.Library -> key(screen) { ScreenContent(vm, screen) }
+                                docked -> PlayerSheet(vm, onDismiss = {}, docked = true, foldAt = foldAt)
+                                else -> Text(
+                                    "Pick a podcast on the left to open it here. What you play shows here too.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.align(Alignment.Center).padding(32.dp),
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    ScreenContent(vm, vm.backStack.last())
                 }
             }
             ImportBanner(vm)
@@ -304,8 +331,8 @@ fun EarshotRoot(vm: AppViewModel) {
         }
     }
 
-    if (vm.showPlayer) {
-        PlayerSheet(vm, onDismiss = { vm.showPlayer = false })
+    if (vm.showPlayer && !docked) {
+        PlayerSheet(vm, onDismiss = { vm.showPlayer = false }, foldAt = foldAt)
     }
 
     // Row 28 (A6): a video episode's size, before it is downloaded.
@@ -460,5 +487,40 @@ private fun RequestNotificationPermission() {
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
         if (!granted) launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+}
+
+/** One page of the app (the top of the back stack, or the library). */
+@Composable
+private fun ScreenContent(vm: AppViewModel, screen: Screen) {
+    when (screen) {
+        Screen.Library -> LibraryScreen(vm)
+        is Screen.PodcastDetail -> PodcastScreen(vm, screen.podcastId)
+        Screen.Add -> AddScreen(vm)
+        Screen.Settings -> SettingsScreen(vm)
+        is Screen.TranscriptView -> TranscriptScreen(vm, screen.episodeId, screen.focusMs)
+        Screen.Bookmarks -> BookmarksScreen(vm)
+        Screen.TranscriptSearch -> TranscriptSearchScreen(vm)
+        is Screen.PlaylistDetail -> PlaylistScreen(vm, screen.playlistId)
+        Screen.CarSetup -> com.earshot.app.ui.screens.CarSetupScreen(vm)
+        Screen.Stats -> StatsScreen(vm)
+        Screen.RecentlyPlayed -> RecentlyPlayedScreen(vm)
+        is Screen.StatsReview -> StatsReviewScreen(vm, screen.kind, screen.from)
+        Screen.BrowseList -> com.earshot.app.ui.screens.BrowseListScreen(vm)
+        Screen.BrowseCategories -> com.earshot.app.ui.screens.BrowseCategoriesScreen(vm)
+        Screen.BrowseSettings -> com.earshot.app.ui.screens.BrowseSettingsScreen(vm)
+        Screen.Activity -> com.earshot.app.ui.screens.ActivityScreen(vm)
+        Screen.ForYou -> com.earshot.app.ui.screens.ForYouScreen(vm) // row 33b
+        Screen.GlobalSearch -> com.earshot.app.ui.screens.GlobalSearchScreen(vm)
+        Screen.FreeBooks -> com.earshot.app.ui.screens.FreeBooksScreen(vm)
+        is Screen.BookDetail -> com.earshot.app.ui.screens.BookScreen(vm, screen.podcastId) // audiobooks phase 1
+    }
+}
+
+/** Tells which pane was touched last, without taking the touch away from it. */
+private fun Modifier.noteTouch(onTouch: () -> Unit): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        onTouch()
     }
 }

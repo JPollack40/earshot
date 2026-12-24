@@ -7,7 +7,7 @@
 // The facts were checked against supabase/migrations 001-020 and supabase/functions as of row 30.
 
 export const PRIVACY_URL = "https://jpollack40.github.io/earshot/#privacy";
-export const PRIVACY_UPDATED = "29 November 2026";
+export const PRIVACY_UPDATED = "20 December 2026";
 
 export function PrivacyPage({ onBack }: { onBack?: () => void }) {
   return (
@@ -58,7 +58,10 @@ export function PrivacyPage({ onBack }: { onBack?: () => void }) {
             the car or on the web. That's enough to show a daily routine, so it's worth knowing it's there. It powers the Stats page.
           </li>
           <li>
-            <strong>Your notes:</strong> bookmarks (with their notes and titles) and playlists.
+            <strong>Your notes:</strong> bookmarks (with their notes and titles, and an audiobook bookmark's text) and playlists.
+          </li>
+          <li>
+            <strong>Your audiobooks:</strong> how far you are in each file, under a code made from the file's name and size. The files stay on your phone.
           </li>
           <li>
             <strong>Transcripts and AI results</strong> you asked for: transcripts, summaries, chapters and found ads.
@@ -68,7 +71,7 @@ export function PrivacyPage({ onBack }: { onBack?: () => void }) {
             is also sent to Deepgram with that show's transcripts, to spell names right).
           </li>
           <li>
-            <strong>Stars:</strong> which episodes you starred.
+            <strong>Stars and snoozes:</strong> which episodes you starred, and which you snoozed and until when.
           </li>
           <li>
             <strong>Friends and alerts</strong> (only if you turn them on): the name friends see and your opt-ins; episodes and moments you sent or were
@@ -131,6 +134,10 @@ export function PrivacyPage({ onBack }: { onBack?: () => void }) {
             the server, so Podcast Index never gets your name, email or account.
           </li>
           <li>
+            <strong>LibriVox</strong> (Free books, on the phone): your search words go to LibriVox straight from the phone, so it sees your phone's IP
+            address. A book you open is read from LibriVox and the Internet Archive, like any podcast.
+          </li>
+          <li>
             <strong>Apple</strong>: search on the phone asks Apple's podcast directory directly, so Apple sees your search words and your phone's IP address.
             Browse also uses Apple's public podcast charts, through the server.
           </li>
@@ -140,13 +147,14 @@ export function PrivacyPage({ onBack }: { onBack?: () => void }) {
           </li>
           <li>
             <strong>Deepgram</strong> (transcripts): when a transcript is made, the server sends Deepgram the episode's public audio address, and Deepgram
-            fetches the audio and sends back the text. Nothing about you is sent. But Deepgram keeps the audio and transcripts to improve its own models
-            unless the request opts out (its <code>mip_opt_out=true</code> setting), and Earshot doesn't send that opt-out today. So Deepgram keeps a copy
-            of every episode transcribed through Earshot.
+            fetches the audio and sends back the text, along with that show's "Names and terms" list. Nothing about you is sent. Deepgram keeps audio and
+            transcripts to improve its own models unless the request opts out (its <code>mip_opt_out=true</code> setting); Earshot sends that opt-out with
+            every request. Audiobooks are files on your phone, so when you bookmark a moment in one, the phone sends the 15 seconds either side of it (or
+            the stretch you set, up to 3 minutes) through the server to Deepgram. The server doesn't store that audio; the text is kept with your bookmark.
           </li>
           <li>
-            <strong>Google Gemini</strong> (the AI features): summaries, chapters, Find ads, Ask about this episode, bookmark titles and Browse suggestions
-            send Gemini the transcript text, your question, the bookmarked passage, or the names of your favourite shows. Earshot uses Gemini's free tier.
+            <strong>Google Gemini</strong> (the AI features): summaries, chapters, Find ads, Find mentions, Ask about this episode, bookmark titles and Browse suggestions
+            send Gemini the transcript text, your question, the bookmarked passage (for an audiobook, with the book's title), or the names of your favourite shows. Earshot uses Gemini's free tier.
             Under its terms, Google may use what is sent to improve its products, and{" "}
             <strong>Google's human reviewers may read it</strong>, so please don't type anything private into Ask. Google's terms also don't allow the free
             tier for people in the European Economic Area, Switzerland or the UK. If you live there, tell me before you use the AI features.

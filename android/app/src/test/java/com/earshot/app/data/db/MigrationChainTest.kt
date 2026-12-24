@@ -51,4 +51,32 @@ class MigrationChainTest {
         assertEquals(17, m.endVersion)
         assertEquals(m, AppDatabase.ALL_MIGRATIONS[15])
     }
+
+    @Test fun audiobooksIsSeventeenToEighteen() {
+        val m = AppDatabase.MIGRATION_17_18
+        assertEquals(17, m.startVersion)
+        assertEquals(18, m.endVersion)
+        assertEquals(m, AppDatabase.ALL_MIGRATIONS[16])
+    }
+
+    @Test fun audiobookBookmarkTextIsEighteenToNineteen() {
+        val m = AppDatabase.MIGRATION_18_19
+        assertEquals(18, m.startVersion)
+        assertEquals(19, m.endVersion)
+        assertEquals(m, AppDatabase.ALL_MIGRATIONS[17])
+    }
+
+    @Test fun snoozeTypesAndMovedFeedsIsNineteenToTwenty() {
+        val m = AppDatabase.MIGRATION_19_20
+        assertEquals(19, m.startVersion)
+        assertEquals(20, m.endVersion)
+        assertEquals(m, AppDatabase.ALL_MIGRATIONS[18])
+    }
+
+    @Test fun audiobookSyncIsTwentyToTwentyOne() {
+        val m = AppDatabase.MIGRATION_20_21
+        assertEquals(20, m.startVersion)
+        assertEquals(21, m.endVersion)
+        assertEquals(m, AppDatabase.ALL_MIGRATIONS[19])
+    }
 }

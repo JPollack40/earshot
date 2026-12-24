@@ -22,6 +22,8 @@ export interface PodcastRow {
   max_minutes?: number | null;
   inbox_days?: number | null;
   inbox_keep?: number | null;
+  /** Which new trailers and bonus episodes are skipped (029), see SKIP_TYPES; null = the app-wide choice. */
+  skip_types?: string | null;
   /** Phase 10 (004_listening_upgrades.sql): trim ads stitched onto episodes, "start" | "end" | null. */
   ad_trim?: string | null;
   /** Row 36 (026_triage.sql, D16): place among the pinned shows (lower first); null = by title. */
@@ -44,6 +46,14 @@ export const NEW_EPISODE_ACTIONS: { key: NewEpisodeAction; label: string }[] = [
 export const INBOX_DAY_CHOICES = [0, 3, 7, 14, 30, 60];
 export const INBOX_KEEP_CHOICES = [0, 1, 2, 3, 5, 10];
 export const MINUTE_CHOICES = [5, 10, 15, 20, 30, 45, 60, 90, 120];
+
+/** What happens to new trailers and bonus episodes (when the podcast labels them), as on the phone. */
+export const SKIP_TYPES = [
+  { key: "none", label: "Add both" },
+  { key: "trailer", label: "Skip trailers" },
+  { key: "bonus", label: "Skip bonus" },
+  { key: "trailer,bonus", label: "Skip both" },
+];
 
 export interface EpisodeRow {
   id: string;
@@ -70,6 +80,8 @@ export interface EpisodeRow {
   episode_no?: number | null;
   /** Row 36 (026_triage.sql, D10): starred, a keep-flag (never tidied away, download kept on the phone). */
   starred?: boolean;
+  /** Out of New Episodes until this time (029_snooze_types.sql); null = not snoozed. */
+  snoozed_until?: number | null;
   changed_at: number;
   rev?: number;
 }
@@ -83,6 +95,8 @@ export interface PlaybackDefaults {
   /** Tidy-up defaults (phase 7), synced in the same settings row: archive after N days / keep latest N; 0 = off. */
   inboxDays?: number;
   inboxKeep?: number;
+  /** App-wide choice for new trailers and bonus episodes, see SKIP_TYPES. Applied by the phone. */
+  skipTypes?: string;
   /** Phase 11: found ads are skipped ("auto"), get a Skip ad button ("button"), or are ignored ("off"). */
   adSkip?: string;
   /** Phase 13: back up a little when resuming after a pause (phone, car and web). */

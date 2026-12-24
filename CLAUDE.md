@@ -23,8 +23,9 @@ there; don't copy it here. Treat its decisions as settled unless Serena changes 
 - `work/`: WorkManager workers (refresh, download, cleanup, transcribe, AI sweep, bookmark titles).
 - `push/`: FCM. `res/xml/automotive_app_desc.xml` + the manifest declare the Android Auto media app.
 - Build types: `debug` (Serena's phone), `release` (signed in CI), `r8test` (shrunk, installs beside as
-  "Earshot R8 test"), `updatetest` (side-by-side app for one-tap update tests, see `android/tools/`).
-- Tests: `app/src/test/java/com/earshot/app/**` (JVM unit tests).
+  "Earshot R8 test"), `updatetest` (side-by-side app for one-tap update tests, see `android/tools/`),
+  `emulatortest` (the app the emulator tests run in; its tests empty the library, so never move them to `debug`).
+- Tests: `app/src/test/java/com/earshot/app/**` (JVM unit tests), `app/src/androidTest/` (emulator tests).
 
 **`web/`**: React + TypeScript (Vite), GitHub Pages. `src/main.tsx` → `App.tsx`; `store.ts` (state + sync),
 `supabase.ts`, `player.ts` (audio, Smart Speed / Voice Boost approximations), `feed.ts`, `screens/`.
@@ -59,6 +60,9 @@ Web, in `web/`: `npm ci`, `npm test`, `npm run typecheck`, `npm run build` (type
 On the VM, Node may need `$env:Path = "C:\Program Files\nodejs;$env:Path"`.
 Server, in `supabase/tests/`: `npm ci && npm test`.
 CI (`.github/workflows/checks.yml`) runs web, server and phone unit tests on every PR.
+`emulator.yml` runs on PRs that touch `android/`: the published v1.0.0 app, and the first audiobooks
+build, each with a full made-up library, are updated to the PR's release build and nothing may change (`android/tools/emulator/upgrade_test.py`), then car
+browsing and play / pause. A Room change that alters old rows on purpose must be allowed for there.
 
 ## Rules that bite
 

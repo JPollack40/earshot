@@ -64,6 +64,21 @@ Edge Functions > the function > Code, paste the file, Deploy updates. Secrets li
   `share_finished(ids)`, and only when they opted in. The sender sees a tick; no push.
 - Tests: `tests/listened_tick.test.mjs`.
 
+### 028: a new phone can't blank what was heard
+
+- `028_keep_heard.sql` (needs only 001 and 009): a write with no listening state never replaces a row that has been
+  played. Protects v1.0.0 phones too, which upload such rows at their first sync. Tests: `tests/keep_heard.test.mjs`.
+
+### 029: Snooze, trailers and bonus episodes
+
+- `029_snooze_types.sql`: `episodes.snoozed_until` and `podcasts.skip_types`. Until it has been run the phone keeps
+  both to itself and the web player doesn't offer Snooze. Tests: `tests/snooze.test.mjs`.
+
+### 030: Mentioned in this episode
+
+- `030_ai_mentions.sql`: `episode_ai` accepts kind `mentions`, made by the `ai` function (deploy it again). A name is
+  kept only when it is in the transcript near its time. Tests: `tests/mentions.test.mjs`.
+
 ## Tests
 
 `tests/` checks the sync rules in an in-memory Postgres (PGlite), no Supabase project needed:

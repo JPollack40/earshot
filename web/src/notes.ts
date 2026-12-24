@@ -25,6 +25,8 @@ export interface BookmarkRow {
   note: string;
   /** Phase 13 (007_browse.sql): a short title made from the transcript passage. */
   title?: string | null;
+  /** 031_audiobook_sync.sql: the words of an audiobook bookmark, made on the phone. */
+  quote?: string | null;
   created_at: number;
   deleted: boolean;
   changed_at: number;
@@ -52,6 +54,9 @@ export interface NotesState {
   available: boolean;
   version: number;
 }
+
+/** An audiobook bookmark from the phone: the book's audio is only there. */
+export const isBookPart = (episodeId: string) => episodeId.startsWith("bookpart-");
 
 /** Bookmark quote window: 60 s before the moment to 5 s after (same as the phone). */
 export const QUOTE_BEFORE_MS = 60_000;

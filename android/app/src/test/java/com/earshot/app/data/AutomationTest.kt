@@ -96,4 +96,19 @@ class AutomationTest {
         val out = Automation.toArchive(inbox, now, days = { if (it == 1L) 14 else 0 }, keep = { if (it == 2L) 2 else 0 })
         assertEquals(setOf("old", "k4"), out)
     }
+
+    @Test
+    fun trailersAndBonusFollowThePodcastThenTheDefault() {
+        val skip = Automation.NewEpisodeAction.SKIP
+        val inbox = Automation.NewEpisodeAction.INBOX
+        // Nothing chosen: both are added, as before.
+        assertEquals(inbox, Automation.actionFor(podcast(), "Trailer", 60_000, "trailer"))
+        // The app-wide choice.
+        assertEquals(skip, Automation.actionFor(podcast(), "Trailer", 60_000, "trailer", "trailer"))
+        assertEquals(inbox, Automation.actionFor(podcast(), "Extra", 60_000, "bonus", "trailer"))
+        assertEquals(inbox, Automation.actionFor(podcast(), "Episode 1", 60_000, null, "trailer,bonus"))
+        // The podcast's own choice wins, both ways.
+        assertEquals(inbox, Automation.actionFor(podcast().copy(skipTypes = "none"), "Trailer", 60_000, "trailer", "trailer,bonus"))
+        assertEquals(skip, Automation.actionFor(podcast().copy(skipTypes = "bonus"), "Extra", 60_000, "bonus", "none"))
+    }
 }

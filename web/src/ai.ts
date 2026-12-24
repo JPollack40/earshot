@@ -6,7 +6,14 @@ import { callFunction, supabase } from "./supabase";
 // function (Gemini). Results live in public.episode_ai (006_ai.sql), shared with the phone. Rows are
 // fetched per episode when it's shown, and kept for the session.
 
-export type AiKind = "chapters" | "summary" | "ads";
+export type AiKind = "chapters" | "summary" | "ads" | "mentions";
+/** Something talked about in the episode; type is "book", "film", "person", "place", "podcast" or "other". */
+export interface Mention {
+  atMs: number;
+  name: string;
+  type: string;
+  note: string;
+}
 export interface AdSpan {
   startMs: number;
   endMs: number;
@@ -20,6 +27,7 @@ export interface EpisodeAi {
   chapters?: Chapter[];
   summary?: { text: string; points: SummaryPoint[]; model: string };
   ads?: AdSpan[];
+  mentions?: Mention[];
 }
 interface AiState {
   byEpisode: Map<string, EpisodeAi>;
@@ -105,6 +113,13 @@ function apply(episodeId: string, kind: string, data: any, model: string) {
       points: (Array.isArray(data?.points) ? data.points : []).map((p: any) => ({ atMs: Number(p.at) || 0, text: String(p.text ?? "") })).filter((p: SummaryPoint) => p.text),
       model,
     };
+  } else if (kind === "mentions") {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    cur.mentions = (Array.isArray(data?.mentions) ? data.mentions : [])
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .map((m: any) => ({ atMs: Number(m.at) || 0, name: String(m.name ?? ""), type: String(m.type || "other"), note: String(m.note ?? "") }))
+      .filter((m: Mention) => m.name)
+      .sort((a: Mention, b: Mention) => a.atMs - b.atMs);
   } else if (kind === "ads") {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     cur.ads = (Array.isArray(data?.ads) ? data.ads : []).map((a: any) => ({ startMs: Number(a.start) || 0, endMs: Number(a.end) || 0, label: String(a.label || "Ad") }))
@@ -165,6 +180,7 @@ export async function remakeAfterNewTranscript(e: { id: string; title: string },
   const kinds: AiKind[] = ["ads"];
   if (had.has("chapters")) kinds.push("chapters");
   if (had.has("summary")) kinds.push("summary");
+  if (had.has("mentions")) kinds.push("mentions");
   for (const kind of kinds) await generate(e, podcastTitle, kind);
 }
 

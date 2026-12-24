@@ -103,4 +103,30 @@ class EmbeddedChaptersTest {
         val people = listOf(Person("Bo", "guest", null, "https://b.example"), Person("Ann", "host", null, null), Person("Cy", "host", null, null))
         assertEquals("Hosts: Ann, Cy · Guest: Bo", Persons.summary(people))
     }
+
+    @Test
+    fun readsM4bTagsAndCoverWithMoovAtTheEnd() {
+        fun item(type: String, dataType: Int, value: ByteArray) =
+            box(type, box("data", int32(dataType.toLong()) + int32(0) + value))
+        val ilst = box(
+            "ilst",
+            item("\u00a9nam", 1, "Scythe".toByteArray()) +
+                item("\u00a9ART", 1, "Neal Shusterman".toByteArray()) +
+                item("aART", 1, "Neal Shusterman".toByteArray()) +
+                item("covr", 13, byteArrayOf(0xff.toByte(), 0xd8.toByte(), 1, 2, 3)),
+        )
+        val meta = box("meta", int32(0) + box("hdlr", ByteArray(25)) + ilst)
+        val file = box("ftyp", "M4B ".toByteArray() + int32(0)) + box("mdat", ByteArray(500)) + box("moov", box("udta", meta))
+        val tags = EmbeddedChapters.mp4Tags(Bytes(file))!!
+        assertEquals("Scythe", tags.title)
+        assertEquals("Neal Shusterman", tags.albumArtist)
+        assertNull(tags.album)
+        assertEquals(5, tags.cover!!.size)
+        assertEquals(0xd8.toByte(), tags.cover!![1])
+    }
+
+    @Test
+    fun noTagsInAnMp3() {
+        assertNull(EmbeddedChapters.mp4Tags(Bytes("ID3".toByteArray() + ByteArray(20))))
+    }
 }
