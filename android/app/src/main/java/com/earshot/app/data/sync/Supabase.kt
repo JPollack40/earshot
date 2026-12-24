@@ -188,13 +188,21 @@ class Supabase(context: Context) {
     /** Like [function], for a function that takes a file: [bytes] go up as they are, as [type]. [query] is "a=b&c=d". */
     suspend fun functionWithFile(name: String, query: String, type: String, bytes: ByteArray, readTimeoutMs: Int): JSONObject =
         withContext(Dispatchers.IO) {
-            JSONObject(authedBytes("POST", "/functions/v1/$name?$query", bytes, type, null, readTimeoutMs))
+            JSONObject(authedBytes("POST", "/functions/v1/$name?$query", bytes, type, null, readTimeoutMs).asText())
         }
 
-    private suspend fun authed(method: String, path: String, body: String?, prefer: String?, readTimeoutMs: Int = 60_000): String =
-        authedBytes(method, path, body?.toByteArray(), JSON_TYPE, prefer, readTimeoutMs)
+    /** Like [function], for a function that answers with a file: its bytes as they are. */
+    suspend fun functionForFile(name: String, body: JSONObject, readTimeoutMs: Int): ByteArray = withContext(Dispatchers.IO) {
+        authedBytes("POST", "/functions/v1/$name", body.toString().toByteArray(), JSON_TYPE, null, readTimeoutMs)
+    }
 
-    private suspend fun authedBytes(method: String, path: String, body: ByteArray?, type: String, prefer: String?, readTimeoutMs: Int): String {
+    private suspend fun authed(method: String, path: String, body: String?, prefer: String?, readTimeoutMs: Int = 60_000): String =
+        authedBytes(method, path, body?.toByteArray(), JSON_TYPE, prefer, readTimeoutMs).asText()
+
+    /** An answer as text; an empty one (nothing to return) reads as an empty list. */
+    private fun ByteArray.asText(): String = String(this).ifBlank { "[]" }
+
+    private suspend fun authedBytes(method: String, path: String, body: ByteArray?, type: String, prefer: String?, readTimeoutMs: Int): ByteArray {
         return try {
             requestBytes(method, path, body, type, auth = true, token = accessToken(), prefer = prefer, readTimeoutMs = readTimeoutMs)
         } catch (e: SupabaseException) {
@@ -211,7 +219,7 @@ class Supabase(context: Context) {
         token: String? = null,
         prefer: String? = null,
         readTimeoutMs: Int = 60_000,
-    ): String = requestBytes(method, path, body?.toByteArray(), JSON_TYPE, auth, token, prefer, readTimeoutMs)
+    ): String = requestBytes(method, path, body?.toByteArray(), JSON_TYPE, auth, token, prefer, readTimeoutMs).asText()
 
     private fun requestBytes(
         method: String,
@@ -222,7 +230,7 @@ class Supabase(context: Context) {
         token: String?,
         prefer: String?,
         readTimeoutMs: Int,
-    ): String {
+    ): ByteArray {
         if (!configured) throw IOException("Sync isn't set up in this build (no Supabase URL/key)")
         val conn = URL(base + path).openConnection() as HttpURLConnection
         try {
@@ -240,8 +248,9 @@ class Supabase(context: Context) {
             }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val answer = stream?.use { it.readBytes() } ?: ByteArray(0)
             if (code !in 200..299) {
+                val text = String(answer)
                 val json = runCatching { JSONObject(text) }.getOrNull()
                 val msg = json?.let {
                     it.optString("msg").ifBlank { it.optString("message") }.ifBlank { it.optString("error_description") }
@@ -250,7 +259,7 @@ class Supabase(context: Context) {
                 val errorCode = json?.let { it.optString("error_code").ifBlank { it.optString("error") } }?.ifBlank { null }
                 throw SupabaseException(code, msg, errorCode)
             }
-            return text.ifBlank { "[]" }
+            return answer
         } finally {
             conn.disconnect()
         }

@@ -25,6 +25,7 @@ Edge Functions > the function > Code, paste the file, Deploy updates. Secrets li
 | `podcast-search` | Podcast Index search for the Add screen, and (row 38) one feed by id for podcastindex.org links (`?feedid=`) | `PODCASTINDEX_KEY`, `PODCASTINDEX_SECRET` |
 | `feed-proxy` | Fetches feeds and chapters for the web player (browsers can't read most feeds directly) | none |
 | `transcribe` | Transcribes an episode on demand with Deepgram Nova-3 (row 33: the show's Names and terms go as `keyterm`s; `mip_opt_out=true`) | `DEEPGRAM_API_KEY` |
+| `speak` | Reads a shared article aloud, a paragraph at a time, with Deepgram Aura-2; only when a Deepgram voice is picked in the phone's Settings > Articles. Stores nothing | `DEEPGRAM_API_KEY` |
 | `ai` | Gemini from the transcript: summary, chapters, ads, mentions, muted topics, highlights, Ask about this episode, bookmark titles | `GEMINI_API_KEY`, optional `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` |
 | `browse` | The Browse page, categories and "You might like" | Podcast Index and Gemini keys |
 | `new-episodes` | Runs every 15 minutes (pg_cron): new episodes for every subscribed feed, push notifications, leftover bookmark titles; row 33b: followed people's new episodes (Podcast Index by person) and the pushes for topic alerts, followed people and missed sends | Podcast Index and Gemini keys, `FCM_SERVICE_ACCOUNT`, `NEW_EPISODES_SECRET` |
@@ -34,10 +35,10 @@ Edge Functions > the function > Code, paste the file, Deploy updates. Secrets li
 
 ### Phase 16: switches and keys
 
-- `app_config` (010): Serena's switches, read by `ai`, `transcribe`, `browse` and `new-episodes` on every call.
+- `app_config` (010): Serena's switches, read by `ai`, `transcribe`, `speak` (with `transcribe`'s switch), `browse` and `new-episodes` on every call.
   `gemini_model` / `gemini_fallback_model` there win over the secrets. With nothing set, the fallback model is
   `gemini-3.5-flash-lite` (`gemini-3.1-flash-lite` shuts down from 2027-05-07).
-- **Verify JWT is off** for `ai`, `transcribe`, `browse`, `feed-proxy`, `podcast-search`, `new-episodes`, `handoff-push`
+- **Verify JWT is off** for `ai`, `transcribe`, `speak`, `browse`, `feed-proxy`, `podcast-search`, `new-episodes`, `handoff-push`
   and `friend-push`.
   The built-in check only understands the legacy JWT keys; each function checks the sign-in (or its secret)
   itself.
