@@ -32,6 +32,8 @@ class BookSync(private val app: EarshotApp, private val prefs: SharedPreferences
             if (p.bookKey != null) return@map p
             val key = app.books.syncKeyOf(p.audioUrl) ?: return@map p
             episodes.setBookKey(p.id, key)
+            // A bookmark made while the file couldn't be read had no key to go up by, and was left behind.
+            bookmarks.markPartDirty(p.id)
             p.copy(bookKey = key)
         }.filter { it.bookKey != null }
         joinBookmarks(parts)

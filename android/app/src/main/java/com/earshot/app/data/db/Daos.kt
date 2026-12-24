@@ -736,6 +736,10 @@ interface BookmarkDao {
     @Query("UPDATE bookmarks SET dirty = 1 WHERE episodeId LIKE 'book-%'")
     suspend fun markBooksDirty()
 
+    /** A part's file could be read again: its bookmarks, held back until then, can go up. */
+    @Query("UPDATE bookmarks SET dirty = 1 WHERE episodeId = :episodeId")
+    suspend fun markPartDirty(episodeId: String)
+
     /** Bookmarks made on another phone in a book this one didn't have when they arrived. */
     @Query("SELECT DISTINCT episodeId FROM bookmarks WHERE episodeId LIKE 'bookpart-%'")
     suspend fun waitingForBook(): List<String>
