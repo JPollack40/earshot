@@ -1,16 +1,15 @@
 # Player and screenshot tests (handoff, 2026-12-24)
 
-## Shipped (branch `claude/project-thread-q6igyr`, not merged yet)
+## Shipped (PR #63, merged as f20a018)
 - 13 player tests that run Media3 itself on the JVM: `PlayerRulesTest`, `SmartAudioChainTest`.
 - 7 emulator tests of the real `PlaybackService` (queue, skips, buttons, errors): `PlaybackRulesTest`.
-- 15 pictures of the main screens (`ScreenshotTest`), compared on every pull request.
+- 15 pictures of the main screens (`ScreenshotTest`), compared on every pull request (16 with the title fix below).
 - Fix: in the Glow theme the player sheet's title, times and skip icons were black on the dark tint.
 
 ## State
 - Room 22, SQL and functions: unchanged. No phone install needed for the tests; the Glow fix is **not** on
   Serena's phone and has only been seen in the test picture.
-- The emulator tests passed on this branch's first commit (run 51491088657). The pull request's own checks
-  are the result for the current code.
+- All checks passed on the commit that was merged (b67e2a7), pictures and emulator tests included.
 
 ## How it works
 - Pictures are made and compared **on Linux in GitHub Actions only** (fonts differ elsewhere); local runs skip them.
@@ -22,8 +21,8 @@
 - Roborazzi is used without its Gradle plugin (system properties set in `app/build.gradle.kts`).
 
 ## Open issues
-- On a 411 dp wide screen the "Earshot" title breaks over two lines ("Earsh/ot"), because seven icons share the row.
-  The pictures show it as it is today; fixing it means making new ones.
+- The "Earshot" title broke over two lines ("Earsh/ot") beside the seven header icons: fixed in its own pull request,
+  which also adds a picture of a narrow phone.
 - Not covered: how Smart Speed and Voice Boost sound, Android Auto's own screens, a real car, earbuds.
 
 ## Next steps

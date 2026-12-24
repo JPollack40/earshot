@@ -134,6 +134,11 @@ class ScreenshotTest {
         shoot("unfolded", waitFor = "The Lighthouse Keeper's Radio")
     }
 
+    /** The header holds the app's name and seven icons, which only just fit. */
+    @Test
+    @Config(qualifiers = NARROW)
+    fun podcastsOnANarrowPhone() = podcasts("classic", picture = "podcasts-narrow-phone")
+
     private fun podcasts(theme: String, picture: String = "podcasts-$theme") {
         makeLibrary()
         open(theme, playing = true)
@@ -330,6 +335,7 @@ class ScreenshotApp : EarshotApp() {
     }
 }
 
-/** A normal phone, and about the size of an unfolded Fold. */
+/** A normal phone, a narrow one (such as a folded Fold), and about the size of an unfolded Fold. */
 private const val PHONE = "en-rUS-w411dp-h891dp-port-night-xhdpi"
+private const val NARROW = "en-rUS-w360dp-h800dp-port-night-xhdpi"
 private const val UNFOLDED = "en-rUS-w800dp-h850dp-port-night-xhdpi"
