@@ -273,6 +273,12 @@ class PlayerConnection(private val app: EarshotApp) {
             // because its download may have been deleted when it finished.
             if (c.currentMediaItem?.mediaId == id && c.playbackState != Player.STATE_ENDED) {
                 app.appScope.launch { app.repository.queueFirst(id) }
+                // Phase 19: playing the episode whose highlights are on ends the preview, back at its own place.
+                _highlights.value?.takeIf { it.episodeId == id }?.let {
+                    _highlights.value = null
+                    JumpHints.app(JumpCause.HIGHLIGHT)
+                    c.seekTo(it.returnMs)
+                }
                 c.play()
                 return@withController
             }

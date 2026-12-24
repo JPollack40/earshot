@@ -66,9 +66,13 @@ export function PlayHighlightsButton({ episode, podcastTitle, className, onStart
   const key = `${episode.id}|highlights`;
   const busy = s.running.has(key);
   const start = async (again: boolean) => {
+    const before = player.snapshot();
     let ranges = again ? undefined : ai.highlights;
     if (!ranges?.length) ranges = (await generate(episode, podcastTitle, "highlights"))?.highlights;
     if (!ranges?.length) return;
+    // Picking them can take a minute or two: never cut into something started or paused meanwhile.
+    const now = player.snapshot();
+    if (now.episode?.id !== before.episode?.id || now.playing !== before.playing) return;
     player.playHighlights(episode, ranges);
     onStarted?.();
   };

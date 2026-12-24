@@ -63,6 +63,7 @@ class SkipSpansTest {
             listOf(Highlight(10_000, 30_000, "First"), Highlight(90_000, 120_000, "Second"), Highlight(400_000, 415_000, "Clip")),
             HighlightsPlan.fromSoundbites(clips),
         )
+        assertEquals("one clip is no preview", emptyList<Highlight>(), HighlightsPlan.fromSoundbites(clips.take(1)))
     }
 
     @Test fun storedShapes() {

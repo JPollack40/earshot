@@ -38,6 +38,7 @@ object HighlightsPlan {
 
     /**
      * A feed's podcast:soundbite clips as passages: 5 s to 10 min each, in order, overlaps dropped.
+     * A single clip is no preview of an episode, so it takes two.
      * [clips] are (start ms, length ms, title).
      */
     fun fromSoundbites(clips: List<Triple<Long, Long, String>>): List<Highlight> {
@@ -47,6 +48,6 @@ object HighlightsPlan {
             if (out.isNotEmpty() && start < out.last().endMs) continue
             out += Highlight(start, start + length, title.trim().ifEmpty { "Clip" })
         }
-        return out
+        return if (out.size < 2) emptyList() else out
     }
 }

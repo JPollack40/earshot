@@ -189,6 +189,8 @@ function mediaErrorText(el: HTMLAudioElement): string {
   }
 }
 
+let previewEnded = false;
+
 /** Saves the place, except during a highlights preview, which leaves it alone. */
 function savePlace(id: string, ms: number, soon: boolean) {
   if (state.highlights?.episodeId !== id) hooks.onPosition(id, ms, soon);
@@ -222,6 +224,10 @@ for (const el of [fx, plain]) {
   el.addEventListener("pause", () => {
     if (!active()) return;
     set({ playing: false });
+    if (previewEnded) {
+      previewEnded = false; // the pause that ended a preview: the place never moved, so there's nothing to save
+      return;
+    }
     if (state.episode) savePlace(state.episode.id, el.currentTime * 1000, true);
   });
   el.addEventListener("waiting", () => active() && set({ buffering: true }));
@@ -336,6 +342,13 @@ export function rewindMs(pausedForMs: number): number {
 /** Loads an episode (from its saved position) and, if [autoplay], starts it. */
 export function load(e: EpisodeRow, autoplay: boolean) {
   if (state.episode?.id === e.id) {
+    // Playing the episode whose highlights are on ends the preview, back at its own place.
+    const h = autoplay ? state.highlights : null;
+    if (h) {
+      set({ highlights: null });
+      rawSeek(h.returnMs);
+      lastSaved = h.returnMs;
+    }
     if (autoplay) play();
     return;
   }
@@ -506,10 +519,10 @@ export function playHighlights(e: EpisodeRow, ranges: AdSpan[]) {
 export function endHighlights(finished = false) {
   const h = state.highlights;
   if (!h) return;
+  previewEnded = !audio.paused;
   pause();
   rawSeek(h.returnMs);
   lastSaved = h.returnMs;
-  // The pause event comes a moment later: it then saves the place the episode already had.
   set({ highlights: null, highlightsDone: finished ? state.episode : null });
 }
 

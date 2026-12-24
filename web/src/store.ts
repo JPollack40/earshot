@@ -105,7 +105,9 @@ export async function pull() {
     });
     await pullTable<{ playback: Partial<PlaybackDefaults>; changed_at: number; rev?: number }>("settings", (r) => {
       if (r.changed_at >= state.defaultsChangedAt) {
-        state.defaults = { ...DEFAULT_PLAYBACK, ...r.playback };
+        // Phase 19: a phone on an older version sends settings without these two; that doesn't mean "cleared".
+        const { skipIntro, mutedTopics } = state.defaults;
+        state.defaults = { ...DEFAULT_PLAYBACK, skipIntro, mutedTopics, ...r.playback };
         state.defaultsChangedAt = r.changed_at;
       }
     });

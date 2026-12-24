@@ -719,8 +719,20 @@ class PlaybackService : MediaLibraryService() {
             val place = EpisodeMedia.startPosition(ep)
             app.player.setHighlights(HighlightsPlay(id, ep.episode.title, ranges, place, running?.previousId ?: current))
             finishingId = null
-            load(ep, ranges.first().startMs, play = true)
+            switchingToPreview = true // until the switch, what's still loaded isn't saved: its place was, just above
+            try {
+                load(ep, ranges.first().startMs, play = true)
+            } finally {
+                switchingToPreview = false
+            }
         }
+    }
+
+    private var switchingToPreview = false
+
+    /** Episode [id] was chosen to play properly: a preview of it is over, and it carries on from its own place. */
+    private fun dropPreviewOf(id: String) {
+        if (previewOf(id) != null) app.player.setHighlights(null)
     }
 
     /** Twice a second while playing: moves on to the next passage. True while a preview is what's playing. */
@@ -731,7 +743,6 @@ class PlaybackService : MediaLibraryService() {
         if (to == HighlightsPlan.DONE) {
             endHighlights(h, finished = true)
         } else {
-            listening.finish() // each passage is its own stretch in the listening history
             seekFor(JumpCause.HIGHLIGHT, to)
         }
         return true
@@ -926,6 +937,13 @@ class PlaybackService : MediaLibraryService() {
 
     private fun checkFinishBy() {
         val f = app.player.finishBy.value
+        if (f != null && previewOf(player.currentMediaItem?.mediaId) != null) { // phase 19: waits for the preview to end
+            if (finishBoosting) {
+                finishBoosting = false
+                if (sayAgainFor == null) player.setPlaybackSpeed(prefs.speed)
+            }
+            return
+        }
         if (f == null) {
             if (finishBoosting) {
                 finishBoosting = false
@@ -1153,6 +1171,8 @@ class PlaybackService : MediaLibraryService() {
         lastTickAt = now
         val id = player.currentMediaItem?.mediaId
         if (!player.isPlaying || id == null || elapsed <= 0 || elapsed > 5_000) return
+        // Phase 19: a preview stays out of the listening history, so its passages never look like how far she got.
+        if (previewOf(id) != null) return
         if (id != pendingEpisodeId) {
             flushTimeSaved()
             pendingEpisodeId = id
@@ -1440,7 +1460,11 @@ class PlaybackService : MediaLibraryService() {
         if (finishingId == id && now - finishingAt < 10_000) return // the pause and the end both report it
         finishingId = id
         finishingAt = now
-        if (previewOf(id) != null) app.player.setHighlights(null) // Mark played during a preview
+        previewOf(id)?.let { // Mark played during a preview: no passage may be saved as its place
+            seekFor(JumpCause.HIGHLIGHT, it.returnMs)
+            loadedAt = id to it.returnMs
+            app.player.setHighlights(null)
+        }
         // Read now: the app side also resets the sleep timer when it sees the end.
         val timer = app.player.sleepTimer.value
         // Audiobooks phase 1: "end of chapter" stops here too (a file without chapters ends its only chapter).
@@ -1578,6 +1602,7 @@ class PlaybackService : MediaLibraryService() {
             }
             val ep = repo.episodes.getWithPodcast(target) ?: return@launch
             repo.queueFirst(target)
+            dropPreviewOf(target)
             load(ep, EpisodeMedia.startPosition(ep), play = true)
         }
     }
@@ -1634,7 +1659,7 @@ class PlaybackService : MediaLibraryService() {
     private suspend fun savePosition() {
         val id = player.currentMediaItem?.mediaId ?: return
         if (player.playbackState == Player.STATE_ENDED) return
-        if (previewOf(id) != null) return // phase 19: a preview leaves the place alone
+        if (switchingToPreview || previewOf(id) != null) return // phase 19: a preview leaves the place alone
         val dao = repo.episodes
         val position = player.currentPosition
         val duration = player.duration
@@ -1717,7 +1742,9 @@ class PlaybackService : MediaLibraryService() {
                 val start = if (startPositionMs != C.TIME_UNSET && startPositionMs > 0) startPositionMs else resumeStart(ep)
                 player.setPauseAtEndOfMediaItems(true)
                 finishingId = null
-                MediaItemsWithStartPosition(playlist(ep), 0, start)
+                val items = playlist(ep)
+                dropPreviewOf(ep.episode.id)
+                MediaItemsWithStartPosition(items, 0, start)
             }
         }
 
@@ -2015,6 +2042,7 @@ class PlaybackService : MediaLibraryService() {
             return Futures.immediateFailedFuture(IllegalStateException("No episode loaded for that chapter"))
         }
         val items = (0 until count).map { player.getMediaItemAt(it) }
+        app.player.keepFromHighlights() // phase 19: choosing a chapter ends a preview, as in the app
         skipPlayer.keepLoadedOnce = true // phase 14b: seek instead of reloading the episode
         return Futures.immediateFuture(MediaItemsWithStartPosition(items, player.currentMediaItemIndex, startMs))
     }

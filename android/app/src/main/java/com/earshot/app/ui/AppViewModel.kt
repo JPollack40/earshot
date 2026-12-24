@@ -630,6 +630,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (makingHighlights != null) return
         makingHighlights = id
         highlightsError = null
+        val before = player.state.value
         viewModelScope.launch {
             try {
                 var ranges = if (again) emptyList() else app.ai.highlights(id)
@@ -639,6 +640,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     ranges = app.ai.highlights(id)
                 }
                 if (ranges.isEmpty()) throw IllegalStateException("No highlights were found in this episode")
+                // Picking them can take a minute or two: never cut into something started or paused meanwhile.
+                val now = player.state.value
+                if (now.episodeId != before.episodeId || now.isPlaying != before.isPlaying) {
+                    say("The highlights of ${item.episode.title} are ready. Tap Play highlights to hear them.")
+                    return@launch
+                }
                 player.playHighlights(id, ranges)
                 onStarted()
             } catch (e: CancellationException) {
