@@ -1,9 +1,13 @@
 package com.earshot.app.ui
 
 import android.Manifest
+import android.content.ComponentName
 import android.os.SystemClock
+import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.printToString
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -15,6 +19,7 @@ import com.earshot.app.data.Settings
 import com.earshot.app.data.db.Episode
 import com.earshot.app.data.db.Podcast
 import com.earshot.app.playback.NowPlaying
+import com.earshot.app.playback.PlaybackService
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureScreenRoboImage
@@ -66,6 +71,8 @@ class ScreenshotTest {
     fun setUp() {
         SystemClock.setCurrentTimeMillis(NOW)
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        // The screens open the player service, which has no sound to play here: let that fail as a refused connection.
+        shadowOf(app).declareComponentUnbindable(ComponentName(app, PlaybackService::class.java))
         // Settings are remembered in memory between tests, so each one starts from the defaults.
         Settings.setAppTheme(app, Settings.THEME_GLOW)
         Settings.setTextSize(app, Settings.TEXT_COMPACT)
@@ -188,7 +195,11 @@ class ScreenshotTest {
         app.player.javaClass.getDeclaredField("_state").apply { isAccessible = true }.get(app.player) as MutableStateFlow<NowPlaying>
 
     private fun shoot(name: String, waitFor: String) {
-        compose.waitUntil(20_000) { compose.onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        try {
+            compose.waitUntil(20_000) { compose.onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("\"$waitFor\" never showed. On screen:\n" + compose.onAllNodes(isRoot()).printToString(), e)
+        }
         compose.waitForIdle()
         captureScreenRoboImage("src/test/screenshots/$name.png", RoborazziOptions())
     }
