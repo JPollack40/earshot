@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -54,9 +55,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.earshot.app.data.db.PodcastWithCount
 import com.earshot.app.ui.AppViewModel
@@ -125,29 +128,11 @@ fun LibraryScreen(vm: AppViewModel) {
                     else -> "${library.size} podcast${if (library.size == 1) "" else "s"}" + (if (pinned > 0) " · $pinned pinned" else "")
                 },
                 top = {
-                    Text("Earshot", style = MaterialTheme.typography.titleMedium, color = Color.White, modifier = Modifier.weight(1f))
+                    AppName(MaterialTheme.typography.titleMedium, Modifier.weight(1f), Color.White)
                 },
                 actions = {
                     CompositionLocalProvider(LocalContentColor provides Color.White) {
-                        RefreshAction(vm.refreshing) { vm.refreshAll() }
-                        IconButton(onClick = { vm.navigate(Screen.GlobalSearch) }) {
-                            Icon(Icons.Filled.Search, contentDescription = "Search everything")
-                        }
-                        IconButton(onClick = { vm.navigate(Screen.Add) }) {
-                            Icon(Icons.Filled.Add, contentDescription = "Add podcast")
-                        }
-                        IconButton(onClick = { vm.navigate(Screen.TranscriptSearch) }) {
-                            Icon(Icons.AutoMirrored.Outlined.ManageSearch, contentDescription = "Search transcripts")
-                        }
-                        IconButton(onClick = { vm.navigate(Screen.Bookmarks) }) {
-                            Icon(Icons.Outlined.BookmarkBorder, contentDescription = "Bookmarks")
-                        }
-                        IconButton(onClick = { vm.navigate(Screen.Stats) }) {
-                            Icon(Icons.Outlined.Insights, contentDescription = "Stats")
-                        }
-                        IconButton(onClick = { vm.navigate(Screen.Settings) }) {
-                            Icon(Icons.Outlined.Settings, contentDescription = "Settings")
-                        }
+                        LibraryActions(vm)
                     }
                 },
             )
@@ -160,28 +145,8 @@ fun LibraryScreen(vm: AppViewModel) {
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
-                title = { Text("Earshot") },
-                actions = {
-                    RefreshAction(vm.refreshing) { vm.refreshAll() }
-                    IconButton(onClick = { vm.navigate(Screen.GlobalSearch) }) {
-                        Icon(Icons.Filled.Search, contentDescription = "Search everything")
-                    }
-                    IconButton(onClick = { vm.navigate(Screen.Add) }) {
-                        Icon(Icons.Filled.Add, contentDescription = "Add podcast")
-                    }
-                    IconButton(onClick = { vm.navigate(Screen.TranscriptSearch) }) {
-                        Icon(Icons.AutoMirrored.Outlined.ManageSearch, contentDescription = "Search transcripts")
-                    }
-                    IconButton(onClick = { vm.navigate(Screen.Bookmarks) }) {
-                        Icon(Icons.Outlined.BookmarkBorder, contentDescription = "Bookmarks")
-                    }
-                    IconButton(onClick = { vm.navigate(Screen.Stats) }) {
-                        Icon(Icons.Outlined.Insights, contentDescription = "Stats")
-                    }
-                    IconButton(onClick = { vm.navigate(Screen.Settings) }) {
-                        Icon(Icons.Outlined.Settings, contentDescription = "Settings")
-                    }
-                },
+                title = { AppName(MaterialTheme.typography.titleLarge) },
+                actions = { LibraryActions(vm) },
             )
         },
     ) { padding ->
@@ -189,14 +154,52 @@ fun LibraryScreen(vm: AppViewModel) {
     }
 }
 
+/** The app's name beside the header icons: always one line, in smaller type where a narrow screen leaves less room. */
 @Composable
-fun RefreshAction(refreshing: Boolean, onRefresh: () -> Unit) {
+private fun AppName(style: TextStyle, modifier: Modifier = Modifier, color: Color = Color.Unspecified) {
+    Text(
+        "Earshot",
+        modifier = modifier,
+        color = color,
+        style = style,
+        maxLines = 1,
+        autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp),
+    )
+}
+
+/** The header icons, in both themes. A little narrower than usual (48 dp), so all seven fit beside the app's name. */
+@Composable
+private fun LibraryActions(vm: AppViewModel) {
+    val narrow = Modifier.width(42.dp)
+    RefreshAction(vm.refreshing, narrow) { vm.refreshAll() }
+    IconButton(onClick = { vm.navigate(Screen.GlobalSearch) }, modifier = narrow) {
+        Icon(Icons.Filled.Search, contentDescription = "Search everything")
+    }
+    IconButton(onClick = { vm.navigate(Screen.Add) }, modifier = narrow) {
+        Icon(Icons.Filled.Add, contentDescription = "Add podcast")
+    }
+    IconButton(onClick = { vm.navigate(Screen.TranscriptSearch) }, modifier = narrow) {
+        Icon(Icons.AutoMirrored.Outlined.ManageSearch, contentDescription = "Search transcripts")
+    }
+    IconButton(onClick = { vm.navigate(Screen.Bookmarks) }, modifier = narrow) {
+        Icon(Icons.Outlined.BookmarkBorder, contentDescription = "Bookmarks")
+    }
+    IconButton(onClick = { vm.navigate(Screen.Stats) }, modifier = narrow) {
+        Icon(Icons.Outlined.Insights, contentDescription = "Stats")
+    }
+    IconButton(onClick = { vm.navigate(Screen.Settings) }, modifier = narrow) {
+        Icon(Icons.Outlined.Settings, contentDescription = "Settings")
+    }
+}
+
+@Composable
+fun RefreshAction(refreshing: Boolean, modifier: Modifier = Modifier, onRefresh: () -> Unit) {
     if (refreshing) {
-        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+        Box(modifier.size(48.dp), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
         }
     } else {
-        IconButton(onClick = onRefresh) {
+        IconButton(onClick = onRefresh, modifier = modifier) {
             Icon(Icons.Filled.Refresh, contentDescription = "Check for new episodes")
         }
     }
