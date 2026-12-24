@@ -740,7 +740,7 @@ Deno.serve(async (req: Request) => {
     if (upTo < 30_000) return json({ error: "Nothing to recap yet: listen a little first." }, 400);
     const lastMinutes = Math.min(30, Math.max(0, Number(body.lastMinutes ?? 0)));
     const from = lastMinutes > 0 ? Math.max(0, upTo - lastMinutes * 60_000) : 0;
-    const heard = t.segments.filter((x) => x.s >= from && x.s <= upTo);
+    const heard = t.segments.filter((x) => x.s >= from && (book ? x.e : x.s) <= upTo);
     if (!heard.length) return json({ error: "No transcript for the part you've heard" }, 400);
     const what = book ? "audiobook" : "podcast episode";
     const prompt =

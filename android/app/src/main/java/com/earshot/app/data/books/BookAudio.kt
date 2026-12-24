@@ -32,11 +32,11 @@ object BookAudio {
             extractor.selectTrack(track)
             val format = extractor.getTrackFormat(track)
             when (format.getString(MediaFormat.KEY_MIME)) {
-                "audio/mpeg" -> return copy(extractor, startMs, endMs, "audio/mpeg", null)
+                "audio/mpeg" -> return copy(extractor, format, startMs, endMs, "audio/mpeg", null)
                 "audio/mp4a-latm" -> {
                     val config = format.getByteBuffer("csd-0")?.let { b -> ByteArray(b.remaining()).also { b.duplicate().get(it) } }
                     val adts = config?.let(Adts::of)
-                    if (adts != null) return copy(extractor, startMs, endMs, "audio/aac", adts)
+                    if (adts != null) return copy(extractor, format, startMs, endMs, "audio/aac", adts)
                 }
             }
         } catch (e: ClipAudio.UnreadableException) {
@@ -54,9 +54,11 @@ object BookAudio {
         return Piece(wav, "audio/wav", startMs, if (last) startMs + gotMs else to, last)
     }
 
-    private fun copy(extractor: MediaExtractor, startMs: Long, endMs: Long, type: String, adts: Adts?): Piece? {
+    private fun copy(extractor: MediaExtractor, format: MediaFormat, startMs: Long, endMs: Long, type: String, adts: Adts?): Piece? {
         extractor.seekTo(startMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-        var buffer = ByteBuffer.allocate(64 * 1024)
+        // One frame at a time; the file says how big they get (rarely over 2 kB).
+        val frame = if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) else 0
+        val buffer = ByteBuffer.allocate(maxOf(frame, 256 * 1024))
         val out = ByteArrayOutputStream(1 shl 20)
         var firstUs = -1L
         var atUs = 0L
@@ -66,7 +68,6 @@ object BookAudio {
             if (timeUs >= endMs * 1000 || out.size() >= MAX_BYTES) {
                 return if (firstUs < 0) null else Piece(out.toByteArray(), type, firstUs / 1000, timeUs / 1000, last = false)
             }
-            if (extractor.sampleSize > buffer.capacity()) buffer = ByteBuffer.allocate(extractor.sampleSize.toInt())
             buffer.clear()
             val size = extractor.readSampleData(buffer, 0)
             if (size < 0) break

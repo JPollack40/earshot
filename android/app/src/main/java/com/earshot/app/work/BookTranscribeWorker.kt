@@ -43,7 +43,7 @@ class BookTranscribeWorker(context: Context, params: WorkerParameters) : Corouti
         } catch (e: Exception) {
             Log.w("Earshot", "Transcribing chapters stopped (attempt ${runAttemptCount + 1})", e)
             val message = e.message ?: e.toString()
-            if (BookTexts.isBusy(e) && runAttemptCount < 5) {
+            if (BookTexts.isBusy(e) && runAttemptCount < MAX_RETRIES) {
                 app.bookTexts.setProblem("$message (trying again shortly)")
                 Result.retry()
             } else {
@@ -73,6 +73,8 @@ class BookTranscribeWorker(context: Context, params: WorkerParameters) : Corouti
 
     companion object {
         private const val NAME = "book-transcripts"
+        /** Few, because a piece lost on the way back may have been paid for already. */
+        private const val MAX_RETRIES = 2
         private const val NOTIFICATION = 39_000
 
         fun enqueue(context: Context) {

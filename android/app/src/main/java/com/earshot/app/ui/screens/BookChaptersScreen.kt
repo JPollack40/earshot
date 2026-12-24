@@ -410,6 +410,7 @@ internal fun BookAiDialog(vm: AppViewModel, item: EpisodeWithPodcast, onDismiss:
                     Spacer(Modifier.height(6.dp))
                     Text(
                         if (r.lastMinutes > 0) "The last ${r.lastMinutes} minutes"
+                        else if (r.cutAtMs != null) "From ${formatClock(r.cutAtMs)} to ${formatClock(r.upToMs)} (about 4 hours of talk is the most it can read)"
                         else "Up to ${formatClock(r.upToMs)}" + if (r.upToMs - r.coveredMs > 60_000) ", from the ${formatDuration(r.coveredMs)} that's transcribed" else "",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -432,6 +433,7 @@ internal fun BookAiDialog(vm: AppViewModel, item: EpisodeWithPodcast, onDismiss:
                     Spacer(Modifier.height(6.dp))
                     Text(a.text.question, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Paragraphs(a.text.answer)
+                    a.cutAtMs?.let { Text("It only looked back as far as ${formatClock(it)}.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     a.text.quotes.forEach { q -> QuoteRow(q) { ms -> model.playBookTime(a.parts, ms) } }
                 }
 

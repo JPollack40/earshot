@@ -169,7 +169,8 @@ class BookTexts(private val app: EarshotApp) {
         BookText(episodeId, fromMs, toMs, TranscriptFormat.toJson(lines), TranscriptFormat.plain(lines), System.currentTimeMillis()),
     )
 
-    /** Has [piece] transcribed; the times come back from the start of the part. A busy server gets two more tries. */
+    /** Has [piece] transcribed; the times come back from the start of the part. A server that says it's
+     * busy gets one more try. A lost connection doesn't here: Deepgram may have done (and charged for) the work. */
     private suspend fun send(piece: BookAudio.Piece, query: String): List<Segment> {
         var tries = 0
         while (true) {
@@ -181,8 +182,9 @@ class BookTexts(private val app: EarshotApp) {
                 throw e
             } catch (e: Exception) {
                 if (needsServerUpdate(e)) throw IllegalStateException("The \"transcribe\" function in Supabase needs its update first.", e)
-                if (!isBusy(e) || ++tries >= 3) throw e
-                delay(tries * 8_000L)
+                val refused = e is com.earshot.app.data.sync.SupabaseException && (e.status == 429 || e.status == 503)
+                if (!refused || ++tries >= 2) throw e
+                delay(10_000)
             }
         }
     }
@@ -210,10 +212,11 @@ class BookTexts(private val app: EarshotApp) {
     }
 
     /**
-     * What she has heard of the book that has text: [parts] are (part, start in the book in ms), [heardMs] how
+     * What she has heard of the book that has text: [parts] are (part, start in the book in ms), [upToMs] how
      * much she has heard, [coveredMs] how much of that has text. Times in [lines] run from the start of the book.
+     * [cutAtMs]: earlier lines were left out, because Gemini takes about 4 hours at once; null = none were.
      */
-    class Heard(val current: EpisodeWithPodcast, val parts: List<Pair<String, Long>>, val upToMs: Long, val coveredMs: Long, val lines: List<Segment>)
+    class Heard(val current: EpisodeWithPodcast, val parts: List<Pair<String, Long>>, val upToMs: Long, val coveredMs: Long, val lines: List<Segment>, val cutAtMs: Long?)
 
     /** Everything before [positionMs] in part [episodeId], for a recap or a question that gives nothing away. */
     suspend fun heard(episodeId: String, positionMs: Long): Heard? {
@@ -228,7 +231,11 @@ class BookTexts(private val app: EarshotApp) {
             val until = if (e.id == episodeId) positionMs else e.durationMs
             covered += until - BookPlan.missing(dao.spans(e.id).map { Stretch(it.startMs, it.endMs) }, 0, until).sumOf { it.lengthMs }
             heard += BookPlan.HeardPart(e.id, at, BookPlan.heardUntil(lines(e.id), until))
-            if (e.id == episodeId) return Heard(current, offsets, at + positionMs, covered, BookPlan.heardLines(heard, MAX_CHARS))
+            if (e.id == episodeId) {
+                val lines = BookPlan.heardLines(heard, MAX_CHARS)
+                val cut = lines.size < heard.sumOf { it.segments.size }
+                return Heard(current, offsets, at + positionMs, covered, lines, lines.firstOrNull()?.startMs?.takeIf { cut })
+            }
             at += e.durationMs
         }
         return null

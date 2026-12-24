@@ -65,8 +65,8 @@ class BookTextModel(
     // ---- The story so far, and questions ----
 
     /** A result with where its times point: [parts] are (part, its start in the book). */
-    data class Recap(val podcastId: Long, val lastMinutes: Int, val upToMs: Long, val coveredMs: Long, val parts: List<Pair<String, Long>>, val text: EpisodeSummary)
-    data class Answer(val podcastId: Long, val parts: List<Pair<String, Long>>, val text: EpisodeAnswer)
+    data class Recap(val podcastId: Long, val lastMinutes: Int, val upToMs: Long, val coveredMs: Long, val cutAtMs: Long?, val parts: List<Pair<String, Long>>, val text: EpisodeSummary)
+    data class Answer(val podcastId: Long, val cutAtMs: Long?, val parts: List<Pair<String, Long>>, val text: EpisodeAnswer)
 
     var recap by mutableStateOf<Recap?>(null)
         private set
@@ -92,7 +92,7 @@ class BookTextModel(
         scope.launch {
             try {
                 val h = heard(item)
-                recap = Recap(item.episode.podcastId, lastMinutes, h.upToMs, h.coveredMs, h.parts, texts.recap(h, lastMinutes))
+                recap = Recap(item.episode.podcastId, lastMinutes, h.upToMs, h.coveredMs, h.cutAtMs, h.parts, texts.recap(h, lastMinutes))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -111,7 +111,7 @@ class BookTextModel(
         scope.launch {
             try {
                 val h = heard(item)
-                answer = Answer(item.episode.podcastId, h.parts, texts.ask(h, q))
+                answer = Answer(item.episode.podcastId, h.cutAtMs, h.parts, texts.ask(h, q))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

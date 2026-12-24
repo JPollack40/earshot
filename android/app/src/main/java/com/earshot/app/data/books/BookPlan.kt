@@ -118,8 +118,8 @@ object BookPlan {
         return out.toList()
     }
 
-    /** The lines that have begun by [positionMs]. */
-    fun heardUntil(segments: List<Segment>, positionMs: Long): List<Segment> = segments.filter { it.startMs <= positionMs }
+    /** The lines finished by [positionMs]: one may be 25 s long, and its end may be the surprise. */
+    fun heardUntil(segments: List<Segment>, positionMs: Long): List<Segment> = segments.filter { it.endMs <= positionMs }
 
     /** The part and the place in it for [bookMs], a time from the start of the book. */
     fun placeOf(parts: List<Pair<String, Long>>, bookMs: Long): Pair<String, Long>? {
