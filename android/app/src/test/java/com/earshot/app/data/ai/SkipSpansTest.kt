@@ -24,7 +24,7 @@ class SkipSpansTest {
 
     @Test fun repeatedIntro() {
         for (c in vectors("repeatedIntro.json").getJSONArray("cases").objects()) {
-            val found = RepeatedIntro.find(c.getJSONArray("episode").segments(), c.getJSONArray("others").arrays().map { it.segments() })
+            val found = RepeatedIntro.find(c.getString("show"), c.getJSONArray("episode").segments(), c.getJSONArray("others").arrays().map { it.segments() })
             assertEquals(c.getString("name"), c.getJSONArray("spans").arrays().map { it.getLong(0) to it.getLong(1) }, found.map { it.startMs to it.endMs })
             assertTrue(found.all { it.type == AdSpan.INTRO })
         }

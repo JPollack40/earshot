@@ -647,6 +647,9 @@ interface TranscriptDao {
     )
     suspend fun othersOfShow(episodeId: String, limit: Int): List<Transcript>
 
+    @Query("SELECT p.title FROM podcasts p JOIN episodes e ON e.podcastId = p.id WHERE e.id = :episodeId")
+    suspend fun showOf(episodeId: String): String?
+
     @Query("SELECT episodeId FROM transcripts")
     fun observeIds(): Flow<List<String>>
 

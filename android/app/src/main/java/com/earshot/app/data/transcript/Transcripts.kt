@@ -105,7 +105,7 @@ class Transcripts(private val app: EarshotApp) {
             if (t == null || !t.timed) return@map emptyList()
             introCache[episodeId]?.takeIf { it.first == t.segments.hashCode() }?.let { return@map it.second }
             val others = dao.othersOfShow(episodeId, INTRO_COMPARE).mapNotNull { load(it)?.segments }
-            val found = com.earshot.app.data.ai.RepeatedIntro.find(t.segments, others)
+            val found = com.earshot.app.data.ai.RepeatedIntro.find(dao.showOf(episodeId).orEmpty(), t.segments, others)
             // With too few to compare, look again next time: more transcripts may have arrived.
             if (others.size >= com.earshot.app.data.ai.RepeatedIntro.MIN_OTHERS) introCache[episodeId] = t.segments.hashCode() to found
             Log.i(TAG, "Usual intro for $episodeId: compared with ${others.size}, found ${found.joinToString { "${it.startMs}-${it.endMs}" }.ifEmpty { "none" }}")
@@ -624,7 +624,7 @@ class Transcripts(private val app: EarshotApp) {
 
         /** Where a transcript came from, for the transcript page. */
         /** Phase 19 (A5): how many other episodes the usual intro is learned from. */
-        private const val INTRO_COMPARE = 6
+        private const val INTRO_COMPARE = 12 // enough to hold two more bonus or weekly episodes between the regular ones
 
         fun sourceLabel(source: String) = when (source) {
             SOURCE_DEEPGRAM -> "Transcribed by Deepgram"

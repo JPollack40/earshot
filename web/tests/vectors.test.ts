@@ -35,7 +35,7 @@ describe("shared test vectors", () => {
   test("repeated intro (phase 19, A5)", () => {
     const lines = (l: { s: number; e: number; t: string }[]) => l.map((x) => ({ startMs: x.s, endMs: x.e, text: x.t }));
     for (const c of vectors("repeatedIntro.json").cases) {
-      expect(repeatedIntro(lines(c.episode), c.others.map(lines)).map((r) => [r.startMs, r.endMs]), c.name).toEqual(c.spans);
+      expect(repeatedIntro(c.show, lines(c.episode), c.others.map(lines)).map((r) => [r.startMs, r.endMs]), c.name).toEqual(c.spans);
     }
   });
 

@@ -8,7 +8,7 @@ import type { EpisodeRow } from "./types";
 // Phase 19 (A5): the show's usual intro in an episode, learned by comparing transcripts in this browser (no AI).
 
 /** How many other episodes the intro is learned from (the same as the phone). */
-const COMPARE = 6;
+const COMPARE = 12; // enough to hold two more bonus or weekly episodes between the regular ones
 const NONE: AdSpan[] = [];
 const found = new Map<string, { changedAt: number; spans: AdSpan[] }>();
 
@@ -31,7 +31,7 @@ async function learn(e: EpisodeRow, saved: ReadonlyMap<string, { timed: boolean;
   const target = await opening(e.id);
   if (!target) return NONE;
   const rest = (await Promise.all(others.map((o) => opening(o.id)))).filter((t): t is TimedText[] => !!t);
-  const spans = repeatedIntro(target, rest).map((r) => ({ ...r, label: "Usual intro", type: "intro" as const }));
+  const spans = repeatedIntro(store.getState().podcasts.get(e.feed_url)?.title ?? "", target, rest).map((r) => ({ ...r, label: "Usual intro", type: "intro" as const }));
   found.set(e.id, { changedAt: mine.changed_at, spans });
   return spans;
 }
