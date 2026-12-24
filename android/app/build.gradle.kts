@@ -12,6 +12,13 @@ plugins {
 // type, a separate app (com.jpollack.earshot.emulatortest). They can't touch the real Earshot on a phone.
 val emulatorTests = providers.gradleProperty("earshot.emulatorTests").orNull == "true"
 
+// Screenshot tests (ScreenshotTest.kt) compare the app's screens with the pictures in app/src/test/screenshots.
+// Text is drawn a little differently on Windows, so they only run on GitHub's Linux machines:
+//   -Pearshot.screenshots=verify  compare (every pull request, .github/workflows/checks.yml)
+//   -Pearshot.screenshots=record  make new pictures (Actions > Checks > Run workflow)
+// Without it they are skipped, and all other unit tests run as usual.
+val screenshots: String? = providers.gradleProperty("earshot.screenshots").orNull
+
 android {
     namespace = "com.earshot.app"
     // Compose 1.13 / Coil 3.6 / core 1.19 / lifecycle 2.11 need compileSdk 37.1+.
@@ -135,6 +142,20 @@ android {
     testOptions {
         // Plain JVM unit tests (audio processing): Android framework calls return defaults instead of throwing.
         unitTests.isReturnDefaultValues = true
+        // Robolectric tests (player rules, screenshots) need the app's real resources.
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all { test ->
+            test.maxHeapSize = "2g"
+            if (screenshots != null) {
+                require(screenshots == "verify" || screenshots == "record") { "earshot.screenshots must be verify or record" }
+                test.systemProperty("roborazzi.test.$screenshots", "true")
+                test.systemProperty("roborazzi.compare.output.dir", "build/outputs/screenshot-changes")
+                test.systemProperty("robolectric.pixelCopyRenderMode", "hardware") // shadows and rounded corners
+                // The pictures are read outside Gradle's sight, so never answer from its cache.
+                test.outputs.upToDateWhen { false }
+                test.outputs.cacheIf { false }
+            }
+        }
     }
 }
 
@@ -188,6 +209,13 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.ext.junit)
+    testImplementation(libs.media3.test.utils)
+    testImplementation(libs.media3.test.utils.robolectric)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    testImplementation(libs.roborazzi)
 
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.runner)

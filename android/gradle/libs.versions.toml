@@ -24,6 +24,10 @@ orgJson = "20260814"
 # Emulator tests (GitHub Actions): AndroidX Test, never shipped in the app.
 androidxTestRunner = "1.7.0"
 androidxTestExtJunit = "1.3.0"
+# Player rule and screenshot tests on the JVM (test only, never shipped): Android without a phone, and
+# comparing pictures of the screens. Compose's test library comes with the Compose BOM.
+robolectric = "4.18.1"
+roborazzi = "1.82.0"
 # Firebase Cloud Messaging (phase 10 new-episode notifications). Inert without app/google-services.json.
 firebaseBom = "34.6.0"
 
@@ -64,6 +68,11 @@ reorderable = { group = "sh.calvin.reorderable", name = "reorderable", version.r
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-test-runner = { group = "androidx.test", name = "runner", version.ref = "androidxTestRunner" }
 androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxTestExtJunit" }
+media3-test-utils = { group = "androidx.media3", name = "media3-test-utils", version.ref = "media3" }
+media3-test-utils-robolectric = { group = "androidx.media3", name = "media3-test-utils-robolectric", version.ref = "media3" }
+compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
+robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
+roborazzi = { group = "io.github.takahirom.roborazzi", name = "roborazzi", version.ref = "roborazzi" }
 org-json = { group = "org.json", name = "json", version.ref = "orgJson" }
 
 [plugins]

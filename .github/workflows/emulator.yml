@@ -4,7 +4,8 @@
 # - upgrade: an older build with a full made-up library, updated to this code's release build. Nothing may be
 #   lost or changed. Once from the published v1.0.0 (friends) and once from the first build with audiobooks,
 #   with a book left partway (Serena's phone, December 2026). See android/tools/emulator/upgrade_test.py.
-# - car: the lists a car shows, then play, pause and resume. See android/app/src/androidTest/.
+# - car: the lists a car shows, then the playback rules: play, pause, resume, skips, the end of an episode,
+#   the extra buttons, speed, an episode that can't be reached. See android/app/src/androidTest/.
 #
 # Runs on pull requests that change the Android app, and by hand (Actions > Emulator tests > Run workflow)
 # on any branch, for example before tagging a release.
@@ -144,7 +145,7 @@ jobs:
           if-no-files-found: warn
 
   car:
-    name: Car browsing and play / pause
+    name: Car browsing and playback rules
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
