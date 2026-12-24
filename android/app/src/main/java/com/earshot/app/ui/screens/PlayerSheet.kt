@@ -549,6 +549,8 @@ fun PlayerSheet(
             onDismissRequest = onDismiss,
             sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
             containerColor = if (glow) tint else BottomSheetDefaults.ContainerColor,
+            // Material only knows the text colour for its own backgrounds; on Glow's tint it fell back to black.
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ) { whole(Modifier) }
     }
 

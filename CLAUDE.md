@@ -25,7 +25,9 @@ there; don't copy it here. Treat its decisions as settled unless Serena changes 
 - Build types: `debug` (Serena's phone), `release` (signed in CI), `r8test` (shrunk, installs beside as
   "Earshot R8 test"), `updatetest` (side-by-side app for one-tap update tests, see `android/tools/`),
   `emulatortest` (the app the emulator tests run in; its tests empty the library, so never move them to `debug`).
-- Tests: `app/src/test/java/com/earshot/app/**` (JVM unit tests), `app/src/androidTest/` (emulator tests).
+- Tests: `app/src/test/java/com/earshot/app/**` (JVM unit tests; `playback/PlayerRulesTest` and
+  `SmartAudioChainTest` run Media3 itself through Robolectric, `ui/ScreenshotTest` pictures the main screens),
+  `app/src/androidTest/` (emulator tests; `PlaybackRulesTest` = the queue, skips, buttons and errors in the real service).
 
 **`web/`**: React + TypeScript (Vite), GitHub Pages. `src/main.tsx` → `App.tsx`; `store.ts` (state + sync),
 `supabase.ts`, `player.ts` (audio, Smart Speed / Voice Boost approximations), `feed.ts`, `screens/`.
@@ -61,10 +63,12 @@ key, never commit that folder, never uninstall Earshot to get around a signature
 Web, in `web/`: `npm ci`, `npm test`, `npm run typecheck`, `npm run build` (typecheck + Vite).
 On Windows, Node may need `$env:Path = "C:\Program Files\nodejs;$env:Path"`.
 Server, in `supabase/tests/`: `npm ci && npm test`.
-CI (`.github/workflows/checks.yml`) runs web, server and phone unit tests on every PR.
+CI (`.github/workflows/checks.yml`) runs web, server and phone unit tests on every PR, and compares the main screens
+with `android/app/src/test/screenshots/` (Linux only; skipped in local runs). When a screen changes on purpose, run
+Checks by hand on that branch with "Make new screenshots" ticked, pull, and look at the new pictures before merging.
 `emulator.yml` runs on PRs that touch `android/`: the published v1.0.0 app, and the first audiobooks
 build, each with a full made-up library, are updated to the PR's release build and nothing may change (`android/tools/emulator/upgrade_test.py`), then car
-browsing and play / pause. A Room change that alters old rows on purpose must be allowed for there.
+browsing and the playback rules. A Room change that alters old rows on purpose must be allowed for there.
 
 ## Rules that bite
 
